@@ -1,0 +1,1869 @@
+"use client";
+
+import {
+  getTimezoneOption,
+  VOICE_INTERVIEW_PROMPTS,
+} from "@brandtopost/config";
+import type { DailyCallPublishMode } from "@brandtopost/contracts";
+import type {
+  VoiceAndTeamWorkspaceState,
+  WorkspaceCoreState,
+} from "@brandtopost/db";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, useTransition } from "react";
+import {
+  acceptVoiceDraftAction,
+  confirmPhoneVerifyCodeAction,
+  createExecVoiceLinkAction,
+  fanOutTranscriptAction,
+  getVoiceWorkspaceSnapshotAction,
+  saveDailyCallScheduleAction,
+  simulateExecVoiceReplyAction,
+  startPhoneVerifyCallAction,
+  triggerTestCallAction,
+  updateVoiceTranscriptAction,
+} from "../actions";
+
+type VoiceTabMode = "self" | "call" | "link";
+type SelfSubState = "ready" | "live" | "result";
+
+interface LiveTranscriptRow {
+  id: string;
+  speaker: "AI" | "YOU";
+  text: string;
+}
+
+interface SpeechRecognitionResultItemLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  0?: SpeechRecognitionResultItemLike;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface BrowserSpeechRecognition {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+const CALL_DAYS: ReadonlyArray<{ iso: number; short: string; name: string }> = [
+  { iso: 1, short: "M", name: "Mon" },
+  { iso: 2, short: "T", name: "Tue" },
+  { iso: 3, short: "W", name: "Wed" },
+  { iso: 4, short: "T", name: "Thu" },
+  { iso: 5, short: "F", name: "Fri" },
+  { iso: 6, short: "S", name: "Sat" },
+  { iso: 7, short: "S", name: "Sun" },
+];
+
+const RETRY_OPTIONS: ReadonlyArray<{
+  mins: 0 | 15 | 30 | 60;
+  label: string;
+}> = [
+  { mins: 15, label: "Call again in 15 minutes" },
+  { mins: 30, label: "Call again in 30 minutes" },
+  { mins: 60, label: "Call again in 1 hour" },
+  { mins: 0, label: "Skip today" },
+];
+
+const PUBLISH_MODE_OPTIONS: ReadonlyArray<{
+  mode: DailyCallPublishMode;
+  label: string;
+}> = [
+  { mode: "auto", label: "Publish automatically" },
+  { mode: "email_preview_15m", label: "15m Email preview (cancel link)" },
+];
+
+const EXEC_LINK_PRESETS: Record<"eng" | "founder" | "win", string> = {
+  eng: "1. What was the trickiest scaling bottleneck we fixed this sprint?\n2. What advice would you give another CTO hitting the same wall?",
+  founder:
+    "1. What customer conversation stuck with you most this week?\n2. What common industry advice do you strongly disagree with right now?",
+  win: "1. What exact result did a client achieve this week (before vs. after)?\n2. What single change actually drove that win?",
+};
+
+function format24To12(hhmm: string): string {
+  const parts = hhmm.split(":").map(Number);
+  const hRaw = parts[0] ?? 8;
+  const mRaw = parts[1] ?? 15;
+  const ampm = hRaw >= 12 ? "PM" : "AM";
+  const h12 = hRaw % 12 || 12;
+  return `${String(h12).padStart(2, "0")}:${String(mRaw).padStart(2, "0")} ${ampm}`;
+}
+
+function formatNationalUsInput(phoneE164: string): string {
+  const digits = phoneE164.replace(/\D/g, "");
+  const ten =
+    digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+  if (ten.length === 10) {
+    return `(${ten.slice(0, 3)}) ${ten.slice(3, 6)}-${ten.slice(6)}`;
+  }
+  return phoneE164.replace(/^\+1\s*/, "");
+}
+
+export function VoiceStudio({
+  initialWs,
+  initialVoiceTeam,
+}: {
+  initialWs: WorkspaceCoreState;
+  initialVoiceTeam: VoiceAndTeamWorkspaceState;
+}) {
+  const router = useRouter();
+  const [ws, setWs] = useState<WorkspaceCoreState>(initialWs);
+  const [voiceTeam, setVoiceTeam] =
+    useState<VoiceAndTeamWorkspaceState>(initialVoiceTeam);
+
+  const [mode, setMode] = useState<VoiceTabMode>("self");
+  const [subState, setSubState] = useState<SelfSubState>("ready");
+  const [promptIdx, setPromptIdx] = useState<number>(0);
+  const [activeRecId, setActiveRecId] = useState<string | null>(
+    initialVoiceTeam.recordings[0]?.id ?? null
+  );
+
+  // Live browser interview state
+  const [liveSessionId, setLiveSessionId] = useState<string | null>(null);
+  const [liveRoomName, setLiveRoomName] = useState<string | null>(null);
+  const [qIdx, setQIdx] = useState<number>(0);
+  const [elapsedSec, setElapsedSec] = useState<number>(0);
+  const [paused, setPaused] = useState<boolean>(false);
+  const [liveRows, setLiveRows] = useState<LiveTranscriptRow[]>([]);
+  const [capturedReplies, setCapturedReplies] = useState<string[]>([]);
+  const [manualUtterance, setManualUtterance] = useState<string>("");
+  const [editableTranscript, setEditableTranscript] = useState<string>("");
+
+  const speechRecRef = useRef<BrowserSpeechRecognition | null>(null);
+  const simTimersRef = useRef<number[]>([]);
+  const timerIntervalRef = useRef<number | null>(null);
+
+  // Mode 2: Exec magic link state
+  const [execName, setExecName] = useState<string>("Rohan (CTO)");
+  const [execQuestions, setExecQuestions] = useState<string>(
+    EXEC_LINK_PRESETS.eng
+  );
+  const [mintedExecLink, setMintedExecLink] = useState<{
+    url: string;
+    rawToken: string;
+    voiceSessionId: string;
+  } | null>(null);
+
+  // Mode 3: Daily AI Phone Call settings state
+  const [callEnabled, setCallEnabled] = useState<boolean>(
+    initialVoiceTeam.callSchedule.enabled
+  );
+  const [phoneInput, setPhoneInput] = useState<string>(
+    formatNationalUsInput(initialVoiceTeam.callSchedule.phoneE164)
+  );
+  const [phoneVerified, setPhoneVerified] = useState<boolean>(
+    initialVoiceTeam.callSchedule.phoneVerified
+  );
+  const [tcpaConsented, setTcpaConsented] = useState<boolean>(
+    initialVoiceTeam.callSchedule.tcpaConsented
+  );
+  const [callTime, setCallTime] = useState<string>(
+    initialVoiceTeam.callSchedule.localCallTime
+  );
+  const [activeDays, setActiveDays] = useState<number[]>(
+    initialVoiceTeam.callSchedule.activeDays
+  );
+  const [retryMins, setRetryMins] = useState<0 | 15 | 30 | 60>(
+    initialVoiceTeam.callSchedule.retryDelayMins
+  );
+  const [publishTime, setPublishTime] = useState<string>(
+    initialVoiceTeam.callSchedule.localPublishTime
+  );
+  const [publishMode, setPublishMode] = useState<DailyCallPublishMode>(
+    initialVoiceTeam.callSchedule.publishMode
+  );
+  const [autoVisual, setAutoVisual] = useState<boolean>(
+    initialVoiceTeam.callSchedule.autoVisual
+  );
+  const [pendingOtpHint, setPendingOtpHint] = useState<string | null>(null);
+  const [otpInput, setOtpInput] = useState<string>("");
+  const [callBanner, setCallBanner] = useState<string | null>(
+    initialVoiceTeam.callSchedule.lastCallBanner
+  );
+  const [latestPreviewUrl, setLatestPreviewUrl] = useState<string | null>(null);
+
+  // Custom dropdowns ("retry" | "pubmode" | null)
+  const [openMenu, setOpenMenu] = useState<"retry" | "pubmode" | null>(null);
+  const callPanelRef = useRef<HTMLDivElement | null>(null);
+
+  const [isPending, startTransition] = useTransition();
+  const [toast, setToast] = useState<string | null>(null);
+
+  function showToast(msg: string) {
+    setToast(msg);
+  }
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 3200);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  // Close custom dropdowns on outside click or Escape
+  useEffect(() => {
+    function onDocMouseDown(e: MouseEvent) {
+      if (
+        callPanelRef.current &&
+        e.target instanceof Node &&
+        !callPanelRef.current.contains(e.target)
+      ) {
+        setOpenMenu(null);
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setOpenMenu(null);
+      }
+    }
+    document.addEventListener("mousedown", onDocMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
+
+  // Realtime SSE listener on voice_sessions
+  useEffect(() => {
+    const es = new EventSource("/api/onboarding/events");
+    es.onmessage = (evt) => {
+      try {
+        const parsed = JSON.parse(evt.data) as { table?: string };
+        if (parsed.table === "voice_sessions") {
+          void getVoiceWorkspaceSnapshotAction().then((snap) => {
+            setWs(snap.ws);
+            setVoiceTeam(snap.voiceTeam);
+          });
+        }
+      } catch {
+        // ignore keepalive
+      }
+    };
+    return () => es.close();
+  }, []);
+
+  function clearLiveTimers() {
+    if (timerIntervalRef.current !== null) {
+      window.clearInterval(timerIntervalRef.current);
+      timerIntervalRef.current = null;
+    }
+    for (const id of simTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    simTimersRef.current = [];
+    if (speechRecRef.current) {
+      try {
+        speechRecRef.current.stop();
+      } catch {
+        // ignore
+      }
+      speechRecRef.current = null;
+    }
+  }
+
+  useEffect(() => {
+    return () => clearLiveTimers();
+  }, []);
+
+  // Live MM:SS clock while recording
+  useEffect(() => {
+    if (subState !== "live" || paused) return;
+    const interval = window.setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    timerIntervalRef.current = interval;
+    return () => window.clearInterval(interval);
+  }, [subState, paused]);
+
+  const activePrompt =
+    VOICE_INTERVIEW_PROMPTS[promptIdx] ?? VOICE_INTERVIEW_PROMPTS[0]!;
+  const activeRecording =
+    voiceTeam.recordings.find((r) => r.id === activeRecId) ??
+    voiceTeam.recordings[0] ??
+    null;
+
+  useEffect(() => {
+    if (activeRecording) {
+      setEditableTranscript(activeRecording.transcript);
+    }
+  }, [activeRecording?.id, activeRecording?.transcript]);
+
+  const tzOpt = getTimezoneOption(ws.timezone);
+  const founderFirst = ws.brain.displayName.split(" ")[0] ?? "Arjun";
+
+  // Story coverage flags during live interview
+  const joinedLive = capturedReplies.join(" ");
+  const hasStoryMoment =
+    capturedReplies.length >= 1 ||
+    /\b(call|week|customer|founder|shipped|fixed)\b/i.test(joinedLive);
+  const hasSpecificMetric =
+    capturedReplies.length >= 2 || /\b\d+\b/.test(joinedLive);
+  const hasClearTakeaway = capturedReplies.length >= 3;
+
+  async function startLiveVoiceInterview() {
+    clearLiveTimers();
+    setMode("self");
+    setSubState("live");
+    setElapsedSec(0);
+    setPaused(false);
+    setQIdx(0);
+    setCapturedReplies([]);
+    setManualUtterance("");
+
+    const q1 = activePrompt.questions[0];
+    setLiveRows([{ id: "ai-0", speaker: "AI", text: q1 }]);
+
+    // Request authenticated LiveKit studio room token (< 2s)
+    try {
+      const res = await fetch("/api/voice/web-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ promptId: activePrompt.id }),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          sessionId: string;
+          roomName: string;
+        };
+        setLiveSessionId(json.sessionId);
+        setLiveRoomName(json.roomName);
+      }
+    } catch {
+      // Fallback gracefully
+    }
+
+    // Engage browser Web Speech API when supported; otherwise smooth starter simulation
+    const win = window as unknown as {
+      SpeechRecognition?: new () => BrowserSpeechRecognition;
+      webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+    };
+    const SpeechCtor = win.SpeechRecognition ?? win.webkitSpeechRecognition;
+    if (SpeechCtor) {
+      try {
+        const rec = new SpeechCtor();
+        rec.continuous = true;
+        rec.interimResults = false;
+        rec.lang = "en-US";
+        rec.onresult = (event) => {
+          for (let i = event.resultIndex; i < event.results.length; i += 1) {
+            const item = event.results[i];
+            const spoken = item?.[0]?.transcript?.trim();
+            if (item?.isFinal && spoken) {
+              setCapturedReplies((prev) => [...prev, spoken]);
+              setLiveRows((prev) => [
+                ...prev,
+                { id: `you-${Date.now()}-${i}`, speaker: "YOU", text: spoken },
+              ]);
+            }
+          }
+        };
+        rec.start();
+        speechRecRef.current = rec;
+      } catch {
+        // Fallback below
+      }
+    }
+
+    // Helpful automatic demo reply if mic hasn't captured speech within 2.4s
+    const t1 = window.setTimeout(() => {
+      setCapturedReplies((prev) => {
+        if (prev.length > 0) return prev;
+        const reply0 = activePrompt.sampleReplies[0];
+        setLiveRows((rows) => [
+          ...rows,
+          { id: "sim-you-0", speaker: "YOU", text: reply0 },
+        ]);
+        return [reply0];
+      });
+    }, 2200);
+    simTimersRef.current.push(t1);
+  }
+
+  function handleAdvanceQuestion() {
+    if (qIdx >= 2) {
+      if (capturedReplies.length < 3) {
+        const reply2 = activePrompt.sampleReplies[2];
+        setCapturedReplies((prev) => [...prev, reply2]);
+        setLiveRows((rows) => [
+          ...rows,
+          { id: `you-end-${Date.now()}`, speaker: "YOU", text: reply2 },
+        ]);
+      }
+      showToast("All 3 questions captured — click Finish & Generate 3 Posts");
+      return;
+    }
+
+    const curIdx = qIdx;
+    if (capturedReplies.length <= curIdx) {
+      const fallbackReply =
+        activePrompt.sampleReplies[curIdx] ?? activePrompt.sampleReplies[0];
+      setCapturedReplies((prev) => [...prev, fallbackReply]);
+      setLiveRows((rows) => [
+        ...rows,
+        { id: `you-step-${curIdx}`, speaker: "YOU", text: fallbackReply },
+      ]);
+    }
+
+    const nextIdx = curIdx + 1;
+    const nextQ =
+      activePrompt.questions[nextIdx] ?? activePrompt.questions[2];
+    setQIdx(nextIdx);
+    setLiveRows((rows) => [
+      ...rows,
+      { id: `ai-step-${nextIdx}`, speaker: "AI", text: nextQ },
+    ]);
+
+    const tNext = window.setTimeout(() => {
+      setCapturedReplies((prev) => {
+        if (prev.length > nextIdx) return prev;
+        const sample =
+          activePrompt.sampleReplies[nextIdx] ?? activePrompt.sampleReplies[1];
+        setLiveRows((rows) => [
+          ...rows,
+          { id: `sim-you-${nextIdx}`, speaker: "YOU", text: sample },
+        ]);
+        return [...prev, sample];
+      });
+    }, 2000);
+    simTimersRef.current.push(tNext);
+  }
+
+  function handleAppendSpokenNote(e: React.FormEvent) {
+    e.preventDefault();
+    const clean = manualUtterance.trim();
+    if (!clean) return;
+    setCapturedReplies((prev) => [...prev, clean]);
+    setLiveRows((rows) => [
+      ...rows,
+      { id: `manual-${Date.now()}`, speaker: "YOU", text: clean },
+    ]);
+    setManualUtterance("");
+  }
+
+  function handleFinishInterview() {
+    clearLiveTimers();
+    const lines =
+      capturedReplies.length >= 1
+        ? capturedReplies
+        : [...activePrompt.sampleReplies];
+    const transcriptText = lines.join("\n\n");
+    const dur = Math.max(elapsedSec, 86);
+
+    startTransition(async () => {
+      const res = await fanOutTranscriptAction({
+        voiceSessionId: liveSessionId ?? undefined,
+        title: activePrompt.title.slice(0, 48),
+        transcriptText,
+        durationSec: dur,
+      });
+      setWs(res.snapshot.ws);
+      setVoiceTeam(res.snapshot.voiceTeam);
+      setActiveRecId(res.recordingId);
+      setSubState("result");
+      showToast("Interview transcribed — 3 LinkedIn post angles ready");
+    });
+  }
+
+  function openSavedRecording(recId: string) {
+    clearLiveTimers();
+    setActiveRecId(recId);
+    setMode("self");
+    setSubState("result");
+  }
+
+  function resetInterview() {
+    clearLiveTimers();
+    setMode("self");
+    setSubState("ready");
+    setElapsedSec(0);
+    setPaused(false);
+  }
+
+  function handleOpenAngleInPosts(recordingId: string, angleId: string) {
+    startTransition(async () => {
+      const res = await acceptVoiceDraftAction({ recordingId, angleId });
+      if (res.ok) {
+        router.push("/posts");
+      }
+    });
+  }
+
+  function handleSaveTranscriptEdits() {
+    if (!activeRecording || editableTranscript.trim().length < 5) return;
+    startTransition(async () => {
+      const snap = await updateVoiceTranscriptAction({
+        recordingId: activeRecording.id,
+        transcriptText: editableTranscript,
+      });
+      setWs(snap.ws);
+      setVoiceTeam(snap.voiceTeam);
+      showToast("Saved clean transcript");
+    });
+  }
+
+  function toggleCallDay(dayIso: number) {
+    if (activeDays.includes(dayIso)) {
+      if (activeDays.length === 1) {
+        showToast("Keep at least 1 active day or toggle Daily AI Call off");
+        return;
+      }
+      setActiveDays(activeDays.filter((d) => d !== dayIso));
+    } else {
+      setActiveDays([...activeDays, dayIso].sort((a, b) => a - b));
+    }
+  }
+
+  function handleStartPhoneVerify() {
+    startTransition(async () => {
+      const res = await startPhoneVerifyCallAction({
+        rawPhone: `+1 ${phoneInput}`,
+      });
+      setWs(res.snapshot.ws);
+      setVoiceTeam(res.snapshot.voiceTeam);
+      if (!res.ok) {
+        showToast(res.error ?? "Invalid US +1 phone number");
+        return;
+      }
+      setPhoneVerified(false);
+      setPendingOtpHint(res.devPreviewCode ?? "sent");
+      if (res.devPreviewCode) {
+        setOtpInput(res.devPreviewCode);
+      }
+      showToast("Placed 10-second US verification call — enter the 4-digit code");
+    });
+  }
+
+  function handleConfirmOtpCode() {
+    if (!/^\d{4,6}$/.test(otpInput.trim())) {
+      showToast("Enter the 4-digit code spoken on the verification call");
+      return;
+    }
+    startTransition(async () => {
+      const res = await confirmPhoneVerifyCodeAction({
+        code: otpInput.trim(),
+        tcpaConsented,
+      });
+      setWs(res.snapshot.ws);
+      setVoiceTeam(res.snapshot.voiceTeam);
+      if (!res.verified) {
+        showToast(res.error ?? "Invalid verification code");
+        return;
+      }
+      setPhoneVerified(true);
+      setPendingOtpHint(null);
+      setOtpInput("");
+      showToast(`Verified +1 ${phoneInput} via 10s voice call`);
+    });
+  }
+
+  function handleSaveDailyCallSchedule(overrideEnabled?: boolean) {
+    const nextEnabled = overrideEnabled ?? callEnabled;
+    startTransition(async () => {
+      const res = await saveDailyCallScheduleAction({
+        enabled: nextEnabled,
+        rawPhone: `+1 ${phoneInput}`,
+        tcpaConsented,
+        localCallTime: callTime,
+        activeDays,
+        retryDelayMins: retryMins,
+        localPublishTime: publishTime,
+        publishMode,
+        autoVisual,
+      });
+      setWs(res.snapshot.ws);
+      setVoiceTeam(res.snapshot.voiceTeam);
+      if (!res.ok) {
+        if (overrideEnabled !== undefined) {
+          setCallEnabled(res.snapshot.voiceTeam.callSchedule.enabled);
+        }
+        showToast(res.error ?? "Could not save schedule");
+        return;
+      }
+      setCallEnabled(nextEnabled);
+      showToast(
+        nextEnabled
+          ? `Saved: calls ${format24To12(callTime)}, auto-posts ${format24To12(publishTime)}`
+          : "Daily AI Phone Call paused"
+      );
+    });
+  }
+
+  function handleTestDailyCall() {
+    setCallBanner(`Ringing +1 ${phoneInput} · AI Ghostwriter disclosure…`);
+    startTransition(async () => {
+      // Persist current settings first if verified
+      await saveDailyCallScheduleAction({
+        enabled: callEnabled,
+        rawPhone: `+1 ${phoneInput}`,
+        tcpaConsented,
+        localCallTime: callTime,
+        activeDays,
+        retryDelayMins: retryMins,
+        localPublishTime: publishTime,
+        publishMode,
+        autoVisual,
+      });
+
+      const res = await triggerTestCallAction();
+      setWs(res.snapshot.ws);
+      setVoiceTeam(res.snapshot.voiceTeam);
+      if (!res.ok) {
+        setCallBanner(null);
+        showToast(res.error ?? "Unable to place test call");
+        return;
+      }
+      setLatestPreviewUrl(res.previewCancelUrl ?? null);
+      setCallBanner(
+        res.snapshot.voiceTeam.callSchedule.lastCallBanner ??
+          `Done — post scheduled for ${format24To12(publishTime)}`
+      );
+      showToast(`Call transcribed & scheduled for ${format24To12(publishTime)}`);
+    });
+  }
+
+  function handleMintExecLink() {
+    if (!execName.trim()) {
+      showToast("Enter who you are interviewing first");
+      return;
+    }
+    startTransition(async () => {
+      const res = await createExecVoiceLinkAction({
+        recipientName: execName.trim(),
+        questionsText: execQuestions,
+      });
+      setWs(res.snapshot.ws);
+      setVoiceTeam(res.snapshot.voiceTeam);
+      setMintedExecLink({
+        url: res.url,
+        rawToken: res.rawToken,
+        voiceSessionId: res.voiceSessionId,
+      });
+      showToast(`Created 2-min no-login phone link for ${execName.trim()}`);
+    });
+  }
+
+  function handleSimulateExecReply() {
+    startTransition(async () => {
+      const res = await simulateExecVoiceReplyAction({
+        recipientName: execName.trim() || "Executive",
+        voiceSessionId: mintedExecLink?.voiceSessionId,
+      });
+      setWs(res.snapshot.ws);
+      setVoiceTeam(res.snapshot.voiceTeam);
+      setActiveRecId(res.recordingId);
+      setMode("self");
+      setSubState("result");
+      showToast(`${execName.trim() || "Executive"}'s voice note arrived & generated 3 posts!`);
+    });
+  }
+
+  async function copyToClipboard(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(label);
+    } catch {
+      showToast(label);
+    }
+  }
+
+  const mm = String(Math.floor(elapsedSec / 60)).padStart(2, "0");
+  const ss = String(elapsedSec % 60).padStart(2, "0");
+
+  const activeDayNames = CALL_DAYS.filter((d) =>
+    activeDays.includes(d.iso)
+  ).map((d) => d.name);
+  const daySummary =
+    activeDays.length === 7
+      ? "daily"
+      : activeDays.length === 5 &&
+          !activeDays.includes(6) &&
+          !activeDays.includes(7)
+        ? "Mon–Fri"
+        : activeDayNames.join(", ");
+
+  const activeRetryLabel =
+    RETRY_OPTIONS.find((r) => r.mins === retryMins)?.label ??
+    "Call again in 30 minutes";
+  const activePubModeLabel =
+    PUBLISH_MODE_OPTIONS.find((p) => p.mode === publishMode)?.label ??
+    "Publish automatically";
+
+  return (
+    <section className="flex flex-col h-full overflow-hidden bg-paper">
+      {/* Top Header + 3-Mode Switcher */}
+      <header className="h-14 px-7 border-b border-rule bg-paper flex items-center justify-between gap-4 shrink-0">
+        <div className="flex items-center gap-4 min-w-0 flex-wrap">
+          <h1 className="text-[15px] font-semibold text-ink shrink-0">
+            Voice Capture
+          </h1>
+          <div className="inline-flex bg-surface p-0.5 rounded-lg border border-rule/80 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMode("self")}
+              className={`px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                mode === "self"
+                  ? "bg-ink text-paper"
+                  : "text-ink-soft hover:text-ink"
+              }`}
+            >
+              <svg
+                className="w-3.5 h-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                <line x1="12" x2="12" y1="19" y2="22" />
+              </svg>
+              <span>Record Yourself</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMode("call")}
+              className={`px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                mode === "call"
+                  ? "bg-ink text-paper"
+                  : "text-ink-soft hover:text-ink"
+              }`}
+            >
+              <svg
+                className="w-3.5 h-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+              </svg>
+              <span>Daily AI Phone Call</span>
+              {callEnabled && (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMode("link")}
+              className={`px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                mode === "link"
+                  ? "bg-ink text-paper"
+                  : "text-ink-soft hover:text-ink"
+              }`}
+            >
+              <svg
+                className="w-3.5 h-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+              </svg>
+              <span>Send Link to Someone Else</span>
+            </button>
+          </div>
+        </div>
+        <span className="hidden lg:inline text-xs text-emerald-700 font-medium shrink-0">
+          Unlimited · Free on all plans
+        </span>
+      </header>
+
+      {/* Full-Bleed Un-Boxed 2-Pane Split */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {/* Left Rail */}
+        <aside className="w-[276px] shrink-0 border-r border-rule bg-paper p-4 overflow-y-auto flex flex-col justify-between">
+          <div className="space-y-4">
+            <button
+              type="button"
+              onClick={resetInterview}
+              className="w-full py-2 px-3 rounded-lg border border-rule bg-white hover:border-ink text-xs font-medium text-ink flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <svg
+                className="w-3.5 h-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              <span>New voice interview</span>
+            </button>
+
+            {/* Compact Autopilot Call Status Row */}
+            <button
+              type="button"
+              onClick={() => setMode("call")}
+              className="w-full text-left py-2.5 px-2.5 border-y border-rule/80 hover:bg-surface/60 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      callEnabled ? "bg-emerald-600" : "bg-muted"
+                    }`}
+                  />
+                  <span>Daily AI Call (+1 US)</span>
+                </div>
+                <div className="text-[11px] text-muted mt-0.5 truncate">
+                  {callEnabled
+                    ? `${format24To12(callTime)} → Auto-post ${format24To12(publishTime)}`
+                    : "Paused"}
+                </div>
+              </div>
+              <span className="text-[11px] text-cobalt font-medium shrink-0">
+                Edit
+              </span>
+            </button>
+
+            <div className="space-y-1">
+              <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+                Saved Recordings ({voiceTeam.recordings.length})
+              </div>
+              <div className="space-y-0.5">
+                {voiceTeam.recordings.map((r) => {
+                  const isActive =
+                    mode === "self" &&
+                    subState === "result" &&
+                    activeRecId === r.id;
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => openSavedRecording(r.id)}
+                      className={`w-full text-left px-2.5 py-2.5 rounded-lg transition-colors cursor-pointer ${
+                        isActive
+                          ? "bg-surface text-ink"
+                          : "hover:bg-surface/60 text-ink-soft hover:text-ink"
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-ink truncate">
+                        {r.title}
+                      </div>
+                      <div className="text-[11px] text-muted mt-0.5 flex items-center justify-between">
+                        <span className="truncate">{r.source}</span>
+                        <span className="font-mono shrink-0 ml-2">
+                          {r.durationLabel}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-4 mt-6 border-t border-rule space-y-2 text-[11px] text-muted">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+              How It Works
+            </div>
+            <div className="flex gap-2">
+              <span className="font-mono text-ink">01</span>
+              <span>Pick a topic or speak freely</span>
+            </div>
+            <div className="flex gap-2">
+              <span className="font-mono text-ink">02</span>
+              <span>AI asks 3 quick follow-ups</span>
+            </div>
+            <div className="flex gap-2">
+              <span className="font-mono text-ink">03</span>
+              <span>Turn your words into 3 posts</span>
+            </div>
+          </div>
+        </aside>
+
+        {/* Right Editorial Canvas */}
+        <div className="flex-1 overflow-y-auto px-10 py-8 bg-paper">
+          <div className="max-w-4xl">
+            {/* ========================================================= */}
+            {/* MODE 1: RECORD YOURSELF (Ready / Live / Result)           */}
+            {/* ========================================================= */}
+            {mode === "self" && (
+              <div className="space-y-8">
+                {subState === "ready" && (
+                  <div className="space-y-8">
+                    <div className="pb-6 border-b border-rule space-y-1.5">
+                      <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
+                        Voice-to-Post Interview
+                      </div>
+                      <h2 className="serif-display text-4xl font-medium text-ink leading-tight">
+                        Don’t stare at a blank page. Just talk.
+                      </h2>
+                      <p className="text-[13px] text-ink-soft max-w-2xl leading-relaxed">
+                        Pick a topic below and hit{" "}
+                        <strong>Start Talking</strong>. An AI interviewer asks 3
+                        short follow-up questions so your best stories come out
+                        naturally — then converts your exact words into 3
+                        LinkedIn posts.
+                      </p>
+                    </div>
+
+                    {/* Step 1: Pick Conversation Topic */}
+                    <div className="space-y-3">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                        Step 1 · What do you want to talk about?
+                      </div>
+                      <div className="divide-y divide-rule/80 border-y border-rule">
+                        {VOICE_INTERVIEW_PROMPTS.map((p, idx) => {
+                          const selected = idx === promptIdx;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => setPromptIdx(idx)}
+                              className={`w-full text-left py-3.5 px-2 flex items-start justify-between gap-4 transition-colors cursor-pointer ${
+                                selected
+                                  ? "bg-surface/65"
+                                  : "hover:bg-surface/35"
+                              }`}
+                            >
+                              <div className="flex items-start gap-3 min-w-0">
+                                <span
+                                  className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                                    selected
+                                      ? "border-ink bg-ink"
+                                      : "border-muted/60 bg-white"
+                                  }`}
+                                >
+                                  {selected && (
+                                    <span className="w-1.5 h-1.5 rounded-full bg-paper" />
+                                  )}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="text-[13.5px] font-semibold text-ink">
+                                    {p.title}
+                                  </div>
+                                  <div className="text-xs text-muted mt-0.5">
+                                    {p.desc}
+                                  </div>
+                                </div>
+                              </div>
+                              <span className="font-mono text-[11px] text-muted shrink-0">
+                                0{idx + 1}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Step 2: Start Talking CTA */}
+                    <div className="pt-1 flex flex-wrap items-center gap-5">
+                      <button
+                        type="button"
+                        onClick={() => void startLiveVoiceInterview()}
+                        className="px-6 py-3 rounded-full bg-ink hover:bg-cobalt text-paper text-[13px] font-semibold flex items-center gap-2.5 transition-colors shadow-sm cursor-pointer"
+                      >
+                        <svg
+                          className="w-4 h-4"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                          <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                          <line x1="12" x2="12" y1="19" y2="22" />
+                        </svg>
+                        <span>Start Talking</span>
+                      </button>
+
+                      {voiceTeam.recordings[0] && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openSavedRecording(voiceTeam.recordings[0]!.id)
+                          }
+                          className="text-xs text-ink-soft hover:text-ink underline underline-offset-4 cursor-pointer"
+                        >
+                          See an example finished recording →
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {subState === "live" && (
+                  <div className="space-y-7">
+                    {/* Live Top Control Strip */}
+                    <div className="pb-5 border-b border-rule flex flex-wrap items-center justify-between gap-4">
+                      <div className="flex items-center gap-3">
+                        <span
+                          className={`w-2.5 h-2.5 rounded-full bg-red-500 ${
+                            paused ? "" : "animate-pulse"
+                          }`}
+                        />
+                        <span className="text-xs font-semibold text-ink">
+                          {paused ? "Interview paused" : "Listening to your mic"}
+                        </span>
+                        <div
+                          className={`flex items-center gap-1 h-4 px-1 ${
+                            paused ? "" : "rec-active"
+                          }`}
+                        >
+                          <span className="eq-bar w-0.5 h-3 bg-ink/50 rounded-full" />
+                          <span className="eq-bar w-0.5 h-4 bg-ink/70 rounded-full" />
+                          <span className="eq-bar w-0.5 h-2.5 bg-ink/50 rounded-full" />
+                          <span className="eq-bar w-0.5 h-4 bg-ink/70 rounded-full" />
+                          <span className="eq-bar w-0.5 h-3 bg-ink/50 rounded-full" />
+                        </div>
+                        <span className="font-mono text-xs text-muted">
+                          {mm}:{ss}
+                        </span>
+                        {liveRoomName && (
+                          <span className="hidden sm:inline font-mono text-[10px] text-muted bg-surface px-2 py-0.5 rounded">
+                            LiveKit · gemini-4-live
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setPaused((p) => !p)}
+                          className="px-3.5 py-1.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-medium text-ink transition-colors cursor-pointer"
+                        >
+                          {paused ? "Resume" : "Pause"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={handleFinishInterview}
+                          className="px-4 py-1.5 rounded-full bg-ink hover:bg-cobalt text-paper text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          {isPending
+                            ? "Drafting 3 Posts…"
+                            : "Finish & Generate 3 Posts →"}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Current AI Question Focus */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
+                          Question {qIdx + 1} of 3 · Answer out loud
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleAdvanceQuestion}
+                          className="text-xs font-medium text-ink-soft hover:text-ink cursor-pointer"
+                        >
+                          Skip / Next question →
+                        </button>
+                      </div>
+                      <div className="serif-display text-3xl font-medium text-ink leading-snug">
+                        {activePrompt.questions[qIdx] ??
+                          activePrompt.questions[0]}
+                      </div>
+                    </div>
+
+                    {/* Story Coverage Progress Line */}
+                    <div className="py-3 border-y border-rule/80 flex flex-wrap items-center gap-5 text-xs">
+                      <span className="text-[11px] uppercase tracking-wider font-semibold text-muted">
+                        Captured so far:
+                      </span>
+                      <span
+                        className={
+                          hasStoryMoment
+                            ? "text-emerald-700 font-medium"
+                            : "text-muted"
+                        }
+                      >
+                        {hasStoryMoment ? "✓ Real moment" : "○ Real moment"}
+                      </span>
+                      <span
+                        className={
+                          hasSpecificMetric
+                            ? "text-emerald-700 font-medium"
+                            : "text-muted"
+                        }
+                      >
+                        {hasSpecificMetric
+                          ? "✓ Specific number"
+                          : "○ Specific number"}
+                      </span>
+                      <span
+                        className={
+                          hasClearTakeaway
+                            ? "text-emerald-700 font-medium"
+                            : "text-muted"
+                        }
+                      >
+                        {hasClearTakeaway
+                          ? "✓ Clear takeaway"
+                          : "○ Clear takeaway"}
+                      </span>
+                    </div>
+
+                    {/* Live Unfolding Transcript + Optional Spoken Input */}
+                    <div className="space-y-3">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                        Live Transcript
+                      </div>
+                      <div className="space-y-3.5 text-[13.5px] leading-relaxed max-h-[280px] overflow-y-auto pr-2">
+                        {liveRows.map((row) => (
+                          <div key={row.id} className="flex gap-3">
+                            <span
+                              className={`text-[11px] font-mono font-semibold w-20 shrink-0 mt-0.5 ${
+                                row.speaker === "AI"
+                                  ? "text-cobalt"
+                                  : "text-ink"
+                              }`}
+                            >
+                              {row.speaker === "AI" ? "Interviewer" : "You"}
+                            </span>
+                            <div
+                              className={`flex-1 ${
+                                row.speaker === "AI"
+                                  ? "text-ink-soft"
+                                  : "text-ink"
+                              }`}
+                            >
+                              {row.text}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <form
+                        onSubmit={handleAppendSpokenNote}
+                        className="pt-2 flex items-center gap-2"
+                      >
+                        <input
+                          type="text"
+                          value={manualUtterance}
+                          onChange={(e) => setManualUtterance(e.target.value)}
+                          placeholder="No mic handy? Type a quick answer here and press Enter…"
+                          className="clean-input flex-1 rounded-lg px-3 py-2 text-xs text-ink bg-white"
+                        />
+                        <button
+                          type="submit"
+                          className="px-3 py-2 rounded-lg border border-rule bg-white hover:border-ink text-xs font-medium text-ink cursor-pointer"
+                        >
+                          Add line
+                        </button>
+                      </form>
+                    </div>
+                  </div>
+                )}
+
+                {subState === "result" && activeRecording && (
+                  <div className="space-y-8">
+                    <div className="pb-5 border-b border-rule flex flex-wrap items-end justify-between gap-4">
+                      <div>
+                        <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-emerald-700">
+                          ✓ Transcribed &amp; Filler-Free
+                        </div>
+                        <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                          {activeRecording.title}
+                        </h2>
+                        <div className="text-xs text-muted mt-1">
+                          {activeRecording.speaker} · {activeRecording.source} ·{" "}
+                          {activeRecording.durationLabel} ·{" "}
+                          {activeRecording.angles.length} LinkedIn posts
+                          extracted
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={resetInterview}
+                        className="px-3.5 py-1.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-medium text-ink cursor-pointer"
+                      >
+                        + Record another
+                      </button>
+                    </div>
+
+                    {/* 3 Extracted Post Angles */}
+                    <div className="space-y-3">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                        Pick a Post Draft Built From Your Words
+                      </div>
+                      <div className="divide-y divide-rule border-y border-rule">
+                        {activeRecording.angles.map((angle) => (
+                          <div
+                            key={angle.id}
+                            className="py-4 flex flex-col md:flex-row md:items-start justify-between gap-4"
+                          >
+                            <div className="space-y-1 flex-1 min-w-0">
+                              <div className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-cobalt">
+                                {angle.label}
+                              </div>
+                              <div className="text-[14px] font-semibold text-ink leading-snug">
+                                {angle.hook}
+                              </div>
+                              <p className="text-xs text-ink-soft leading-relaxed whitespace-pre-line line-clamp-4">
+                                {angle.body}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={() =>
+                                handleOpenAngleInPosts(
+                                  activeRecording.id,
+                                  angle.id
+                                )
+                              }
+                              className="px-4 py-1.5 rounded-full bg-ink hover:bg-cobalt text-paper text-xs font-medium shrink-0 self-start md:self-center transition-colors cursor-pointer disabled:opacity-60"
+                            >
+                              Open in Posts →
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Clean Editable Transcript */}
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                          Clean Spoken Transcript
+                        </div>
+                        <div className="flex items-center gap-4">
+                          {editableTranscript !== activeRecording.transcript && (
+                            <button
+                              type="button"
+                              onClick={handleSaveTranscriptEdits}
+                              className="text-xs font-medium text-emerald-700 hover:underline cursor-pointer"
+                            >
+                              Save edits
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyToClipboard(
+                                editableTranscript,
+                                "Transcript copied!"
+                              )
+                            }
+                            className="text-xs font-medium text-cobalt hover:underline cursor-pointer"
+                          >
+                            Copy transcript
+                          </button>
+                        </div>
+                      </div>
+                      <textarea
+                        rows={5}
+                        value={editableTranscript}
+                        onChange={(e) => setEditableTranscript(e.target.value)}
+                        className="w-full border-l-2 border-rule pl-4 py-1 bg-transparent text-[13px] text-ink-soft leading-relaxed focus:outline-none focus:border-ink resize-y"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ========================================================= */}
+            {/* MODE 2: SEND LINK TO SOMEONE ELSE (/v/[token])            */}
+            {/* ========================================================= */}
+            {mode === "link" && (
+              <div className="space-y-8">
+                <div className="pb-6 border-b border-rule space-y-1.5">
+                  <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
+                    No-Login Executive &amp; Client Links
+                  </div>
+                  <h2 className="serif-display text-4xl font-medium text-ink leading-tight">
+                    Collect a 2-minute voice note from someone else.
+                  </h2>
+                  <p className="text-[13px] text-ink-soft max-w-2xl leading-relaxed">
+                    For busy CEOs, teammates, or agency clients who never log
+                    into content tools. Send them one private link — they tap
+                    record on their phone, answer 2 quick questions, and their
+                    clean Deepgram Nova-3 transcript lands right in your Saved
+                    Recordings.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+                  {/* Left 7 cols */}
+                  <div className="lg:col-span-7 space-y-5">
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted">
+                        Who are you interviewing?
+                      </label>
+                      <input
+                        type="text"
+                        value={execName}
+                        onChange={(e) => setExecName(e.target.value)}
+                        className="clean-input w-full rounded-lg px-3.5 py-2.5 text-[13px] text-ink bg-white"
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                          2 questions they will see on their phone
+                        </label>
+                        <div className="flex items-center gap-2.5 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExecQuestions(EXEC_LINK_PRESETS.eng)
+                            }
+                            className="text-ink-soft hover:text-ink underline underline-offset-2 cursor-pointer"
+                          >
+                            Eng fix
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExecQuestions(EXEC_LINK_PRESETS.founder)
+                            }
+                            className="text-ink-soft hover:text-ink underline underline-offset-2 cursor-pointer"
+                          >
+                            Founder story
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExecQuestions(EXEC_LINK_PRESETS.win)
+                            }
+                            className="text-ink-soft hover:text-ink underline underline-offset-2 cursor-pointer"
+                          >
+                            Customer win
+                          </button>
+                        </div>
+                      </div>
+                      <textarea
+                        rows={4}
+                        value={execQuestions}
+                        onChange={(e) => setExecQuestions(e.target.value)}
+                        className="clean-input w-full rounded-lg px-3.5 py-2.5 text-[13px] leading-relaxed text-ink bg-white resize-none"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={handleMintExecLink}
+                        className="px-5 py-2.5 rounded-full bg-ink hover:bg-cobalt text-paper text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                      >
+                        Create 2-Min Phone Link →
+                      </button>
+                      <span className="text-[11px] text-muted">
+                        Zero signup · SHA-256 single-use token · iOS &amp;
+                        Android browsers
+                      </span>
+                    </div>
+
+                    {mintedExecLink && (
+                      <div className="pt-4 border-t border-rule space-y-3">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
+                          ✓ Private Phone Link Ready to Share
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 py-2.5 px-3.5 rounded-lg bg-white border border-rule">
+                          <span className="font-mono text-xs text-ink truncate">
+                            {mintedExecLink.url}
+                          </span>
+                          <div className="flex items-center gap-3 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void copyToClipboard(
+                                  mintedExecLink.url,
+                                  "Copied no-login phone link!"
+                                )
+                              }
+                              className="text-xs font-semibold text-cobalt hover:underline cursor-pointer"
+                            >
+                              Copy link
+                            </button>
+                            <Link
+                              href={`/v/${mintedExecLink.rawToken}`}
+                              target="_blank"
+                              className="text-xs font-medium text-ink-soft hover:text-ink underline"
+                            >
+                              Open link ↗
+                            </Link>
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={handleSimulateExecReply}
+                              className="text-xs font-medium text-ink-soft hover:text-ink underline cursor-pointer"
+                            >
+                              Simulate their reply
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Right 5 cols: Live Mobile Phone Preview */}
+                  <div className="lg:col-span-5">
+                    <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted mb-2.5">
+                      What They See On Their Phone
+                    </div>
+                    <div className="mx-auto max-w-[290px] rounded-[28px] border-[5px] border-ink bg-white p-5 shadow-sm space-y-4">
+                      <div className="w-12 h-1 rounded-full bg-rule mx-auto" />
+                      <div className="space-y-1 pt-1">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-cobalt">
+                          BrandToPost · 2-Min Voice Note
+                        </div>
+                        <div className="text-sm font-semibold text-ink">
+                          Hi {execName.trim() || "Guest"},
+                        </div>
+                        <p className="text-[11.5px] text-ink-soft leading-relaxed">
+                          {founderFirst} asked for a quick 2-minute voice
+                          answer. No login needed.
+                        </p>
+                      </div>
+                      <div className="py-3 border-y border-rule/80 text-[12px] text-ink leading-relaxed whitespace-pre-line">
+                        {execQuestions.trim() ||
+                          "1. Share one quick lesson from this week."}
+                      </div>
+                      <div className="pt-1 space-y-2 text-center">
+                        <div className="w-full py-2.5 rounded-full bg-ink text-paper text-xs font-semibold flex items-center justify-center gap-2">
+                          <svg
+                            className="w-3.5 h-3.5"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                          >
+                            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                          </svg>
+                          <span>Tap to Record Answer</span>
+                        </div>
+                        <div className="text-[10px] text-muted">
+                          Transcribed automatically via Deepgram Nova-3
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ========================================================= */}
+            {/* MODE 3: DAILY AI PHONE CALL (5 Calm Linear Rows, US +1)   */}
+            {/* ========================================================= */}
+            {mode === "call" && (
+              <div ref={callPanelRef} className="max-w-2xl space-y-6">
+                {/* Simple 1-Line Header + Master Toggle */}
+                <div className="pb-5 border-b border-rule flex items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-lg font-semibold text-ink">
+                      Daily AI Phone Call
+                    </h2>
+                    <p className="text-xs text-muted mt-0.5">
+                      We call your verified US (+1) phone for 2 minutes via
+                      LiveKit, draft your post, and publish to LinkedIn
+                      automatically.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <span
+                      className={`text-xs font-medium ${
+                        callEnabled ? "text-emerald-700" : "text-muted"
+                      }`}
+                    >
+                      {callEnabled ? "On" : "Off"}
+                    </span>
+                    <button
+                      type="button"
+                      aria-pressed={callEnabled}
+                      onClick={() => handleSaveDailyCallSchedule(!callEnabled)}
+                      className={`w-10 h-5 rounded-full transition-colors relative cursor-pointer ${
+                        callEnabled ? "bg-ink" : "bg-rule"
+                      }`}
+                    >
+                      <span
+                        className={`block w-3.5 h-3.5 rounded-full bg-white shadow-sm transform transition-transform ${
+                          callEnabled ? "translate-x-5" : "translate-x-0.5"
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                {/* 5 Calm Horizontal Setting Rows (Zero <select>) */}
+                <div className="divide-y divide-rule/80 border-b border-rule">
+                  {/* Row 1: US +1 Phone Number + 10s Voice OTP Verify */}
+                  <div className="py-4 space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                      <div className="sm:col-span-4">
+                        <div className="text-xs font-medium text-ink">
+                          US phone number
+                        </div>
+                        <div
+                          className={`text-[11px] mt-0.5 ${
+                            phoneVerified
+                              ? "text-emerald-700"
+                              : "text-amber-700"
+                          }`}
+                        >
+                          {phoneVerified ? "✓ Verified (+1 US)" : "Unverified"}
+                        </div>
+                      </div>
+                      <div className="sm:col-span-8 flex items-center gap-2">
+                        <span className="clean-input rounded-lg px-2.5 py-2 text-xs font-mono text-ink bg-surface/50 shrink-0">
+                          +1 US
+                        </span>
+                        <input
+                          type="tel"
+                          value={phoneInput}
+                          onChange={(e) => {
+                            setPhoneInput(e.target.value);
+                            setPhoneVerified(false);
+                          }}
+                          placeholder="(415) 890-4321"
+                          className="clean-input flex-1 rounded-lg px-3 py-2 text-xs font-mono text-ink bg-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={handleStartPhoneVerify}
+                          className="px-2.5 py-2 rounded-lg border border-rule bg-white hover:border-ink text-xs font-medium text-ink shrink-0 cursor-pointer"
+                        >
+                          10s Verify Call
+                        </button>
+                      </div>
+                    </div>
+
+                    {pendingOtpHint && !phoneVerified && (
+                      <div className="sm:ml-[33.333%] flex flex-wrap items-center gap-2 pt-1">
+                        <input
+                          type="text"
+                          maxLength={6}
+                          value={otpInput}
+                          onChange={(e) => setOtpInput(e.target.value)}
+                          placeholder="4-digit spoken code"
+                          className="clean-input w-36 rounded-lg px-3 py-1.5 text-xs font-mono text-ink bg-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={handleConfirmOtpCode}
+                          className="px-3 py-1.5 rounded-lg bg-ink hover:bg-cobalt text-paper text-xs font-medium cursor-pointer"
+                        >
+                          Confirm OTP
+                        </button>
+                        {pendingOtpHint !== "sent" && (
+                          <span className="font-mono text-[11px] text-muted">
+                            Dev spoken code: {pendingOtpHint}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Row 2: Daily Call Time & Days */}
+                  <div className="py-4 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                    <div className="sm:col-span-4">
+                      <div className="text-xs font-medium text-ink">
+                        Call schedule
+                      </div>
+                      <div className="text-[11px] text-muted mt-0.5">
+                        {tzOpt.shortLabel} · 8am–9pm TCPA
+                      </div>
+                    </div>
+                    <div className="sm:col-span-8 flex flex-wrap items-center gap-3">
+                      <input
+                        type="time"
+                        value={callTime}
+                        onChange={(e) => setCallTime(e.target.value)}
+                        className="clean-input rounded-lg px-3 py-2 text-xs font-mono text-ink bg-white w-32"
+                      />
+                      <div className="flex items-center gap-1">
+                        {CALL_DAYS.map((d) => {
+                          const active = activeDays.includes(d.iso);
+                          return (
+                            <button
+                              key={d.iso}
+                              type="button"
+                              title={d.name}
+                              onClick={() => toggleCallDay(d.iso)}
+                              className={`w-7 h-7 rounded-full text-[11px] font-medium transition-colors border flex items-center justify-center cursor-pointer ${
+                                active
+                                  ? "bg-ink text-paper border-ink"
+                                  : "bg-white text-muted border-rule hover:border-ink hover:text-ink"
+                              }`}
+                            >
+                              {d.short}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Row 3: Missed Call Retry (Custom Popover — Zero <select>) */}
+                  <div className="py-4 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                    <div className="sm:col-span-4">
+                      <div className="text-xs font-medium text-ink">
+                        If I miss the call
+                      </div>
+                      <div className="text-[11px] text-muted mt-0.5">
+                        Max 2 retries · zero spam
+                      </div>
+                    </div>
+                    <div className="sm:col-span-8">
+                      <div className="relative inline-block">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenMenu(openMenu === "retry" ? null : "retry")
+                          }
+                          className="clean-input rounded-lg px-3 py-2 text-xs text-ink bg-white flex items-center justify-between gap-4 min-w-[215px] cursor-pointer"
+                        >
+                          <span>{activeRetryLabel}</span>
+                          <svg
+                            className="w-3.5 h-3.5 text-muted"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                          >
+                            <path d="m6 9 6 6 6-6" />
+                          </svg>
+                        </button>
+
+                        {openMenu === "retry" && (
+                          <div className="absolute left-0 top-full mt-1.5 w-56 bg-white border border-rule rounded-xl shadow-lg py-1 z-40 text-xs">
+                            {RETRY_OPTIONS.map((opt) => (
+                              <button
+                                key={opt.mins}
+                                type="button"
+                                onClick={() => {
+                                  setRetryMins(opt.mins);
+                                  setOpenMenu(null);
+                                }}
+                                className={`w-full text-left px-3 py-1.5 hover:bg-surface text-ink cursor-pointer ${
+                                  opt.mins === retryMins ? "font-semibold" : ""
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Row 4: Auto-Publish Time & Mode */}
+                  <div className="py-4 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                    <div className="sm:col-span-4">
+                      <div className="text-xs font-medium text-ink">
+                        Auto-post to LinkedIn
+                      </div>
+                      <div className="text-[11px] text-muted mt-0.5">
+                        Published via bundle.social
+                      </div>
+                    </div>
+                    <div className="sm:col-span-8 flex flex-wrap items-center gap-2.5">
+                      <input
+                        type="time"
+                        value={publishTime}
+                        onChange={(e) => setPublishTime(e.target.value)}
+                        className="clean-input rounded-lg px-3 py-2 text-xs font-mono text-ink bg-white w-32"
+                      />
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenMenu(
+                              openMenu === "pubmode" ? null : "pubmode"
+                            )
+                          }
+                          className="clean-input rounded-lg px-3 py-2 text-xs text-ink bg-white flex items-center justify-between gap-3 cursor-pointer"
+                        >
+                          <span>{activePubModeLabel}</span>
+                          <svg
+                            className="w-3.5 h-3.5 text-muted"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                          >
+                            <path d="m6 9 6 6 6-6" />
+                          </svg>
+                        </button>
+
+                        {openMenu === "pubmode" && (
+                          <div className="absolute left-0 top-full mt-1.5 w-64 bg-white border border-rule rounded-xl shadow-lg py-1 z-40 text-xs">
+                            {PUBLISH_MODE_OPTIONS.map((opt) => (
+                              <button
+                                key={opt.mode}
+                                type="button"
+                                onClick={() => {
+                                  setPublishMode(opt.mode);
+                                  setOpenMenu(null);
+                                }}
+                                className={`w-full text-left px-3 py-1.5 hover:bg-surface text-ink cursor-pointer ${
+                                  opt.mode === publishMode
+                                    ? "font-semibold"
+                                    : ""
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Row 5: Auto Visual + US TCPA Consent */}
+                  <div className="py-4 grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                    <div className="sm:col-span-4">
+                      <div className="text-xs font-medium text-ink">
+                        Visual &amp; TCPA consent
+                      </div>
+                      <div className="text-[11px] text-muted mt-0.5">
+                        {voiceTeam.callSchedule.callMinutesUsedThisMonth} /{" "}
+                        {voiceTeam.callSchedule.callMinutesLimit}m used
+                      </div>
+                    </div>
+                    <div className="sm:col-span-8 space-y-2.5">
+                      <label className="flex items-center gap-2 text-xs text-ink-soft cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={autoVisual}
+                          onChange={(e) => setAutoVisual(e.target.checked)}
+                          className="accent-ink"
+                        />
+                        <span>Auto-generate 4:5 visual based on what I say</span>
+                      </label>
+
+                      <label className="flex items-start gap-2 text-[11.5px] text-ink-soft leading-relaxed cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={tcpaConsented}
+                          onChange={(e) => setTcpaConsented(e.target.checked)}
+                          className="accent-ink mt-0.5"
+                        />
+                        <span>
+                          I consent to scheduled automated AI Ghostwriter calls
+                          to my verified +1 number (8:00 AM–9:00 PM local). Say{" "}
+                          <span className="font-mono text-ink">
+                            &quot;stop calling&quot;
+                          </span>{" "}
+                          anytime to opt out immediately.
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Quiet 1-Line Summary + Actions */}
+                <div className="space-y-4">
+                  <div className="text-xs text-ink-soft leading-relaxed">
+                    {!callEnabled ? (
+                      <span>
+                        Daily AI Phone Call is currently paused. Toggle{" "}
+                        <strong className="text-ink">On</strong> above to
+                        resume.
+                      </span>
+                    ) : (
+                      <span>
+                        Calls{" "}
+                        <strong className="text-ink">
+                          +1 {phoneInput || "(415) 890-4321"}
+                        </strong>{" "}
+                        ({daySummary}) at{" "}
+                        <strong className="text-ink">
+                          {format24To12(callTime)}
+                        </strong>{" "}
+                        (
+                        {retryMins > 0
+                          ? `retries in ${retryMins}m if missed`
+                          : "skips day if missed"}
+                        ) →{" "}
+                        {publishMode === "auto"
+                          ? "publishes to LinkedIn at "
+                          : "emails 15m preview cancel link, then publishes at "}
+                        <strong className="text-ink">
+                          {format24To12(publishTime)}
+                        </strong>
+                        .
+                      </span>
+                    )}
+                  </div>
+
+                  {callBanner && (
+                    <div className="text-xs text-ink-soft border-l-2 border-cobalt pl-3 py-0.5 space-y-1">
+                      <div>{callBanner}</div>
+                      {latestPreviewUrl && (
+                        <div>
+                          <Link
+                            href={latestPreviewUrl.replace(
+                              /^https?:\/\/[^/]+/i,
+                              ""
+                            )}
+                            target="_blank"
+                            className="font-medium text-cobalt hover:underline"
+                          >
+                            Open 15-minute post preview / cancel link ↗
+                          </Link>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => handleSaveDailyCallSchedule()}
+                      className="px-4 py-2 rounded-lg bg-ink hover:bg-cobalt text-paper text-xs font-medium transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      Save schedule
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={handleTestDailyCall}
+                      className="px-3.5 py-2 rounded-lg border border-rule bg-white hover:border-ink text-xs font-medium text-ink-soft hover:text-ink transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      {isPending ? "Calling…" : "Test call now"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Calm Toast */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 bg-ink text-paper px-4 py-2.5 rounded-xl shadow-lg text-xs font-medium">
+          {toast}
+        </div>
+      )}
+    </section>
+  );
+}

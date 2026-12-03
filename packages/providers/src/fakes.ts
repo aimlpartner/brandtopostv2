@@ -1,0 +1,1004 @@
+import { createHash } from "node:crypto";
+import { GEMINI_MODELS, getEnv } from "@brandtopost/config";
+import { UsPhoneE164Schema, type PaidPlanTier } from "@brandtopost/contracts";
+import type { z } from "zod";
+import { ProviderError } from "./errors";
+import { FakeJobQueueAdapter } from "./job-queue";
+import { verifyStripeWebhookSignatureHeader } from "./live-phase6";
+import type {
+  AsyncTranscriberPort,
+  AuthenticatedSessionUser,
+  AuthSessionPort,
+  BillingPort,
+  BrowserRunPort,
+  EmailSenderPort,
+  ImagePlatePort,
+  LinkedInScraperPort,
+  LlmGatewayPort,
+  LlmTaskKind,
+  ObjectStoragePort,
+  ProviderRegistry,
+  SocialPublisherPort,
+  VisionPort,
+  VoiceAgentPort,
+} from "./ports";
+
+// Valid 1x1 transparent PNG bytes
+const VALID_1X1_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64"
+);
+
+// Valid minimal PDF 1.4 header/trailer bytes
+const VALID_MINIMAL_PDF = Buffer.from(
+  "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/MediaBox[0 0 1080 1350]/Parent 2 0 R>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n",
+  "utf-8"
+);
+
+function deterministicUuid(seed: string): string {
+  const hex = createHash("sha256").update(seed).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+export class FakeSocialPublisherAdapter implements SocialPublisherPort {
+  private readonly publishedByIdempotency = new Map<
+    string,
+    { externalPostId: string; postUrl: string }
+  >();
+  private readonly commentsByIdempotency = new Map<
+    string,
+    { commentId: string }
+  >();
+  public publishCallCount = 0;
+
+  async createAuthUrl(input: { workspaceId: string; redirectUri: string }) {
+    const externalTeamId = `fake_team_${input.workspaceId.slice(0, 8)}`;
+    const url = `${input.redirectUri}?teamId=${encodeURIComponent(externalTeamId)}&mode=fake`;
+    return { url, externalTeamId };
+  }
+
+  async completeAuth(input: { workspaceId: string; externalTeamId: string }) {
+    return {
+      externalTeamId: input.externalTeamId,
+      externalAccountId: `bs_acc_${input.workspaceId.slice(0, 8)}`,
+      linkedinUrn: `urn:li:person:${input.workspaceId.slice(0, 8)}`,
+      linkedinSlug: "arjunmehta",
+      displayName: "Arjun Mehta",
+      headline: "Founder @ BrandToPost",
+      avatarUrl: "https://i.pravatar.cc/120?img=68",
+    };
+  }
+
+  async publishTextOrImage(
+    input: { externalAccountId: string; bodyText: string; imageSignedUrl?: string },
+    idempotencyKey: string
+  ) {
+    const existing = this.publishedByIdempotency.get(idempotencyKey);
+    if (existing) return existing;
+
+    this.publishCallCount += 1;
+    const hash = createHash("sha256")
+      .update(`${idempotencyKey}:${input.externalAccountId}`)
+      .digest("hex")
+      .slice(0, 12);
+    const created = {
+      externalPostId: `li_post_${hash}`,
+      postUrl: `https://www.linkedin.com/feed/update/urn:li:share:${hash}`,
+    };
+    this.publishedByIdempotency.set(idempotencyKey, created);
+    return created;
+  }
+
+  async publishPdfDocument(
+    input: {
+      externalAccountId: string;
+      bodyText: string;
+      pdfSignedUrl: string;
+      documentTitle: string;
+    },
+    idempotencyKey: string
+  ) {
+    return this.publishTextOrImage(
+      {
+        externalAccountId: input.externalAccountId,
+        bodyText: input.bodyText,
+        imageSignedUrl: input.pdfSignedUrl,
+      },
+      idempotencyKey
+    );
+  }
+
+  async postFirstComment(
+    input: { externalPostId: string; body: string },
+    idempotencyKey: string
+  ) {
+    const existing = this.commentsByIdempotency.get(idempotencyKey);
+    if (existing) return existing;
+
+    const hash = createHash("sha256")
+      .update(`${idempotencyKey}:${input.externalPostId}:${input.body}`)
+      .digest("hex")
+      .slice(0, 10);
+    const created = { commentId: `li_comment_${hash}` };
+    this.commentsByIdempotency.set(idempotencyKey, created);
+    return created;
+  }
+
+  async fetchAccountAnalytics(input: { externalAccountId: string; days: number }) {
+    return {
+      externalAccountId: input.externalAccountId,
+      days: input.days,
+      totalImpressions: 18420,
+      totalLikes: 412,
+      totalComments: 89,
+      totalReposts: 27,
+      posts: [
+        {
+          externalPostId: "li_post_demo_01",
+          snapshotDate: "2026-12-01",
+          impressions: 9400,
+          likes: 215,
+          comments: 48,
+          reposts: 15,
+          profileVisits: 64,
+        },
+      ],
+    };
+  }
+}
+
+export class FakeLlmGatewayAdapter implements LlmGatewayPort {
+  private buildDefaultPayload(
+    task: LlmTaskKind,
+    variables: Record<string, unknown>
+  ): unknown {
+    const topic =
+      typeof variables.topic === "string" && variables.topic.trim().length > 0
+        ? variables.topic.trim().replace(/\.$/, "")
+        : "Why we simplified 5 pricing tiers down to 2";
+    const proof =
+      typeof variables.proof === "string" && variables.proof.trim().length > 0
+        ? variables.proof.trim().replace(/\.$/, "")
+        : "We cut the friction in 14 days and enterprise replies rose 31%";
+    const postType =
+      typeof variables.postType === "string" ? variables.postType : "story";
+    const brandBlend = Boolean(variables.brandBlend);
+    const brandName =
+      typeof variables.brandName === "string" && variables.brandName.trim()
+        ? variables.brandName.trim()
+        : "BrandToPost";
+    const brandWebsiteUrl =
+      typeof variables.brandWebsiteUrl === "string" &&
+      variables.brandWebsiteUrl.trim()
+        ? variables.brandWebsiteUrl.trim()
+        : null;
+
+    switch (task) {
+      case "team_rewriter": {
+        const roleLow =
+          typeof variables.roleTitle === "string"
+            ? variables.roleTitle.toLowerCase()
+            : "";
+        const variantIdx =
+          typeof variables.rewriteVariant === "number"
+            ? variables.rewriteVariant
+            : 0;
+        let blocks: string[];
+        if (
+          roleLow.includes("cto") ||
+          roleLow.includes("eng") ||
+          roleLow.includes("tech")
+        ) {
+          blocks =
+            variantIdx % 2 === 1
+              ? [
+                  "One technical lesson from shipping this sprint:",
+                  `${topic}.`,
+                  "We cut brittle moving parts so every render and webhook stays deterministic under load.",
+                  "Happy to walk through the architecture if your engineering team is tackling a similar problem.",
+                ]
+              : [
+                  "Building this behind the scenes taught our engineering team a lot:",
+                  `${topic}.`,
+                  "We focused on stripping complexity instead of adding flashy layers nobody asked for.",
+                  "Happy to share technical details if you are building something similar.",
+                ];
+        } else if (
+          roleLow.includes("growth") ||
+          roleLow.includes("market") ||
+          roleLow.includes("sales")
+        ) {
+          blocks =
+            variantIdx % 2 === 1
+              ? [
+                  "What prospects kept asking us on calls all quarter:",
+                  `${topic}.`,
+                  "Removing extra logins and manual copy-pasting turned weekly consistency from a chore into a 2-minute habit.",
+                ]
+              : [
+                  "A quick update from our growth side that teams kept asking us for:",
+                  `${topic}.`,
+                  "Seeing real operators use this without extra friction has been the best part of the quarter.",
+                  "Drop a note if you want to see how teams run it.",
+                ];
+        } else {
+          blocks =
+            variantIdx % 2 === 1
+              ? [
+                  "One thing I noticed while building this with customers:",
+                  `${topic}.`,
+                  "Simple tools win when they respect busy people's time and protect their real voice.",
+                ]
+              : [
+                  "We built this because operators drop gold on calls and freeze on blank docs:",
+                  `${topic}.`,
+                  "Grateful to everyone who gave blunt feedback along the way.",
+                ];
+        }
+        const hook = (blocks[0] ?? topic).slice(0, 180);
+        return {
+          hook,
+          bodyBlocks: blocks,
+          fullBodyText: blocks.join("\n\n"),
+          extractedUrls: brandWebsiteUrl ? [brandWebsiteUrl] : [],
+          suggestedFirstComment: brandWebsiteUrl
+            ? `Full details here: ${brandWebsiteUrl}`
+            : null,
+          suggestedVisualFormat: "single",
+          antiSlopClean: true,
+        };
+      }
+      case "writer": {
+        let blocks: string[];
+        let suggestedVisualFormat: "single" | "pdf_deck" = "single";
+
+        if (postType === "contrarian") {
+          blocks = [
+            "Unpopular truth:",
+            `${topic}.`,
+            `${proof}.`,
+            "Most teams copy safe templates instead of testing what actually earns buyer trust.",
+          ];
+        } else if (postType === "howto") {
+          suggestedVisualFormat = "pdf_deck";
+          blocks = [
+            `${topic}:`,
+            "1. Start from one concrete bottleneck you observed this week.",
+            `2. ${proof}.`,
+            "3. Cut warm-up intros, emojis, and filler words before publishing.",
+            "Simple repeatable loops beat willpower every single week.",
+          ];
+        } else if (postType === "win") {
+          blocks = [
+            "Real result from this week:",
+            `${topic}.`,
+            `The outcome: ${proof}.`,
+            "Small focused fixes consistently outperform complicated overhauls.",
+          ];
+        } else if (postType === "bts") {
+          blocks = [
+            "Behind the scenes on something we rarely share publicly:",
+            `${topic}.`,
+            `${proof}.`,
+            "Honest process notes spark sharper conversations than polished announcements.",
+          ];
+        } else {
+          blocks = [
+            "Something clicked for me this week.",
+            `${topic}.`,
+            `${proof}.`,
+            "Sharing the real unpolished lesson beats waiting for a perfect post every time.",
+          ];
+        }
+
+        if (brandBlend) {
+          blocks.push(
+            `That exact capture gap is why we built ${brandName} around 2-minute spoken stories and clean 4:5 visuals.`
+          );
+        }
+
+        const hook = (blocks[0] ?? topic).slice(0, 180);
+        const fullBodyText = blocks.join("\n\n");
+        return {
+          hook,
+          bodyBlocks: blocks,
+          fullBodyText,
+          extractedUrls: brandBlend && brandWebsiteUrl ? [brandWebsiteUrl] : [],
+          suggestedFirstComment:
+            brandBlend && brandWebsiteUrl
+              ? `Try unlimited voice interviews + free MCP here: ${brandWebsiteUrl}`
+              : null,
+          suggestedVisualFormat,
+          antiSlopClean: true,
+        };
+      }
+      case "style_cloner":
+        return {
+          version: 6,
+          vibeLabel: "Blunt & Grounded Operator",
+          mobileFormatting: {
+            targetCharsPerLine: 50,
+            maxLinesPerParagraph: 2,
+            hookMaxChars: 160,
+            usesNumberedLists: true,
+          },
+          signatureMoves: [
+            "Opens with a concrete event or metric",
+            "1-2 line paragraphs tuned for 50ch mobile fold",
+          ],
+          hardRules: ["Zero em dashes", "Zero hashtag spam"],
+          antiSlopClean: true,
+        };
+      case "art_director": {
+        const format =
+          variables.visualFormat === "pdf_deck" ? "pdf_deck" : "single";
+        const accentHex =
+          typeof variables.accentHex === "string" &&
+          /^#[0-9A-Fa-f]{6}$/.test(variables.accentHex)
+            ? variables.accentHex
+            : "#134E8E";
+        const authorSig =
+          typeof variables.authorSignature === "string" &&
+          variables.authorSignature.trim()
+            ? variables.authorSignature.trim()
+            : "Arjun Mehta";
+        const customDirection =
+          typeof variables.customArtDirection === "string"
+            ? variables.customArtDirection.trim()
+            : "";
+        const combinedSignal = `${topic} ${proof} ${customDirection}`.toLowerCase();
+
+        const visualFamily = /\b(sketch|whiteboard|napkin|ink)\b/.test(
+          combinedSignal
+        )
+          ? "ink_sketch"
+          : /\b(\d+%|\d+ms|\d+x|demos|tiers|conversion|latency|chart)\b/.test(
+                combinedSignal
+              )
+            ? "vector_svg_data"
+            : format === "pdf_deck"
+              ? "matte_text_plate"
+              : "editorial_still_life";
+
+        const headlineShort =
+          topic.split(/\s+/).slice(0, 7).join(" ").slice(0, 52) ||
+          "2 plans beat 5 tiers.";
+
+        if (format === "pdf_deck") {
+          return {
+            version: 1,
+            aspectRatio: "4:5",
+            visualFamily,
+            brandBlendUsed: brandBlend,
+            palette: {
+              paperHex: "#F7F6F2",
+              inkHex: "#121210",
+              accentHex,
+            },
+            fonts: {
+              displayFont: "Instrument Serif",
+              bodyFont: "Inter",
+            },
+            authorSignature: authorSig,
+            slides: [
+              {
+                slideIndex: 0,
+                kind: "cover",
+                eyebrow: "OPERATOR BREAKDOWN",
+                headline: `${headlineShort}.`,
+                supportingText: proof.slice(0, 72),
+                layoutMode: "matte_editorial",
+                solvedBox: {
+                  origin_x: 0.08,
+                  origin_y: 0.34,
+                  width: 0.82,
+                  height: 0.4,
+                },
+                measuredLuminance: brandBlend ? 45 : 245,
+                textInkHex: brandBlend ? "#FAF7F2" : "#121210",
+                logoCorner: "top_left",
+                logoVariant: brandBlend ? "light_svg" : "monogram",
+              },
+              {
+                slideIndex: 1,
+                kind: "body",
+                eyebrow: "01 · THE BOTTLENECK",
+                headline: "Buyers spot recycled AI hooks in 2 seconds.",
+                supportingText:
+                  "Generic daily templates flatten your perspective into polite corporate noise that decision-makers scroll past immediately.",
+                layoutMode: "matte_editorial",
+                solvedBox: {
+                  origin_x: 0.08,
+                  origin_y: 0.28,
+                  width: 0.82,
+                  height: 0.46,
+                },
+                measuredLuminance: 245,
+                textInkHex: "#121210",
+                logoCorner: "top_left",
+                logoVariant: brandBlend ? "dark_svg" : "monogram",
+              },
+              {
+                slideIndex: 2,
+                kind: "body",
+                eyebrow: "02 · THE EVIDENCE",
+                headline: "Measure the real shift with plain digits.",
+                supportingText: `${proof}. Grounded operator numbers outperform vague claims every week.`,
+                layoutMode: "svg_data",
+                solvedBox: {
+                  origin_x: 0.08,
+                  origin_y: 0.16,
+                  width: 0.84,
+                  height: 0.62,
+                },
+                measuredLuminance: 245,
+                textInkHex: "#121210",
+                logoCorner: "top_left",
+                logoVariant: brandBlend ? "dark_svg" : "monogram",
+              },
+              {
+                slideIndex: 3,
+                kind: "body",
+                eyebrow: "03 · MOBILE RHYTHM",
+                headline: "Keep paragraphs under 2 mobile lines.",
+                supportingText:
+                  "Wrap cleanly at 50 characters per line, cut warm-up intros, and move external links to the first comment.",
+                layoutMode: "matte_editorial",
+                solvedBox: {
+                  origin_x: 0.08,
+                  origin_y: 0.28,
+                  width: 0.82,
+                  height: 0.46,
+                },
+                measuredLuminance: 245,
+                textInkHex: "#121210",
+                logoCorner: "top_left",
+                logoVariant: brandBlend ? "dark_svg" : "monogram",
+              },
+              {
+                slideIndex: 4,
+                kind: "closer",
+                eyebrow: "TAKEAWAY",
+                headline: "Two honest stories beat 30 templates.",
+                supportingText: brandBlend ? brandName : authorSig,
+                layoutMode: "matte_editorial",
+                solvedBox: {
+                  origin_x: 0.08,
+                  origin_y: 0.36,
+                  width: 0.82,
+                  height: 0.36,
+                },
+                measuredLuminance: 245,
+                textInkHex: "#121210",
+                logoCorner: "bottom_right",
+                logoVariant: brandBlend ? "dark_svg" : "monogram",
+              },
+            ],
+          };
+        }
+
+        const singleLayoutMode =
+          visualFamily === "vector_svg_data" ? "svg_data" : "continuous_overlay";
+
+        return {
+          version: 1,
+          aspectRatio: "4:5",
+          visualFamily,
+          brandBlendUsed: brandBlend,
+          palette: {
+            paperHex: "#F7F6F2",
+            inkHex: "#121210",
+            accentHex,
+          },
+          fonts: {
+            displayFont: "Instrument Serif",
+            bodyFont: "Inter",
+          },
+          authorSignature: authorSig,
+          slides: [
+            {
+              slideIndex: 0,
+              kind: "single",
+              eyebrow: customDirection
+                ? customDirection.slice(0, 36).toUpperCase()
+                : visualFamily.replace(/_/g, " ").toUpperCase(),
+              headline: `${headlineShort}.`,
+              supportingText: proof.slice(0, 80),
+              layoutMode: singleLayoutMode,
+              cleanPlatePrompt:
+                customDirection ||
+                "Two matte ceramic blocks on warm limestone, upper right subject, wide negative space lower left, soft morning light, strictly no text, no people",
+              solvedBox: {
+                origin_x: 0.08,
+                origin_y: 0.62,
+                width: 0.54,
+                height: 0.26,
+              },
+              measuredLuminance: 244,
+              textInkHex: "#121210",
+              logoCorner: "top_left",
+              logoVariant: brandBlend ? "dark_svg" : "monogram",
+            },
+          ],
+        };
+      }
+      case "brain_synthesizer":
+        return {
+          overview: "B2B LinkedIn content engine grounded in real founder stories.",
+          visualKitNotes: "Warm editorial paper with deep cobalt accents.",
+          offers: "Voice-to-Post, Native-grade 4:5 visuals, and exact-minute publishing.",
+          icp: "Founders, operators, and executive ghostwriters.",
+          proofStats: "6 demos booked from a 2-minute voice note.",
+          battlecards: "Zero generic AI slop; 100% vector typography.",
+          lexicon: "Direct, numerical, zero corporate jargon.",
+        };
+    }
+  }
+
+  async generateStructured<T>(req: {
+    task: LlmTaskKind;
+    promptId: string;
+    schema: z.ZodType<T, z.ZodTypeDef, unknown>;
+    variables: Record<string, unknown>;
+    workspaceId: string;
+    correlationId: string;
+  }) {
+    const candidate =
+      "mockResponse" in req.variables
+        ? req.variables.mockResponse
+        : this.buildDefaultPayload(req.task, req.variables);
+
+    const parsed = req.schema.parse(candidate);
+    return {
+      data: parsed,
+      modelUsed: `${GEMINI_MODELS.writerPrimary}:fake`,
+      promptVersion: `${req.promptId}@v1`,
+      costMicros: 0,
+    };
+  }
+}
+
+export class FakeImagePlateAdapter implements ImagePlatePort {
+  async generateCleanPlate(_input: {
+    prompt: string;
+    aspectRatio: "4:5" | "1:1";
+    correlationId: string;
+  }) {
+    return {
+      pngBuffer: Buffer.from(VALID_1X1_PNG),
+      costMicros: 0,
+    };
+  }
+}
+
+export class FakeVisionAdapter implements VisionPort {
+  async analyzePlateSaliency(_pngBuffer: Buffer) {
+    return {
+      subject_box: { x_min: 0.42, y_min: 0.08, x_max: 0.9, y_max: 0.56 },
+      free_space_box: {
+        origin_x: 0.08,
+        origin_y: 0.62,
+        width: 0.54,
+        height: 0.26,
+      },
+      leading_line_y: 0.62,
+      best_logo_corner: "top_left" as const,
+      plate_crowded: false,
+    };
+  }
+
+  async auditRenderedVisual(_pngBuffer: Buffer, _intendedHeadline: string) {
+    return {
+      face_or_subject_overlap: false,
+      logo_collision: false,
+      text_clipped_or_overflowing: false,
+      mobile_readability_pass: true,
+      whitespace_cleanliness_score: 9,
+      fix_action: "none" as const,
+    };
+  }
+
+  async extractBrandKitFromSite(input: {
+    screenshotPng: Buffer;
+    candidateLogos: Array<{ url: string; format: "svg" | "png" | "webp" | "unknown"; altText?: string }>;
+  }) {
+    return {
+      primaryHex: "#134E8E",
+      paperHex: "#F7F6F2",
+      inkHex: "#121210",
+      accentHex: "#134E8E",
+      displayFont: "Instrument Serif",
+      bodyFont: "Inter",
+      selectedLogoUrl: input.candidateLogos[0]?.url ?? null,
+      coreOfferSummary:
+        "Turn 2-minute voice notes and real founder stories into LinkedIn posts and vector carousels.",
+    };
+  }
+}
+
+export class FakeBrowserRunAdapter implements BrowserRunPort {
+  async renderHtmlToPng(
+    _html: string,
+    _viewport: { width: number; height: number; deviceScaleFactor: number }
+  ) {
+    return Buffer.from(VALID_1X1_PNG);
+  }
+
+  async renderHtmlToPdf(
+    _html: string,
+    _pageSize: { widthPx: number; heightPx: number }
+  ) {
+    return Buffer.from(VALID_MINIMAL_PDF);
+  }
+
+  async crawlSite(url: string, maxPages: number) {
+    return {
+      pages: Array.from({ length: Math.min(maxPages, 3) }, (_, idx) => ({
+        url: idx === 0 ? url : `${url.replace(/\/$/, "")}/page-${idx}`,
+        markdown: `# BrandToPost Page ${idx + 1}\n\nVoice-first LinkedIn publishing for founders.`,
+      })),
+      screenshotPng: Buffer.from(VALID_1X1_PNG),
+      domAssets: {
+        title: "BrandToPost",
+        description: "Voice-first LinkedIn content engine",
+        detectedFonts: ["Instrument Serif", "Inter"],
+        detectedHexColors: ["#134E8E", "#F7F6F2", "#121210"],
+        logoCandidates: [
+          {
+            url: `${url.replace(/\/$/, "")}/logo.svg`,
+            format: "svg" as const,
+            altText: "Brand Logo",
+          },
+        ],
+      },
+    };
+  }
+}
+
+export class FakeLinkedInScraperAdapter implements LinkedInScraperPort {
+  async scrapeCreatorPosts(linkedinProfileUrl: string, limit: number) {
+    const slugMatch = linkedinProfileUrl.match(/linkedin\.com\/in\/([^/?#]+)/i);
+    const slug = (slugMatch?.[1] ?? "arjunmehta").toLowerCase();
+    const count = Math.min(Math.max(limit, 1), 5);
+
+    return {
+      profile: {
+        linkedinSlug: slug,
+        fullName: slug === "arjunmehta" ? "Arjun Mehta" : `Creator (${slug})`,
+        headline: "Building B2B software in public",
+        avatarUrl: "https://i.pravatar.cc/120?img=68",
+        followerCount: 14200,
+      },
+      posts: Array.from({ length: count }, (_, idx) => ({
+        externalPostUrn: `urn:li:activity:${slug}_${idx + 1}`,
+        postUrl: `https://www.linkedin.com/posts/${slug}_post-${idx + 1}`,
+        bodyText: `Lesson ${idx + 1}: Talk to 5 customers before writing a single line of roadmap doc.`,
+        mediaKind: "image" as const,
+        likesCount: 140 + idx * 35,
+        commentsCount: 24 + idx * 6,
+        repostsCount: 5 + idx,
+        postedAtIso: new Date(
+          Date.now() - idx * 86_400_000
+        ).toISOString(),
+      })),
+    };
+  }
+}
+
+export class FakeVoiceAgentAdapter implements VoiceAgentPort {
+  private readonly callsByIdempotency = new Map<
+    string,
+    { livekitCallId: string }
+  >();
+
+  async createWebCallToken(input: {
+    workspaceId: string;
+    sessionKind: "onboarding" | "studio";
+    contextSummary: string;
+  }) {
+    const roomName = `btp_${input.sessionKind}_${input.workspaceId.slice(0, 8)}`;
+    return {
+      roomName,
+      participantToken: `fake_lk_tok_${Buffer.from(roomName).toString("hex")}`,
+      wsUrl: "wss://fake.livekit.local",
+    };
+  }
+
+  async dispatchOutboundUsCall(
+    input: {
+      phoneE164: string;
+      callAttemptId: string;
+      contextSummary: string;
+    },
+    idempotencyKey: string
+  ) {
+    const phoneCheck = UsPhoneE164Schema.safeParse(input.phoneE164);
+    if (!phoneCheck.success) {
+      throw new ProviderError({
+        category: "PERMANENT",
+        code: "NON_US_PHONE_BLOCKED",
+        message: "Outbound AI calls are restricted to US +1 E.164 numbers",
+        retryable: false,
+      });
+    }
+
+    const existing = this.callsByIdempotency.get(idempotencyKey);
+    if (existing) return existing;
+
+    const created = {
+      livekitCallId: `lk_call_${createHash("sha256").update(idempotencyKey).digest("hex").slice(0, 12)}`,
+    };
+    this.callsByIdempotency.set(idempotencyKey, created);
+    return created;
+  }
+
+  async dispatchVerificationCall(
+    input: { phoneE164: string; code: string },
+    idempotencyKey: string
+  ) {
+    return this.dispatchOutboundUsCall(
+      {
+        phoneE164: input.phoneE164,
+        callAttemptId: deterministicUuid(idempotencyKey),
+        contextSummary: `Verification code ${input.code}`,
+      },
+      idempotencyKey
+    );
+  }
+}
+
+export class FakeAsyncTranscriberAdapter implements AsyncTranscriberPort {
+  async transcribeAudioUrl(signedAudioUrl: string) {
+    const text =
+      "Last Thursday we simplified our onboarding from 9 screens to 8 and completion jumped from 41 percent to 68 percent in 72 hours.";
+    return {
+      text: `${text} [source:${signedAudioUrl.slice(-12)}]`,
+      durationSec: 94,
+      wordsCount: text.split(/\s+/).length + 1,
+    };
+  }
+}
+
+export class FakeAuthSessionAdapter implements AuthSessionPort {
+  private readonly sessions = new Map<string, AuthenticatedSessionUser>();
+  private readonly magicLinksByIdempotency = new Map<
+    string,
+    { sent: boolean; previewUrl: string }
+  >();
+
+  async createGoogleOAuthUrl(input: { redirectTo: string }) {
+    const separator = input.redirectTo.includes("?") ? "&" : "?";
+    return {
+      url: `${input.redirectTo}${separator}code=fake_google_oauth_code`,
+    };
+  }
+
+  async sendMagicLink(
+    input: { email: string; redirectTo: string },
+    idempotencyKey: string
+  ) {
+    const existing = this.magicLinksByIdempotency.get(idempotencyKey);
+    if (existing) return existing;
+
+    const separator = input.redirectTo.includes("?") ? "&" : "?";
+    const created = {
+      sent: true,
+      previewUrl: `${input.redirectTo}${separator}code=fake_magic_${encodeURIComponent(input.email)}`,
+    };
+    this.magicLinksByIdempotency.set(idempotencyKey, created);
+    return created;
+  }
+
+  async exchangeCodeForSession(input: { code: string; emailHint?: string }) {
+    if (!input.code || input.code.trim().length === 0) {
+      throw new ProviderError({
+        category: "USER_ACTION_REQUIRED",
+        code: "INVALID_OAUTH_CODE",
+        message: "Missing OAuth or Magic Link code",
+        retryable: false,
+      });
+    }
+
+    const decodedEmail = input.code.startsWith("fake_magic_")
+      ? decodeURIComponent(input.code.replace("fake_magic_", ""))
+      : (input.emailHint ?? "arjun@brandtopost.com");
+
+    const userId = deterministicUuid(`user:${decodedEmail}`);
+    const workspaceId = deterministicUuid(`workspace:${decodedEmail}`);
+
+    const user: AuthenticatedSessionUser = {
+      userId,
+      email: decodedEmail,
+      fullName: "Arjun Mehta",
+      avatarUrl: "https://i.pravatar.cc/120?img=68",
+      workspaceId,
+      onboardingCompleted: false,
+      onboardingStep: 1,
+    };
+
+    const payloadBase64 = Buffer.from(JSON.stringify(user), "utf-8").toString(
+      "base64url"
+    );
+    const sessionToken = `btp_fake_sess.${payloadBase64}`;
+    this.sessions.set(sessionToken, user);
+    return { sessionToken, user };
+  }
+
+  async verifySessionToken(sessionToken: string) {
+    const inMemory = this.sessions.get(sessionToken);
+    if (inMemory) return inMemory;
+
+    if (!sessionToken.startsWith("btp_fake_sess.")) {
+      return null;
+    }
+
+    try {
+      const rawJson = Buffer.from(
+        sessionToken.slice("btp_fake_sess.".length),
+        "base64url"
+      ).toString("utf-8");
+      const parsed = JSON.parse(rawJson) as AuthenticatedSessionUser;
+      if (!parsed.userId || !parsed.workspaceId || !parsed.email) {
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  async issueSessionTokenForUser(
+    user: AuthenticatedSessionUser
+  ): Promise<string> {
+    const payloadBase64 = Buffer.from(JSON.stringify(user), "utf-8").toString(
+      "base64url"
+    );
+    const sessionToken = `btp_fake_sess.${payloadBase64}`;
+    this.sessions.set(sessionToken, user);
+    return sessionToken;
+  }
+}
+
+export class FakeObjectStorageAdapter implements ObjectStoragePort {
+  private readonly objects = new Map<
+    string,
+    { body: Buffer; contentType: string }
+  >();
+
+  async putObject(input: { key: string; body: Buffer; contentType: string }) {
+    this.objects.set(input.key, {
+      body: Buffer.from(input.body),
+      contentType: input.contentType,
+    });
+    return { key: input.key, sizeBytes: input.body.byteLength };
+  }
+
+  async createPresignedUploadUrl(input: {
+    key: string;
+    contentType: string;
+    expiresInSec: number;
+  }) {
+    return {
+      uploadUrl: `http://localhost:3000/api/fake-r2/upload?key=${encodeURIComponent(input.key)}&exp=${input.expiresInSec}`,
+      key: input.key,
+    };
+  }
+
+  async createPresignedDownloadUrl(input: {
+    key: string;
+    expiresInSec: number;
+  }) {
+    return {
+      downloadUrl: `http://localhost:3000/api/fake-r2/download?key=${encodeURIComponent(input.key)}&exp=${input.expiresInSec}`,
+    };
+  }
+
+  async deleteObject(key: string) {
+    this.objects.delete(key);
+  }
+}
+
+export class FakeEmailSenderAdapter implements EmailSenderPort {
+  private readonly sentByIdempotency = new Map<string, { messageId: string }>();
+
+  async sendTransactionalEmail(
+    _input: { to: string; subject: string; htmlBody: string },
+    idempotencyKey: string
+  ) {
+    const existing = this.sentByIdempotency.get(idempotencyKey);
+    if (existing) return existing;
+
+    const created = {
+      messageId: `fake_email_${createHash("sha256").update(idempotencyKey).digest("hex").slice(0, 12)}`,
+    };
+    this.sentByIdempotency.set(idempotencyKey, created);
+    return created;
+  }
+}
+
+export class FakeBillingAdapter implements BillingPort {
+  private readonly sessionsByIdempotency = new Map<
+    string,
+    { sessionId: string; checkoutUrl: string }
+  >();
+  public checkoutCallCount = 0;
+
+  async createCheckoutSession(
+    input: {
+      workspaceId: string;
+      ownerEmail: string;
+      plan: PaidPlanTier;
+      successUrl: string;
+      cancelUrl: string;
+      stripeCustomerId?: string | null;
+    },
+    idempotencyKey: string
+  ) {
+    const existing = this.sessionsByIdempotency.get(idempotencyKey);
+    if (existing) return existing;
+
+    this.checkoutCallCount += 1;
+    const hash = createHash("sha256")
+      .update(`${idempotencyKey}:${input.workspaceId}:${input.plan}`)
+      .digest("hex")
+      .slice(0, 14);
+    const sessionId = `cs_test_${hash}`;
+    const separator = input.successUrl.includes("?") ? "&" : "?";
+    const checkoutUrl = `${input.successUrl}${separator}fake_stripe_checkout=1&plan=${encodeURIComponent(
+      input.plan
+    )}&session_id=${encodeURIComponent(sessionId)}`;
+
+    const created = { sessionId, checkoutUrl };
+    this.sessionsByIdempotency.set(idempotencyKey, created);
+    return created;
+  }
+
+  async createCustomerPortalSession(input: {
+    workspaceId: string;
+    stripeCustomerId: string;
+    returnUrl: string;
+  }) {
+    const separator = input.returnUrl.includes("?") ? "&" : "?";
+    return {
+      portalUrl: `${input.returnUrl}${separator}fake_stripe_portal=1&customer=${encodeURIComponent(
+        input.stripeCustomerId
+      )}`,
+    };
+  }
+
+  verifyWebhookSignature(input: {
+    rawBody: string;
+    signatureHeader: string;
+    toleranceSec?: number;
+    nowEpochSec?: number;
+  }): boolean {
+    const secret =
+      getEnv().STRIPE_WEBHOOK_SECRET ?? "whsec_fake_phase6_default";
+    return verifyStripeWebhookSignatureHeader({
+      rawBody: input.rawBody,
+      signatureHeader: input.signatureHeader,
+      webhookSecret: secret,
+      toleranceSec: input.toleranceSec,
+      nowEpochSec: input.nowEpochSec,
+    });
+  }
+}
+
+export function createFakeProviderRegistry(): ProviderRegistry {
+  return {
+    mode: "fake",
+    socialPublisher: new FakeSocialPublisherAdapter(),
+    llmGateway: new FakeLlmGatewayAdapter(),
+    imagePlate: new FakeImagePlateAdapter(),
+    vision: new FakeVisionAdapter(),
+    browserRun: new FakeBrowserRunAdapter(),
+    linkedInScraper: new FakeLinkedInScraperAdapter(),
+    voiceAgent: new FakeVoiceAgentAdapter(),
+    transcriber: new FakeAsyncTranscriberAdapter(),
+    auth: new FakeAuthSessionAdapter(),
+    storage: new FakeObjectStorageAdapter(),
+    email: new FakeEmailSenderAdapter(),
+    billing: new FakeBillingAdapter(),
+    jobQueue: new FakeJobQueueAdapter(),
+  };
+}

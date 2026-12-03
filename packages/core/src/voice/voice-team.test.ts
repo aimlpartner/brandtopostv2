@@ -1,0 +1,335 @@
+import { randomUUID } from "node:crypto";
+import {
+  findPublicMagicLinkByRawToken,
+  getOrCreateVoiceAndTeamState,
+  getOrCreateWorkspacePosts,
+  updateVoiceAndTeamState,
+} from "@brandtopost/db";
+import { describe, expect, it } from "vitest";
+import {
+  actOnPublicTeamReviewByToken,
+  getPublicTeamReviewByToken,
+  rewriteSingleTeamDraftWorkflow,
+  runTeamFanOutDraftsWorkflow,
+  sendTeammateDraftLinkWorkflow,
+  upsertTeammateProfileWorkflow,
+} from "../team/workflows";
+import {
+  actOnPublicCallPreviewByToken,
+  completeDailyCallAndAutopostWorkflow,
+  completePublicVoiceUploadWorkflow,
+  computeNextDailyCallUtcIso,
+  confirmPhoneVerificationCodeWorkflow,
+  createPublicVoiceUploadUrlWorkflow,
+  getPublicCallPreviewByToken,
+  handleDailyCallNoAnswerWorkflow,
+  mintExecVoiceLinkWorkflow,
+  normalizeUsPhoneToE164,
+  reconcileLiveKitWebhookEvent,
+  runAudioRetentionPurgeCronWorkflow,
+  runPublishScheduledPostWorkflow,
+  runVoiceFanOutPostsWorkflow,
+  saveDailyCallScheduleWorkflow,
+  startPhoneVerificationCallWorkflow,
+} from "../index";
+
+describe("@brandtopost/core Phase 5 Voice, Daily Call, Magic Links & Team workflows", () => {
+  it("normalizes US +1 phone numbers, verifies 4-digit voice OTP, and enforces TCPA calling hours", async () => {
+    expect(normalizeUsPhoneToE164("(415) 890-4321")).toBe("+14158904321");
+    expect(normalizeUsPhoneToE164("+44 7911 123456")).toBeNull();
+    expect(normalizeUsPhoneToE164("+91 98765 43210")).toBeNull();
+
+    const workspaceId = randomUUID();
+    const verifyStart = await startPhoneVerificationCallWorkflow({
+      workspaceId,
+      rawPhone: "(415) 555-2671",
+    });
+    expect(verifyStart.ok).toBe(true);
+    expect(verifyStart.phoneE164).toBe("+14155552671");
+    expect(verifyStart.devPreviewCode).toMatch(/^\d{4}$/);
+
+    // Cannot enable autopilot while unverified
+    const blockedUnverified = saveDailyCallScheduleWorkflow({
+      workspaceId,
+      enabled: true,
+      rawPhone: "+14155552671",
+      tcpaConsented: true,
+      localCallTime: "08:30",
+      activeDays: [1, 2, 3, 4, 5],
+      retryDelayMins: 30,
+      localPublishTime: "09:45",
+      publishMode: "auto",
+      autoVisual: true,
+    });
+    expect(blockedUnverified.ok).toBe(false);
+
+    // Confirm spoken 4-digit OTP + TCPA consent
+    const confirmed = confirmPhoneVerificationCodeWorkflow({
+      workspaceId,
+      code: verifyStart.devPreviewCode!,
+      tcpaConsented: true,
+    });
+    expect(confirmed.verified).toBe(true);
+    expect(confirmed.state.callSchedule.phoneVerified).toBe(true);
+
+    // Reject call times outside 08:00-21:00 local window
+    const blockedNight = saveDailyCallScheduleWorkflow({
+      workspaceId,
+      enabled: true,
+      rawPhone: "+14155552671",
+      tcpaConsented: true,
+      localCallTime: "06:30",
+      activeDays: [1, 2, 3],
+      retryDelayMins: 30,
+      localPublishTime: "09:30",
+      publishMode: "auto",
+      autoVisual: true,
+    });
+    expect(blockedNight.ok).toBe(false);
+
+    const saved = saveDailyCallScheduleWorkflow({
+      workspaceId,
+      enabled: true,
+      rawPhone: "+14155552671",
+      tcpaConsented: true,
+      localCallTime: "08:30",
+      activeDays: [1, 2, 3, 4, 5],
+      retryDelayMins: 30,
+      localPublishTime: "09:45",
+      publishMode: "email_preview_15m",
+      autoVisual: true,
+    });
+    expect(saved.ok).toBe(true);
+    expect(saved.state.callSchedule.nextCallAtIso).toBeTruthy();
+
+    const nextFire = computeNextDailyCallUtcIso({
+      localCallTime: "08:15",
+      activeDays: [1, 2, 3, 4, 5],
+      ianaTimezone: "America/New_York",
+      afterUtc: new Date("2026-12-05T15:00:00Z"), // Saturday -> should skip to Monday!
+    });
+    expect(new Date(nextFire).getUTCDay()).toBe(1); // Monday
+  });
+
+  it("caps missed-call retries at 2 attempts and supports 15m preview cancel via /p/[token]", async () => {
+    const workspaceId = randomUUID();
+    const sessionId = randomUUID();
+
+    updateVoiceAndTeamState(workspaceId, (draft) => {
+      draft.callSchedule.publishMode = "email_preview_15m";
+      draft.callSchedule.retryDelayMins = 15;
+      draft.recordings.unshift({
+        id: sessionId,
+        workspaceId,
+        mode: "daily_phone_call",
+        title: "Morning Call",
+        speaker: "Arjun",
+        source: "Daily AI Phone Call",
+        prompts: [],
+        durationSec: 0,
+        durationLabel: "Dialing",
+        status: "in_progress",
+        dailyCallStatus: "dialing",
+        callAttemptNum: 1,
+        audioR2Key: null,
+        transcript: "",
+        angles: [],
+        linkedPostId: null,
+        previewCancelUrl: null,
+        createdAtIso: new Date().toISOString(),
+      });
+    });
+
+    // Retry #1
+    const r1 = await handleDailyCallNoAnswerWorkflow({ workspaceId, sessionId });
+    expect(r1.outcome).toBe("retry_scheduled");
+
+    // Simulate dialing again -> Retry #2
+    updateVoiceAndTeamState(workspaceId, (d) => {
+      const rec = d.recordings.find((x) => x.id === sessionId)!;
+      rec.dailyCallStatus = "dialing";
+    });
+    const r2 = await handleDailyCallNoAnswerWorkflow({ workspaceId, sessionId });
+    expect(r2.outcome).toBe("retry_scheduled");
+
+    // Simulate dialing 3rd time -> Exhausted (missed_today, zero spam)
+    updateVoiceAndTeamState(workspaceId, (d) => {
+      const rec = d.recordings.find((x) => x.id === sessionId)!;
+      rec.dailyCallStatus = "dialing";
+    });
+    const r3 = await handleDailyCallNoAnswerWorkflow({ workspaceId, sessionId });
+    expect(r3.outcome).toBe("missed_today");
+
+    // Complete a call with 15-minute Resend preview cancel link (/p/[token])
+    const completed = await completeDailyCallAndAutopostWorkflow({
+      workspaceId,
+      transcriptText:
+        "We cut 6 setup questions from onboarding and completion jumped 38% in 7 days.",
+      durationSec: 88,
+    });
+    expect(completed.previewCancelUrl).toContain("/p/");
+    expect(completed.post.status).toBe("scheduled");
+
+    const previewToken = completed.previewCancelUrl!.split("/p/")[1]!;
+    const previewView = getPublicCallPreviewByToken(previewToken);
+    expect(previewView.valid).toBe(true);
+
+    // Cancel via /p/[token] -> post reverts to inert draft so scheduled job skips it!
+    const cancelled = actOnPublicCallPreviewByToken(previewToken, {
+      action: "cancel",
+    });
+    expect(cancelled.ok).toBe(true);
+    expect(cancelled.post?.status).toBe("draft");
+
+    const attemptedPublish = await runPublishScheduledPostWorkflow({
+      workspaceId,
+      postId: completed.post.id,
+      idempotencyKey: `publish:${completed.post.id}:v1`,
+    });
+    expect(attemptedPublish.published).toBe(false);
+    expect(attemptedPublish.skippedReason).toBe("inert_draft");
+  });
+
+  it("mints SHA-256 exec voice links (/v/[token]), transcribes via Deepgram Nova-3, fans out 3 angles, and purges 30d audio", async () => {
+    const workspaceId = randomUUID();
+    const minted = mintExecVoiceLinkWorkflow({
+      workspaceId,
+      recipientName: "Rohan (CTO)",
+      questionsText: "1. What bottleneck did we fix?\n2. What changed in latency?",
+    });
+    expect(minted.url).toContain(`/v/${minted.rawToken}`);
+
+    // Verify raw token is hashed in store
+    const storedLink = findPublicMagicLinkByRawToken(minted.rawToken);
+    expect(storedLink).not.toBeNull();
+    expect(storedLink?.tokenHash).not.toBe(minted.rawToken);
+
+    const upload = await createPublicVoiceUploadUrlWorkflow({
+      rawToken: minted.rawToken,
+      mimeType: "audio/webm",
+    });
+    expect(upload.ok).toBe(true);
+    expect(upload.audioR2Key).toContain("workspaces/");
+
+    const completed = await completePublicVoiceUploadWorkflow({
+      rawToken: minted.rawToken,
+      audioR2Key: upload.audioR2Key!,
+      durationSec: 112,
+    });
+    expect(completed.ok).toBe(true);
+
+    // Single-use enforcement on /v/[token]
+    const replay = await completePublicVoiceUploadWorkflow({
+      rawToken: minted.rawToken,
+      audioR2Key: upload.audioR2Key!,
+      durationSec: 112,
+    });
+    expect(replay.ok).toBe(false);
+
+    const stateAfter = getOrCreateVoiceAndTeamState(workspaceId);
+    const execRec = stateAfter.recordings.find(
+      (r) => r.id === minted.voiceSessionId
+    )!;
+    expect(execRec.status).toBe("completed");
+    expect(execRec.angles).toHaveLength(3);
+
+    // Backdate audio recording 31 days and verify 30-day R2 purge keeps transcript
+    updateVoiceAndTeamState(workspaceId, (d) => {
+      const target = d.recordings.find((r) => r.id === minted.voiceSessionId)!;
+      target.createdAtIso = new Date(Date.now() - 31 * 86_400_000).toISOString();
+    });
+    const purge = await runAudioRetentionPurgeCronWorkflow();
+    expect(purge.purgedCount).toBeGreaterThanOrEqual(1);
+
+    const afterPurge = getOrCreateVoiceAndTeamState(workspaceId).recordings.find(
+      (r) => r.id === minted.voiceSessionId
+    )!;
+    expect(afterPurge.audioR2Key).toBeNull();
+    expect(afterPurge.transcript.length).toBeGreaterThan(20);
+  });
+
+  it("handles idempotent LiveKit spoken opt-outs and generates 1-to-N team posts with /r/[token] magic links", async () => {
+    const workspaceId = randomUUID();
+    const wh1 = await reconcileLiveKitWebhookEvent({
+      eventId: "lk_evt_optout_1",
+      event: "call.spoken_opt_out",
+      workspaceId,
+      phoneE164: "+14158904321",
+      utterance: "stop calling",
+    });
+    expect(wh1.deduplicated).toBe(false);
+
+    const whDup = await reconcileLiveKitWebhookEvent({
+      eventId: "lk_evt_optout_1",
+      event: "call.spoken_opt_out",
+      workspaceId,
+      phoneE164: "+14158904321",
+    });
+    expect(whDup.deduplicated).toBe(true);
+    expect(getOrCreateVoiceAndTeamState(workspaceId).callSchedule.enabled).toBe(
+      false
+    );
+
+    // Browser transcript -> 3 angles
+    const studioRec = await runVoiceFanOutPostsWorkflow({
+      workspaceId,
+      voiceSessionId: randomUUID(),
+      transcriptText:
+        "Um we simplified 5 pricing tiers down to 2 and enterprise conversion jumped 31% in 10 days.",
+      title: "Pricing teardown",
+    });
+    expect(studioRec.angles).toHaveLength(3);
+
+    // 1-to-N Team Posts + add teammate + rewrite + /r/[token] public review
+    const added = upsertTeammateProfileWorkflow({
+      workspaceId,
+      fullName: "Priya Shah",
+      roleTitle: "Head of Sales",
+      email: "priya@brandtopost.com",
+    });
+    expect(added.state.teamMembers).toHaveLength(4);
+
+    const campaign = await runTeamFanOutDraftsWorkflow({
+      workspaceId,
+      masterUpdate:
+        "We just crossed 500 B2B founders turning 2-minute voice notes into weekly LinkedIn posts.",
+    });
+    expect(campaign.drafts).toHaveLength(4);
+    expect(campaign.drafts[0]?.staggerMinutes).toBe(0);
+    expect(campaign.drafts[1]?.staggerMinutes).toBe(25);
+
+    // Founder and CTO hooks are distinct
+    expect(campaign.drafts[0]?.bodyText).not.toBe(campaign.drafts[1]?.bodyText);
+
+    const rewritten = await rewriteSingleTeamDraftWorkflow({
+      workspaceId,
+      teamMemberId: added.member.id,
+    });
+    const priyaDraft = rewritten.activeCampaign.drafts.find(
+      (d) => d.teamMemberId === added.member.id
+    )!;
+    expect(priyaDraft.rewriteCount).toBe(1);
+
+    const sent = await sendTeammateDraftLinkWorkflow({
+      workspaceId,
+      teamMemberId: added.member.id,
+    });
+    expect(sent.shareUrl).toContain("/r/");
+
+    const rToken = sent.shareUrl.split("/r/")[1]!;
+    const pubView = getPublicTeamReviewByToken(rToken);
+    expect(pubView.valid).toBe(true);
+    expect(pubView.cards).toHaveLength(1);
+
+    const acted = actOnPublicTeamReviewByToken(rToken, {
+      draftId: priyaDraft.id,
+      bodyText: `${priyaDraft.bodyText}\n\nHappy to share how our sales team runs it.`,
+      action: "approve_schedule",
+    });
+    expect(acted.ok).toBe(true);
+    expect(acted.cards?.[0]?.status).toBe("scheduled");
+
+    const wsPosts = getOrCreateWorkspacePosts(workspaceId);
+    expect(wsPosts.some((p) => p.sourceKind === "team")).toBe(true);
+  });
+});

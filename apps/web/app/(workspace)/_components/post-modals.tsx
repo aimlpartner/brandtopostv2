@@ -1,0 +1,393 @@
+"use client";
+
+import { getTimezoneOption } from "@brandtopost/config";
+import type { WorkspacePostRecord } from "@brandtopost/db";
+import {
+  autoCleanCaptionText,
+  computeLinkedInMobileFold,
+  inspectAndCleanCaption,
+} from "@brandtopost/lint";
+import { useEffect, useState } from "react";
+
+export interface PostEditorModalProps {
+  post: WorkspacePostRecord | null;
+  extraBannedPhrases: string[];
+  isPending: boolean;
+  onClose: () => void;
+  onAutoCleaned?: () => void;
+  onSave: (input: {
+    postId: string;
+    expectedVersion: number;
+    bodyText: string;
+    firstCommentText: string;
+    nextStatus?: "draft" | "planned";
+  }) => void;
+}
+
+export function PostEditorModal({
+  post,
+  extraBannedPhrases,
+  isPending,
+  onClose,
+  onAutoCleaned,
+  onSave,
+}: PostEditorModalProps) {
+  const [bodyText, setBodyText] = useState("");
+  const [firstCommentText, setFirstCommentText] = useState("");
+
+  useEffect(() => {
+    if (post) {
+      setBodyText(post.bodyText);
+      setFirstCommentText(post.firstCommentText);
+    }
+  }, [post]);
+
+  if (!post) {
+    return null;
+  }
+
+  const inspection = inspectAndCleanCaption(bodyText, {
+    extraBannedPhrases,
+    stripUrlsFromBody: false,
+    autoSplitDenseParagraphs: false,
+  });
+
+  const hasMedia =
+    post.visualFormat !== "none" &&
+    post.visualStatus !== "none" &&
+    post.visualStatus !== "degraded_text_only";
+  const fold = computeLinkedInMobileFold(bodyText, hasMedia);
+  const firstLineChars = (bodyText.split("\n")[0] ?? "").trim().length;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-ink/40 flex items-center justify-center p-4 sm:p-6">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Edit Post"
+        className="bg-paper border border-rule rounded-2xl w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden shadow-xl"
+      >
+        <div className="h-14 px-5 border-b border-rule bg-paper flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <span className="text-sm font-semibold text-ink">Edit Post</span>
+            {inspection.antiSlopClean ? (
+              <div className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-medium">
+                Anti-Slop: Clean
+              </div>
+            ) : (
+              <div className="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium">
+                Anti-Slop: {inspection.issues.length} fix
+                {inspection.issues.length > 1 ? "es" : ""}
+              </div>
+            )}
+            <span
+              className={`font-mono text-[11px] ${
+                firstLineChars <= 210 ? "text-muted" : "text-amber-700"
+              }`}
+              title="LinkedIn 210ch mobile fold check"
+            >
+              Fold: {firstLineChars}/210ch ·{" "}
+              {fold.needsFold ? "…more active" : "fits above fold"}
+            </span>
+            <span className="font-mono text-[11px] text-muted">
+              {bodyText.length.toLocaleString()} / 3,000
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-2 py-1 text-muted hover:text-ink text-sm"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          <textarea
+            rows={9}
+            maxLength={3000}
+            value={bodyText}
+            onChange={(e) => setBodyText(e.target.value)}
+            className="clean-input w-full rounded-xl p-4 text-[14px] leading-[1.6] text-ink resize-none"
+          />
+
+          {!inspection.antiSlopClean && (
+            <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1.5">
+              <div className="font-semibold">
+                Detected LinkedIn reach killers:
+              </div>
+              <ul className="list-disc list-inside space-y-0.5 text-[11.5px]">
+                {inspection.issues.slice(0, 4).map((iss, idx) => (
+                  <li key={idx}>{iss}</li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                onClick={() => {
+                  const cleaned = autoCleanCaptionText(
+                    bodyText,
+                    extraBannedPhrases
+                  );
+                  setBodyText(cleaned.cleanedText);
+                  const firstUrl = cleaned.extractedUrls[0];
+                  if (firstUrl && !firstCommentText.trim()) {
+                    setFirstCommentText(
+                      `Full link & details here: ${firstUrl}`
+                    );
+                  }
+                  onAutoCleaned?.();
+                }}
+                className="mt-1.5 underline font-semibold text-amber-950"
+              >
+                Auto-clean now
+              </button>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-[11px] font-medium text-ink-soft mb-1">
+              Auto First Comment (optional — posted +1 min via bundle.social)
+            </label>
+            <input
+              type="text"
+              value={firstCommentText}
+              onChange={(e) => setFirstCommentText(e.target.value)}
+              placeholder="Drop your link or lead magnet here..."
+              className="clean-input w-full rounded-lg px-3 py-2 text-xs text-ink"
+            />
+          </div>
+        </div>
+
+        <div className="px-5 py-3.5 border-t border-rule bg-paper flex items-center justify-between gap-2 shrink-0">
+          {post.status === "draft" || post.status === "planned" ? (
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={() =>
+                onSave({
+                  postId: post.id,
+                  expectedVersion: post.version,
+                  bodyText,
+                  firstCommentText,
+                  nextStatus: "planned",
+                })
+              }
+              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-rule bg-white hover:border-ink text-ink"
+            >
+              Save as Planned
+            </button>
+          ) : (
+            <span />
+          )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3.5 py-2 text-xs font-medium rounded-lg text-ink-soft hover:text-ink"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={isPending || bodyText.trim().length < 5}
+              onClick={() =>
+                onSave({
+                  postId: post.id,
+                  expectedVersion: post.version,
+                  bodyText,
+                  firstCommentText,
+                })
+              }
+              className="px-4 py-2 text-xs font-medium rounded-lg bg-ink hover:bg-cobalt text-paper disabled:opacity-50"
+            >
+              Save Changes
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export interface SchedulePostModalProps {
+  post: WorkspacePostRecord | null;
+  timezone: string;
+  isPending: boolean;
+  onClose: () => void;
+  onConfirmSchedule: (input: {
+    postId: string;
+    expectedVersion: number;
+    scheduledDate: string;
+    scheduledTime: string;
+    autoFirstComment: boolean;
+  }) => void;
+  onPublishNow: (input: {
+    postId: string;
+    expectedVersion: number;
+    autoFirstComment: boolean;
+  }) => void;
+}
+
+export function SchedulePostModal({
+  post,
+  timezone,
+  isPending,
+  onClose,
+  onConfirmSchedule,
+  onPublishNow,
+}: SchedulePostModalProps) {
+  const [schedDate, setSchedDate] = useState("2026-12-03");
+  const [schedTime, setSchedTime] = useState("09:30");
+  const [autoFirstComment, setAutoFirstComment] = useState(true);
+
+  useEffect(() => {
+    if (post) {
+      if (post.calendarDateIso) {
+        setSchedDate(post.calendarDateIso);
+      } else if (post.scheduledForIso) {
+        setSchedDate(post.scheduledForIso.slice(0, 10));
+      } else {
+        const tomorrow = new Date(Date.now() + 86_400_000);
+        setSchedDate(tomorrow.toISOString().slice(0, 10));
+      }
+
+      if (typeof post.calendarHour === "number") {
+        setSchedTime(`${String(post.calendarHour).padStart(2, "0")}:30`);
+      } else {
+        setSchedTime("09:30");
+      }
+
+      setAutoFirstComment(
+        post.autoFirstComment || Boolean(post.firstCommentText)
+      );
+    }
+  }, [post]);
+
+  if (!post) {
+    return null;
+  }
+
+  const tzOpt = getTimezoneOption(timezone);
+
+  return (
+    <div className="fixed inset-0 z-50 bg-ink/30 flex items-center justify-center p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Schedule to LinkedIn"
+        className="bg-white border border-rule rounded-xl max-w-md w-full p-5 space-y-4 shadow-lg"
+      >
+        <div className="flex items-center justify-between pb-3 border-b border-rule">
+          <div>
+            <div className="text-sm font-semibold text-ink">
+              Schedule to LinkedIn
+            </div>
+            <div className="text-[11px] text-muted mt-0.5">
+              Personal profile · Exact-minute publish via bundle.social
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-muted hover:text-ink text-sm"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="space-y-3 text-xs">
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[11px] font-medium text-ink-soft mb-1">
+                Date
+              </label>
+              <input
+                type="date"
+                value={schedDate}
+                onChange={(e) => setSchedDate(e.target.value)}
+                className="clean-input w-full rounded-lg px-3 py-2 text-xs text-ink font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-ink-soft mb-1">
+                Time ({tzOpt.shortLabel})
+              </label>
+              <input
+                type="time"
+                value={schedTime}
+                onChange={(e) => setSchedTime(e.target.value)}
+                className="clean-input w-full rounded-lg px-3 py-2 text-xs text-ink font-mono"
+              />
+            </div>
+          </div>
+
+          <label className="flex items-start gap-2.5 p-3 rounded-lg bg-paper border border-rule cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoFirstComment}
+              onChange={(e) => setAutoFirstComment(e.target.checked)}
+              className="mt-0.5 accent-ink"
+            />
+            <div>
+              <div className="font-medium text-ink">
+                Auto-post first comment (+1 min)
+              </div>
+              <div className="text-[11px] text-muted mt-0.5">
+                Drops your link or CTA in the first comment via bundle.social
+                once live so LinkedIn never throttles reach.
+              </div>
+            </div>
+          </label>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-rule">
+          {post.status !== "published" ? (
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={() =>
+                onPublishNow({
+                  postId: post.id,
+                  expectedVersion: post.version,
+                  autoFirstComment,
+                })
+              }
+              className="px-3 py-2 text-xs font-medium rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 transition-colors"
+            >
+              Publish Now
+            </button>
+          ) : (
+            <span />
+          )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-rule text-ink-soft hover:text-ink"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={() =>
+                onConfirmSchedule({
+                  postId: post.id,
+                  expectedVersion: post.version,
+                  scheduledDate: schedDate,
+                  scheduledTime: schedTime,
+                  autoFirstComment,
+                })
+              }
+              className="px-4 py-2 text-xs font-medium rounded-lg bg-ink hover:bg-cobalt text-paper transition-colors"
+            >
+              Confirm Schedule
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

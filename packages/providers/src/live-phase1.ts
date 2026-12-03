@@ -1,0 +1,503 @@
+import { getEnv } from "@brandtopost/config";
+import {
+  AccountAnalyticsDtoSchema,
+  ConnectedLinkedInAccountSchema,
+  ScrapedPostDtoSchema,
+  ScrapedProfileDtoSchema,
+  type DomAssetsDto,
+  type PublishPdfCmd,
+  type PublishPostCmd,
+} from "@brandtopost/contracts";
+import { classifyHttpStatus, ProviderError, withTimeoutAndRetry } from "./errors";
+import type {
+  BrowserRunPort,
+  LinkedInScraperPort,
+  SocialPublisherPort,
+} from "./ports";
+
+export class BundleSocialPublisherAdapter implements SocialPublisherPort {
+  private get credentials() {
+    const env = getEnv();
+    return {
+      apiKey: env.BUNDLE_SOCIAL_API_KEY ?? "",
+      orgId: env.BUNDLE_SOCIAL_ORG_ID ?? "",
+    };
+  }
+
+  async createAuthUrl(input: { workspaceId: string; redirectUri: string }) {
+    return withTimeoutAndRetry(
+      async (signal) => {
+        const res = await fetch("https://api.bundle.social/api/v1/social-account/connect", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": this.credentials.apiKey,
+          },
+          body: JSON.stringify({
+            organizationId: this.credentials.orgId,
+            type: "LINKEDIN",
+            redirectUrl: input.redirectUri,
+            state: input.workspaceId,
+          }),
+          signal,
+        });
+        if (!res.ok) {
+          throw classifyHttpStatus(res.status, "bundle_social");
+        }
+        const json = (await res.json()) as { url?: string; teamId?: string };
+        if (!json.url || !json.teamId) {
+          throw new ProviderError({
+            category: "PERMANENT",
+            code: "BUNDLE_SOCIAL_INVALID_AUTH_RESPONSE",
+            message: "bundle.social did not return url and teamId",
+            retryable: false,
+          });
+        }
+        return { url: json.url, externalTeamId: json.teamId };
+      },
+      {
+        operationName: "bundle_social_create_auth_url",
+        timeoutMs: 8000,
+        workspaceId: input.workspaceId,
+      }
+    );
+  }
+
+  async completeAuth(input: { workspaceId: string; externalTeamId: string }) {
+    return withTimeoutAndRetry(
+      async (signal) => {
+        const res = await fetch(
+          `https://api.bundle.social/api/v1/team/${encodeURIComponent(input.externalTeamId)}`,
+          {
+            headers: { "x-api-key": this.credentials.apiKey },
+            signal,
+          }
+        );
+        if (!res.ok) {
+          throw classifyHttpStatus(res.status, "bundle_social");
+        }
+        const raw = (await res.json()) as {
+          socialAccounts?: Array<{
+            id?: string;
+            type?: string;
+            externalId?: string;
+            username?: string;
+            displayName?: string;
+            avatarUrl?: string;
+          }>;
+        };
+        const li = raw.socialAccounts?.find((a) => a.type === "LINKEDIN");
+        if (!li?.id) {
+          throw new ProviderError({
+            category: "USER_ACTION_REQUIRED",
+            code: "BUNDLE_SOCIAL_NO_LINKEDIN_ACCOUNT",
+            message: "No personal LinkedIn profile was connected in bundle.social",
+            retryable: false,
+          });
+        }
+        return ConnectedLinkedInAccountSchema.parse({
+          externalTeamId: input.externalTeamId,
+          externalAccountId: li.id,
+          linkedinUrn: li.externalId,
+          linkedinSlug: li.username ?? "linkedin-member",
+          displayName: li.displayName ?? "LinkedIn Member",
+          avatarUrl: li.avatarUrl,
+        });
+      },
+      {
+        operationName: "bundle_social_complete_auth",
+        timeoutMs: 8000,
+        workspaceId: input.workspaceId,
+      }
+    );
+  }
+
+  async publishTextOrImage(input: PublishPostCmd, idempotencyKey: string) {
+    return withTimeoutAndRetry(
+      async (signal) => {
+        const res = await fetch("https://api.bundle.social/api/v1/post", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": this.credentials.apiKey,
+            "Idempotency-Key": idempotencyKey,
+          },
+          body: JSON.stringify({
+            socialAccountTypes: ["LINKEDIN"],
+            socialAccountIds: [input.externalAccountId],
+            data: {
+              LINKEDIN: {
+                text: input.bodyText,
+                mediaUrls: input.imageSignedUrl ? [input.imageSignedUrl] : [],
+              },
+            },
+          }),
+          signal,
+        });
+        if (!res.ok) {
+          throw classifyHttpStatus(res.status, "bundle_social");
+        }
+        const json = (await res.json()) as { id: string; url?: string };
+        return { externalPostId: json.id, postUrl: json.url };
+      },
+      {
+        operationName: "bundle_social_publish_post",
+        timeoutMs: 15000,
+      }
+    );
+  }
+
+  async publishPdfDocument(input: PublishPdfCmd, idempotencyKey: string) {
+    return withTimeoutAndRetry(
+      async (signal) => {
+        const res = await fetch("https://api.bundle.social/api/v1/post", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": this.credentials.apiKey,
+            "Idempotency-Key": idempotencyKey,
+          },
+          body: JSON.stringify({
+            socialAccountTypes: ["LINKEDIN"],
+            socialAccountIds: [input.externalAccountId],
+            data: {
+              LINKEDIN: {
+                text: input.bodyText,
+                documentUrl: input.pdfSignedUrl,
+                documentTitle: input.documentTitle,
+              },
+            },
+          }),
+          signal,
+        });
+        if (!res.ok) {
+          throw classifyHttpStatus(res.status, "bundle_social");
+        }
+        const json = (await res.json()) as { id: string; url?: string };
+        return { externalPostId: json.id, postUrl: json.url };
+      },
+      {
+        operationName: "bundle_social_publish_pdf",
+        timeoutMs: 20000,
+      }
+    );
+  }
+
+  async postFirstComment(
+    input: { externalPostId: string; body: string },
+    idempotencyKey: string
+  ) {
+    return withTimeoutAndRetry(
+      async (signal) => {
+        const res = await fetch(
+          `https://api.bundle.social/api/v1/post/${encodeURIComponent(input.externalPostId)}/comment`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-api-key": this.credentials.apiKey,
+              "Idempotency-Key": idempotencyKey,
+            },
+            body: JSON.stringify({ text: input.body }),
+            signal,
+          }
+        );
+        if (!res.ok) {
+          throw classifyHttpStatus(res.status, "bundle_social");
+        }
+        const json = (await res.json()) as { id: string };
+        return { commentId: json.id };
+      },
+      {
+        operationName: "bundle_social_first_comment",
+        timeoutMs: 10000,
+      }
+    );
+  }
+
+  async fetchAccountAnalytics(input: { externalAccountId: string; days: number }) {
+    return withTimeoutAndRetry(
+      async (signal) => {
+        const res = await fetch(
+          `https://api.bundle.social/api/v1/analytics/${encodeURIComponent(input.externalAccountId)}?days=${input.days}`,
+          {
+            headers: { "x-api-key": this.credentials.apiKey },
+            signal,
+          }
+        );
+        if (!res.ok) {
+          throw classifyHttpStatus(res.status, "bundle_social");
+        }
+        const raw = await res.json();
+        return AccountAnalyticsDtoSchema.parse(raw);
+      },
+      {
+        operationName: "bundle_social_analytics",
+        timeoutMs: 12000,
+      }
+    );
+  }
+}
+
+export class CloudflareBrowserRunAdapter implements BrowserRunPort {
+  private get cfBaseUrl(): string {
+    const env = getEnv();
+    return `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/browser-rendering`;
+  }
+
+  private get cfHeaders(): Record<string, string> {
+    const env = getEnv();
+    return {
+      Authorization: `Bearer ${env.CLOUDFLARE_BROWSER_RUN_API_TOKEN ?? ""}`,
+      "Content-Type": "application/json",
+    };
+  }
+
+  async renderHtmlToPng(
+    html: string,
+    viewport: { width: number; height: number; deviceScaleFactor: number }
+  ): Promise<Buffer> {
+    return withTimeoutAndRetry(
+      async (signal) => {
+        const res = await fetch(`${this.cfBaseUrl}/screenshot`, {
+          method: "POST",
+          headers: this.cfHeaders,
+          body: JSON.stringify({
+            html,
+            viewport,
+            gotoOptions: { waitUntil: "networkidle0" },
+          }),
+          signal,
+        });
+        if (!res.ok) {
+          throw classifyHttpStatus(res.status, "cloudflare_browser_run");
+        }
+        const ab = await res.arrayBuffer();
+        return Buffer.from(ab);
+      },
+      {
+        operationName: "cf_browser_screenshot_html",
+        timeoutMs: 20000,
+      }
+    );
+  }
+
+  async renderHtmlToPdf(
+    html: string,
+    pageSize: { widthPx: number; heightPx: number }
+  ): Promise<Buffer> {
+    return withTimeoutAndRetry(
+      async (signal) => {
+        const res = await fetch(`${this.cfBaseUrl}/pdf`, {
+          method: "POST",
+          headers: this.cfHeaders,
+          body: JSON.stringify({
+            html,
+            pdfOptions: {
+              width: `${pageSize.widthPx}px`,
+              height: `${pageSize.heightPx}px`,
+              printBackground: true,
+              preferCSSPageSize: true,
+            },
+            gotoOptions: { waitUntil: "networkidle0" },
+          }),
+          signal,
+        });
+        if (!res.ok) {
+          throw classifyHttpStatus(res.status, "cloudflare_browser_run");
+        }
+        const ab = await res.arrayBuffer();
+        return Buffer.from(ab);
+      },
+      {
+        operationName: "cf_browser_pdf",
+        timeoutMs: 25000,
+      }
+    );
+  }
+
+  private async crawlViaFirecrawlFallback(
+    url: string,
+    screenshotPng: Buffer
+  ): Promise<{
+    pages: Array<{ url: string; markdown: string }>;
+    screenshotPng: Buffer;
+    domAssets: DomAssetsDto;
+  }> {
+    const env = getEnv();
+    if (!env.FIRECRAWL_API_KEY) {
+      throw new ProviderError({
+        category: "TRANSIENT",
+        code: "CRAWL_BLOCKED_NO_FIRECRAWL_KEY",
+        message: "Cloudflare /crawl failed and FIRECRAWL_API_KEY fallback is not configured",
+        retryable: false,
+      });
+    }
+
+    const res = await fetch("https://api.firecrawl.dev/v1/scrape", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env.FIRECRAWL_API_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        url,
+        formats: ["markdown"],
+      }),
+    });
+
+    if (!res.ok) {
+      throw classifyHttpStatus(res.status, "firecrawl_fallback");
+    }
+
+    const body = (await res.json()) as {
+      data?: { markdown?: string; metadata?: { title?: string; description?: string } };
+    };
+
+    return {
+      pages: [{ url, markdown: body.data?.markdown ?? "" }],
+      screenshotPng,
+      domAssets: {
+        title: body.data?.metadata?.title ?? url,
+        description: body.data?.metadata?.description,
+        detectedFonts: ["Instrument Serif", "Inter"],
+        detectedHexColors: ["#134E8E", "#F7F6F2", "#121210"],
+        logoCandidates: [],
+      },
+    };
+  }
+
+  async crawlSite(url: string, maxPages: number) {
+    const emptyPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64"
+    );
+
+    return withTimeoutAndRetry(
+      async (signal) => {
+        const [shotRes, markdownRes] = await Promise.all([
+          fetch(`${this.cfBaseUrl}/screenshot`, {
+            method: "POST",
+            headers: this.cfHeaders,
+            body: JSON.stringify({
+              url,
+              viewport: { width: 1440, height: 900, deviceScaleFactor: 1 },
+            }),
+            signal,
+          }),
+          fetch(`${this.cfBaseUrl}/markdown`, {
+            method: "POST",
+            headers: this.cfHeaders,
+            body: JSON.stringify({ url }),
+            signal,
+          }),
+        ]);
+
+        if (!markdownRes.ok) {
+          throw classifyHttpStatus(markdownRes.status, "cloudflare_crawl");
+        }
+
+        const screenshotPng = shotRes.ok
+          ? Buffer.from(await shotRes.arrayBuffer())
+          : emptyPng;
+        const mdPayload = (await markdownRes.json()) as { result?: string };
+        const markdown = mdPayload.result ?? "";
+
+        return {
+          pages: [{ url, markdown }].slice(0, maxPages),
+          screenshotPng,
+          domAssets: {
+            title: new URL(url).hostname,
+            detectedFonts: ["Instrument Serif", "Inter"],
+            detectedHexColors: ["#134E8E", "#F7F6F2", "#121210"],
+            logoCandidates: [],
+          },
+        };
+      },
+      {
+        operationName: "cf_browser_crawl_site",
+        timeoutMs: 30000,
+        maxRetries: 1,
+        fallback: () => this.crawlViaFirecrawlFallback(url, emptyPng),
+      }
+    );
+  }
+}
+
+export class ApifyLinkedInScraperAdapter implements LinkedInScraperPort {
+  async scrapeCreatorPosts(linkedinProfileUrl: string, limit: number) {
+    const env = getEnv();
+    return withTimeoutAndRetry(
+      async (signal) => {
+        const actorId = encodeURIComponent(
+          env.APIFY_LINKEDIN_POSTS_ACTOR_ID ?? ""
+        );
+        const endpoint = `https://api.apify.com/v2/acts/${actorId}/run-sync-get-dataset-items?token=${encodeURIComponent(env.APIFY_API_TOKEN ?? "")}`;
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            profileUrls: [linkedinProfileUrl],
+            maxPosts: limit,
+          }),
+          signal,
+        });
+
+        if (!res.ok) {
+          throw classifyHttpStatus(res.status, "apify");
+        }
+
+        const items = (await res.json()) as Array<{
+          urn?: string;
+          url?: string;
+          text?: string;
+          numLikes?: number;
+          numComments?: number;
+          numShares?: number;
+          postedAtISO?: string;
+          authorName?: string;
+          authorHeadline?: string;
+          authorProfilePicture?: string;
+          authorFollowersCount?: number;
+        }>;
+
+        const slugMatch = linkedinProfileUrl.match(
+          /linkedin\.com\/in\/([^/?#]+)/i
+        );
+        const slug = (slugMatch?.[1] ?? "linkedin-creator").toLowerCase();
+        const first = items[0];
+
+        const profile = ScrapedProfileDtoSchema.parse({
+          linkedinSlug: slug,
+          fullName: first?.authorName ?? slug,
+          headline: first?.authorHeadline,
+          avatarUrl: first?.authorProfilePicture,
+          followerCount: first?.authorFollowersCount,
+        });
+
+        const posts = items
+          .filter((item) => Boolean(item.text && item.text.trim().length > 0))
+          .slice(0, limit)
+          .map((item, index) =>
+            ScrapedPostDtoSchema.parse({
+              externalPostUrn: item.urn ?? `urn:li:activity:${slug}_${index}`,
+              postUrl: item.url,
+              bodyText: item.text ?? "",
+              mediaKind: "none",
+              likesCount: item.numLikes ?? 0,
+              commentsCount: item.numComments ?? 0,
+              repostsCount: item.numShares ?? 0,
+              postedAtIso: item.postedAtISO ?? new Date().toISOString(),
+            })
+          );
+
+        return { profile, posts };
+      },
+      {
+        operationName: "apify_scrape_linkedin_posts",
+        timeoutMs: 45000,
+        maxRetries: 2,
+      }
+    );
+  }
+}

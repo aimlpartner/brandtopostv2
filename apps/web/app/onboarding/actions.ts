@@ -1,0 +1,601 @@
+"use server";
+
+import { randomUUID } from "node:crypto";
+import { getEnv, R2_KEYS } from "@brandtopost/config";
+import {
+  HexColorSchema,
+  IcpRoleSchema,
+  TASK_IDS,
+} from "@brandtopost/contracts";
+import {
+  buildStarterPostCardsForState,
+  ensureFakeOnboardingJobRunnerRegistered,
+  getAllCuratedCreators,
+  ICP_CATALOG,
+  parseCreatorFromLinkedInInput,
+  searchCuratedCreators,
+  transitionPostStatus,
+  type CuratedCreatorVoice,
+} from "@brandtopost/core";
+import {
+  getOrCreateOnboardingState,
+  updateOnboardingState,
+  type OnboardingWorkspaceState,
+} from "@brandtopost/db";
+import { getCorrelationId, withCorrelationContext } from "@brandtopost/observability";
+import { getProviders, type AuthenticatedSessionUser } from "@brandtopost/providers";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { z } from "zod";
+import { getCurrentSessionUser, SESSION_COOKIE_NAME } from "@/lib/session";
+
+async function requireAuthenticatedUser(): Promise<AuthenticatedSessionUser> {
+  const user = await getCurrentSessionUser();
+  if (!user) {
+    redirect("/login");
+  }
+  return user;
+}
+
+const SaveIcpSchema = z.object({
+  icpRole: IcpRoleSchema,
+  customRoleLabel: z.string().max(80).optional(),
+  advanceStep: z.boolean().default(true),
+});
+
+export async function saveOnboardingIcpAction(
+  rawInput: z.input<typeof SaveIcpSchema>
+): Promise<OnboardingWorkspaceState> {
+  const input = SaveIcpSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const cfg = ICP_CATALOG[input.icpRole];
+      return updateOnboardingState(user.workspaceId, (draft) => {
+        const icpChanged = draft.icpRole !== input.icpRole;
+        draft.icpRole = input.icpRole;
+        draft.customRoleLabel = (input.customRoleLabel ?? "").trim();
+
+        if (icpChanged) {
+          draft.hasCompanyBrand = cfg.defaultWebsite;
+          draft.websiteUrl = cfg.sitePlaceholder;
+          const defaultGoals = cfg.defaultWebsite
+            ? cfg.goalsWebsite
+            : cfg.goalsPersonal;
+          draft.selectedGoals = defaultGoals.slice(0, 2);
+          draft.selectedVibes = cfg.vibes.slice(0, 2).map((v) => v.title);
+          draft.selectedPeeves = cfg.peeves.slice(0, 3);
+          draft.spokenAnswer1 = "";
+          draft.spokenAnswer2 = "";
+          draft.selectedVoiceId = "own";
+        }
+
+        if (input.advanceStep) {
+          draft.onboardingStep = 2;
+        }
+      });
+    }
+  );
+}
+
+const SaveGoalsSchema = z.object({
+  goals: z.array(z.string().min(1).max(120)).min(1).max(8),
+});
+
+export async function saveOnboardingGoalsAction(
+  rawInput: z.input<typeof SaveGoalsSchema>
+): Promise<OnboardingWorkspaceState> {
+  const input = SaveGoalsSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () =>
+      updateOnboardingState(user.workspaceId, (draft) => {
+        draft.selectedGoals = input.goals;
+        draft.onboardingStep = 3;
+      })
+  );
+}
+
+export async function connectLinkedInOneClickAction(): Promise<OnboardingWorkspaceState> {
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const providers = getProviders();
+      const env = getEnv();
+
+      if (providers.mode === "live") {
+        const { url } = await providers.socialPublisher.createAuthUrl({
+          workspaceId: user.workspaceId,
+          redirectUri: `${env.NEXT_PUBLIC_APP_URL}/api/linkedin/callback`,
+        });
+        redirect(url);
+      }
+
+      const authStart = await providers.socialPublisher.createAuthUrl({
+        workspaceId: user.workspaceId,
+        redirectUri: `${env.NEXT_PUBLIC_APP_URL}/api/linkedin/callback`,
+      });
+      const connected = await providers.socialPublisher.completeAuth({
+        workspaceId: user.workspaceId,
+        externalTeamId: authStart.externalTeamId,
+      });
+
+      const nextState = updateOnboardingState(user.workspaceId, (draft) => {
+        draft.linkedinAccount = connected;
+        draft.linkedinScanStatus = "running";
+      });
+
+      ensureFakeOnboardingJobRunnerRegistered();
+      await providers.jobQueue.enqueue(
+        TASK_IDS.onboardingScanLinkedin,
+        {
+          workspaceId: user.workspaceId,
+          correlationId: getCorrelationId(),
+        },
+        { idempotencyKey: `onboarding_li_scan:${user.workspaceId}` }
+      );
+
+      return nextState;
+    }
+  );
+}
+
+export async function skipLinkedInConnectAction(): Promise<OnboardingWorkspaceState> {
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () =>
+      updateOnboardingState(user.workspaceId, (draft) => {
+        if (!draft.linkedinAccount) {
+          draft.linkedinScanStatus = "skipped";
+        }
+        draft.onboardingStep = 4;
+      })
+  );
+}
+
+const SaveBrandScopeSchema = z.object({
+  hasCompanyBrand: z.boolean(),
+  websiteUrl: z.string().max(240).optional(),
+});
+
+export async function saveBrandScopeAction(
+  rawInput: z.input<typeof SaveBrandScopeSchema>
+): Promise<OnboardingWorkspaceState> {
+  const input = SaveBrandScopeSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const normalizedUrl = input.websiteUrl?.trim()
+        ? input.websiteUrl.trim().startsWith("http")
+          ? input.websiteUrl.trim()
+          : `https://${input.websiteUrl.trim()}`
+        : "https://brandtopost.com";
+
+      const nextState = updateOnboardingState(user.workspaceId, (draft) => {
+        draft.hasCompanyBrand = input.hasCompanyBrand;
+        draft.websiteUrl = normalizedUrl;
+        draft.siteCrawlStatus = input.hasCompanyBrand ? "running" : "skipped";
+        draft.onboardingStep = 5;
+      });
+
+      if (input.hasCompanyBrand) {
+        ensureFakeOnboardingJobRunnerRegistered();
+        await getProviders().jobQueue.enqueue(
+          TASK_IDS.onboardingCrawlBrandSite,
+          {
+            workspaceId: user.workspaceId,
+            websiteUrl: normalizedUrl,
+            correlationId: getCorrelationId(),
+          },
+          {
+            idempotencyKey: `onboarding_crawl:${user.workspaceId}:${normalizedUrl}`,
+          }
+        );
+      }
+
+      return nextState;
+    }
+  );
+}
+
+const SaveGuardrailsSchema = z.object({
+  vibes: z.array(z.string().min(1).max(120)).min(1).max(8),
+  peeves: z.array(z.string().min(1).max(120)).max(25),
+});
+
+export async function saveVoiceGuardrailsAction(
+  rawInput: z.input<typeof SaveGuardrailsSchema>
+): Promise<OnboardingWorkspaceState> {
+  const input = SaveGuardrailsSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () =>
+      updateOnboardingState(user.workspaceId, (draft) => {
+        draft.selectedVibes = input.vibes;
+        draft.selectedPeeves = input.peeves;
+        draft.onboardingStep = 6;
+      })
+  );
+}
+
+const SaveKickoffStorySchema = z.object({
+  spokenAnswer1: z.string().max(600).default(""),
+  spokenAnswer2: z.string().max(600).default(""),
+});
+
+export async function saveKickoffStoryAction(
+  rawInput: z.input<typeof SaveKickoffStorySchema>
+): Promise<OnboardingWorkspaceState> {
+  const input = SaveKickoffStorySchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () =>
+      updateOnboardingState(user.workspaceId, (draft) => {
+        draft.spokenAnswer1 = input.spokenAnswer1.trim();
+        draft.spokenAnswer2 = input.spokenAnswer2.trim();
+        draft.onboardingStep = 7;
+      })
+  );
+}
+
+const SearchCreatorsSchema = z.object({
+  query: z.string().max(80).default(""),
+});
+
+export async function searchCreatorLibraryAction(
+  rawInput: z.input<typeof SearchCreatorsSchema>
+): Promise<CuratedCreatorVoice[]> {
+  const input = SearchCreatorsSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+  const state = getOrCreateOnboardingState({
+    workspaceId: user.workspaceId,
+    ownerUserId: user.userId,
+    fullName: user.fullName,
+  });
+
+  const customVoices: CuratedCreatorVoice[] = state.clonedStyles.map((s) => ({
+    id: s.id,
+    name: s.name,
+    initials: s.initials,
+    avatarBg: s.avatarBg,
+    avatarUrl: s.avatarUrl,
+    shortTag: s.shortTag,
+    styleMode: s.styleMode,
+    niche: s.niche,
+    isCustomCloned: true,
+    sourceUrl: s.sourceUrl,
+  }));
+
+  return searchCuratedCreators(input.query, customVoices);
+}
+
+const CloneCreatorStyleSchema = z.object({
+  linkedinUrl: z.string().min(2).max(240),
+});
+
+export async function cloneCreatorStyleAction(
+  rawInput: z.input<typeof CloneCreatorStyleSchema>
+): Promise<{
+  ok: boolean;
+  error?: string;
+  creatorName?: string;
+  state: OnboardingWorkspaceState;
+}> {
+  const user = await requireAuthenticatedUser();
+  const parsedSchema = CloneCreatorStyleSchema.safeParse(rawInput);
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const currentState = getOrCreateOnboardingState({
+        workspaceId: user.workspaceId,
+        ownerUserId: user.userId,
+        fullName: user.fullName,
+      });
+
+      if (!parsedSchema.success) {
+        return {
+          ok: false,
+          error: "Paste a valid LinkedIn profile URL (linkedin.com/in/creator)",
+          state: currentState,
+        };
+      }
+
+      const parsedCreator = parseCreatorFromLinkedInInput(
+        parsedSchema.data.linkedinUrl
+      );
+      if (!parsedCreator) {
+        return {
+          ok: false,
+          error: "Enter a valid LinkedIn profile URL (linkedin.com/in/creator-name)",
+          state: currentState,
+        };
+      }
+
+      const existingCustom = currentState.clonedStyles.find(
+        (c) => c.name.toLowerCase() === parsedCreator.name.toLowerCase()
+      );
+      if (existingCustom) {
+        const nextState = updateOnboardingState(user.workspaceId, (draft) => {
+          draft.selectedVoiceId = existingCustom.id;
+        });
+        return {
+          ok: true,
+          creatorName: existingCustom.name,
+          state: nextState,
+        };
+      }
+
+      const libMatch = getAllCuratedCreators().find(
+        (c) => c.name.toLowerCase() === parsedCreator.name.toLowerCase()
+      );
+      const palette = ["#134E8E", "#1B4332", "#7C2D12", "#18181B"] as const;
+      const modes = ["contrarian", "tactical", "storyteller"] as const;
+      const hash = parsedCreator.name
+        .split("")
+        .reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+
+      const styleId = randomUUID();
+      const chosenBg =
+        libMatch?.avatarBg ?? palette[hash % palette.length] ?? "#134E8E";
+      const chosenMode =
+        libMatch?.styleMode ?? modes[hash % modes.length] ?? "tactical";
+
+      const nextState = updateOnboardingState(user.workspaceId, (draft) => {
+        draft.clonedStyles.unshift({
+          id: styleId,
+          workspaceId: user.workspaceId,
+          name: libMatch ? libMatch.name : parsedCreator.name,
+          initials: libMatch ? libMatch.initials : parsedCreator.initials,
+          avatarBg: chosenBg,
+          avatarUrl: libMatch ? libMatch.avatarUrl : "",
+          shortTag: libMatch ? "Cached voice ✓" : "Added via link ✓",
+          styleMode: chosenMode === "own" ? "tactical" : chosenMode,
+          niche: parsedCreator.idSlug,
+          status: libMatch ? "ready" : "analyzing",
+          sourceUrl: parsedCreator.normalizedUrl,
+        });
+        draft.selectedVoiceId = styleId;
+      });
+
+      if (!libMatch) {
+        ensureFakeOnboardingJobRunnerRegistered();
+        await getProviders().jobQueue.enqueue(
+          TASK_IDS.styleCloneFromUrl,
+          {
+            workspaceId: user.workspaceId,
+            styleId,
+            linkedinProfileUrl: parsedCreator.normalizedUrl,
+            correlationId: getCorrelationId(),
+          },
+          { idempotencyKey: `clone_style:${user.workspaceId}:${parsedCreator.idSlug}` }
+        );
+      }
+
+      return {
+        ok: true,
+        creatorName: libMatch ? libMatch.name : parsedCreator.name,
+        state: nextState,
+      };
+    }
+  );
+}
+
+const UpdateBrainSynthesisSchema = z.object({
+  primaryHex: HexColorSchema.optional(),
+  visualTheme: z
+    .enum([
+      "Bold Brand Color",
+      "Light Editorial Paper",
+      "Dark Minimal Obsidian",
+    ])
+    .optional(),
+  selectedVoiceId: z.string().min(1).max(120).optional(),
+  extractedOfferSummary: z.string().max(400).optional(),
+  roleVibeOverride: z.string().max(200).optional(),
+  voiceTakeOverride: z.string().max(600).optional(),
+});
+
+export async function updateBrainSynthesisAction(
+  rawInput: z.input<typeof UpdateBrainSynthesisSchema>
+): Promise<OnboardingWorkspaceState> {
+  const input = UpdateBrainSynthesisSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return updateOnboardingState(user.workspaceId, (draft) => {
+    if (input.primaryHex) draft.primaryHex = input.primaryHex;
+    if (input.visualTheme) draft.visualTheme = input.visualTheme;
+    if (input.selectedVoiceId) draft.selectedVoiceId = input.selectedVoiceId;
+    if (input.extractedOfferSummary !== undefined) {
+      draft.extractedOfferSummary = input.extractedOfferSummary;
+    }
+    if (input.roleVibeOverride !== undefined) {
+      draft.roleVibeOverride = input.roleVibeOverride;
+    }
+    if (input.voiceTakeOverride !== undefined) {
+      draft.voiceTakeOverride = input.voiceTakeOverride;
+    }
+  });
+}
+
+export async function finalizeBrainAndGenerateStarterAction(
+  rawInput?: z.input<typeof UpdateBrainSynthesisSchema>
+): Promise<OnboardingWorkspaceState> {
+  const user = await requireAuthenticatedUser();
+  if (rawInput) {
+    await updateBrainSynthesisAction(rawInput);
+  }
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const initialCards = buildStarterPostCardsForState(user.workspaceId);
+      const nextState = updateOnboardingState(user.workspaceId, (draft) => {
+        draft.starterPosts = initialCards;
+        draft.starterPostsStatus = "running";
+        draft.onboardingStep = 8;
+      });
+
+      ensureFakeOnboardingJobRunnerRegistered();
+      await getProviders().jobQueue.enqueue(
+        TASK_IDS.onboardingGenerateStarterPosts,
+        {
+          workspaceId: user.workspaceId,
+          correlationId: getCorrelationId(),
+        }
+      );
+
+      return nextState;
+    }
+  );
+}
+
+const RetryVisualSchema = z.object({
+  postId: z.string().uuid(),
+});
+
+export async function retryStarterVisualAction(
+  rawInput: z.input<typeof RetryVisualSchema>
+): Promise<OnboardingWorkspaceState> {
+  const input = RetryVisualSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const providers = getProviders();
+      const pngBuf = await providers.browserRun.renderHtmlToPng(
+        "<html><body>Retried Visual</body></html>",
+        { width: 1080, height: 1350, deviceScaleFactor: 2 }
+      );
+      await providers.storage.putObject({
+        key: R2_KEYS.postFinalPng(user.workspaceId, input.postId, 2),
+        body: pngBuf,
+        contentType: "image/png",
+      });
+
+      return updateOnboardingState(user.workspaceId, (draft) => {
+        const card = draft.starterPosts.find((p) => p.id === input.postId);
+        if (card) {
+          card.visualStatus = "ready";
+        }
+      });
+    }
+  );
+}
+
+const JumpStepSchema = z.object({
+  step: z.number().int().min(1).max(8),
+});
+
+export async function setOnboardingStepAction(
+  rawInput: z.input<typeof JumpStepSchema>
+): Promise<OnboardingWorkspaceState> {
+  const input = JumpStepSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return updateOnboardingState(user.workspaceId, (draft) => {
+    draft.onboardingStep = input.step;
+    if (input.step === 8 && draft.starterPosts.length === 0) {
+      draft.starterPosts = buildStarterPostCardsForState(user.workspaceId);
+      draft.starterPostsStatus = "ready";
+    }
+  });
+}
+
+const CompleteOnboardingSchema = z.object({
+  selectedPostId: z.string().uuid().optional(),
+  mode: z.enum(["schedule", "edit", "enter_workspace"]).default("enter_workspace"),
+});
+
+export async function completeOnboardingAction(
+  rawInput: z.input<typeof CompleteOnboardingSchema>
+): Promise<void> {
+  const input = CompleteOnboardingSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  await withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const providers = getProviders();
+      const env = getEnv();
+
+      const updatedState = updateOnboardingState(user.workspaceId, (draft) => {
+        if (input.selectedPostId && input.mode === "schedule") {
+          const target = draft.starterPosts.find(
+            (p) => p.id === input.selectedPostId
+          );
+          if (target && target.status === "draft") {
+            const transitioned = transitionPostStatus({
+              postId: target.id,
+              workspaceId: user.workspaceId,
+              currentStatus: target.status,
+              nextStatus: "scheduled",
+              currentVersion: target.version,
+              expectedVersion: target.version,
+              actor: `user:${user.userId}`,
+            });
+            target.status = transitioned.nextStatus;
+            target.version = transitioned.nextVersion;
+          }
+        }
+        draft.onboardingCompleted = true;
+        draft.onboardingStep = 8;
+      });
+
+      if (input.selectedPostId && input.mode === "schedule") {
+        const scheduledPost = updatedState.starterPosts.find(
+          (p) => p.id === input.selectedPostId
+        );
+        if (scheduledPost) {
+          const idempotencyKey = `publish:${scheduledPost.id}:v${scheduledPost.version}`;
+          await providers.jobQueue.enqueue(
+            TASK_IDS.publishSchedulePost,
+            {
+              id: scheduledPost.id,
+              workspaceId: user.workspaceId,
+              expectedVersion: scheduledPost.version,
+              idempotencyKey,
+              correlationId: getCorrelationId(),
+            },
+            { idempotencyKey }
+          );
+        }
+      }
+
+      const refreshedToken = await providers.auth.issueSessionTokenForUser({
+        ...user,
+        onboardingCompleted: true,
+        onboardingStep: 8,
+      });
+
+      const cookieStore = await cookies();
+      const isHttps =
+        env.NODE_ENV === "production" &&
+        env.NEXT_PUBLIC_APP_URL.startsWith("https://");
+      cookieStore.set(SESSION_COOKIE_NAME, refreshedToken, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: isHttps,
+        path: "/",
+        maxAge: 60 * 60 * 24 * 30,
+      });
+    }
+  );
+
+  redirect("/posts");
+}

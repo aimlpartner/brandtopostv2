@@ -1,0 +1,33 @@
+{
+  "name": "@brandtopost/jobs",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --clean",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "eslint src trigger.config.ts"
+  },
+  "dependencies": {
+    "@brandtopost/ai": "workspace:*",
+    "@brandtopost/config": "workspace:*",
+    "@brandtopost/contracts": "workspace:*",
+    "@brandtopost/core": "workspace:*",
+    "@brandtopost/db": "workspace:*",
+    "@brandtopost/lint": "workspace:*",
+    "@brandtopost/observability": "workspace:*",
+    "@brandtopost/providers": "workspace:*",
+    "@brandtopost/render": "workspace:*",
+    "@trigger.dev/sdk": "^3.3.17",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.5",
+    "tsup": "^8.4.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.7"
+  }
+}

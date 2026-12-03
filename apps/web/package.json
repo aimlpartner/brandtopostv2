@@ -1,0 +1,39 @@
+{
+  "name": "@brandtopost/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "vitest run",
+    "lint": "eslint app lib src proxy.ts"
+  },
+  "dependencies": {
+    "@brandtopost/ai": "workspace:*",
+    "@brandtopost/config": "workspace:*",
+    "@brandtopost/contracts": "workspace:*",
+    "@brandtopost/core": "workspace:*",
+    "@brandtopost/db": "workspace:*",
+    "@brandtopost/lint": "workspace:*",
+    "@brandtopost/observability": "workspace:*",
+    "@brandtopost/providers": "workspace:*",
+    "@brandtopost/render": "workspace:*",
+    "@brandtopost/ui": "workspace:*",
+    "next": "16.4.6",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "^22.13.5",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.7"
+  }
+}

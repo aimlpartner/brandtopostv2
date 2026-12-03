@@ -1,0 +1,200 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-paper: #F7F6F2;
+  --color-sidebar: #F0EFEA;
+  --color-surface: #EAE8E1;
+  --color-ink: #121210;
+  --color-ink-soft: #4A4945;
+  --color-muted: #7A7872;
+  --color-rule: #E2E0D8;
+  --color-cobalt: #134E8E;
+  --color-linkedin: #0A66C2;
+
+  --font-sans: var(--font-inter), -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: var(--font-instrument-serif), Georgia, serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --brand-primary: #134E8E;
+}
+
+body {
+  background-color: #F7F6F2;
+  color: #121210;
+  -webkit-font-smoothing: antialiased;
+}
+
+.serif-display,
+.serif-heading {
+  font-family: var(--font-instrument-serif), Georgia, serif;
+  font-variant-numeric: lining-nums;
+  font-feature-settings: "lnum" 1;
+}
+
+.tap-card {
+  transition: all 0.16s ease;
+  cursor: pointer;
+}
+.tap-card:hover {
+  border-color: #9E9B90;
+}
+.tap-card.selected {
+  background-color: #121210;
+  color: #F7F6F2;
+  border-color: #121210;
+}
+.tap-card.selected .sub {
+  color: #D6D4CC;
+}
+
+.tap-pill {
+  transition: all 0.16s ease;
+  cursor: pointer;
+}
+.tap-pill:hover {
+  border-color: #9E9B90;
+}
+.tap-pill.selected {
+  background-color: #121210;
+  color: #F7F6F2;
+  border-color: #121210;
+}
+
+.orb-ai {
+  background: radial-gradient(circle at 32% 30%, #3B82C4 0%, #134E8E 55%, #0B2545 100%);
+  box-shadow: 0 16px 38px -10px rgba(19, 78, 142, 0.42);
+}
+
+.orb-user {
+  background: radial-gradient(circle at 32% 30%, #10B981 0%, #047857 60%, #064E3B 100%);
+  box-shadow: 0 16px 38px -10px rgba(4, 120, 87, 0.42);
+}
+
+.clean-input {
+  background: #FFFFFF;
+  border: 1px solid #DFDDD4;
+  transition: border-color 0.2s ease;
+}
+.clean-input:focus {
+  outline: none;
+  border-color: #121210;
+}
+
+@keyframes eqPulse {
+  0%, 100% { transform: scaleY(0.5); }
+  50% { transform: scaleY(1.9); }
+}
+.orb-listening .vbar {
+  animation: eqPulse 0.34s ease-in-out infinite;
+}
+.orb-listening .vbar:nth-child(2) { animation-delay: 0.08s; }
+.orb-listening .vbar:nth-child(3) { animation-delay: 0.16s; }
+.orb-listening .vbar:nth-child(4) { animation-delay: 0.04s; }
+
+.rec-active .eq-bar {
+  animation: eqPulse 0.42s ease-in-out infinite;
+}
+.rec-active .eq-bar:nth-child(2) { animation-delay: 0.1s; }
+.rec-active .eq-bar:nth-child(3) { animation-delay: 0.2s; }
+.rec-active .eq-bar:nth-child(4) { animation-delay: 0.06s; }
+.rec-active .eq-bar:nth-child(5) { animation-delay: 0.14s; }
+
+/* Workspace Shell & Linear/Typefully Utility Controls */
+.li-mobile-card {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #D8D5CB;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #B8B4A7;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #57564F;
+  transition: background-color 0.12s ease, color 0.12s ease;
+  text-align: left;
+  text-decoration: none;
+}
+.nav-item:hover {
+  background-color: #EAE8DF;
+  color: #121210;
+}
+.nav-item.active {
+  background-color: #FFFFFF;
+  color: #121210;
+  box-shadow: 0 1px 2px rgba(18, 18, 16, 0.06);
+  border: 1px solid #E4E2DA;
+  padding: 6px 9px;
+}
+.nav-item svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+.nav-item.active svg {
+  opacity: 1;
+}
+
+.seg-btn {
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 7px;
+  color: #57564F;
+  transition: all 0.12s ease;
+  cursor: pointer;
+}
+.seg-btn.active {
+  background: #FFFFFF;
+  color: #121210;
+  box-shadow: 0 1px 2px rgba(18, 18, 16, 0.06);
+}
+
+.toggle-track {
+  width: 32px;
+  height: 18px;
+  border-radius: 999px;
+  background: #D8D5CB;
+  position: relative;
+  transition: background-color 0.16s ease;
+  cursor: pointer;
+  border: none;
+  padding: 0;
+}
+.toggle-track.on {
+  background: #121210;
+}
+.toggle-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #FFFFFF;
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  transition: transform 0.16s ease;
+}
+.toggle-track.on .toggle-thumb {
+  transform: translateX(14px);
+}

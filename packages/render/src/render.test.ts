@@ -1,0 +1,126 @@
+import { describe, expect, it } from "vitest";
+import {
+  applyVisualQcFixAction,
+  compileVisualSpecToHtml,
+  computeElasticHeadlineFontSizePx,
+  computeHexLuminance,
+  computePerceivedLuminance,
+  enforceSlideWordBudgets,
+  selectContrastInkHex,
+  solveContinuousSlidePlacement,
+} from "./index";
+
+describe("@brandtopost/render", () => {
+  it("computes luminance contrast flip and clamped elastic font sizes", () => {
+    expect(computePerceivedLuminance(247, 246, 242)).toBeGreaterThan(240);
+    expect(computeHexLuminance("#F7F6F2")).toBeGreaterThan(235);
+    expect(computeHexLuminance("#121210")).toBeLessThan(30);
+    expect(selectContrastInkHex(245)).toBe("#121210");
+    expect(selectContrastInkHex(30)).toBe("#FAF7F2");
+
+    expect(computeElasticHeadlineFontSizePx(580, 14)).toBe(78);
+    expect(computeElasticHeadlineFontSizePx(480, 85)).toBeGreaterThanOrEqual(38);
+  });
+
+  it("shifts crowded or colliding plates into Bottom Editorial Paper Band automatically", () => {
+    const crowded = solveContinuousSlidePlacement({
+      saliency: {
+        subject_box: { x_min: 0.1, y_min: 0.1, x_max: 0.9, y_max: 0.85 },
+        free_space_box: {
+          origin_x: 0.08,
+          origin_y: 0.6,
+          width: 0.4,
+          height: 0.25,
+        },
+        leading_line_y: null,
+        best_logo_corner: "top_left",
+        plate_crowded: true,
+      },
+      measuredZoneLuminance: 80,
+      brandBlendUsed: true,
+    });
+
+    expect(crowded.layoutMode).toBe("bottom_paper_band");
+    expect(crowded.textInkHex).toBe("#121210");
+    expect(crowded.solvedBox.origin_y).toBeCloseTo(0.79, 2);
+
+    const openPlate = solveContinuousSlidePlacement({
+      saliency: {
+        subject_box: { x_min: 0.52, y_min: 0.08, x_max: 0.92, y_max: 0.72 },
+        free_space_box: {
+          origin_x: 0.07,
+          origin_y: 0.61,
+          width: 0.42,
+          height: 0.3,
+        },
+        leading_line_y: 0.64,
+        best_logo_corner: "top_right",
+        plate_crowded: false,
+      },
+      measuredZoneLuminance: 42,
+      brandBlendUsed: true,
+    });
+
+    expect(openPlate.layoutMode).toBe("continuous_overlay");
+    expect(openPlate.solvedBox.origin_y).toBe(0.64);
+    expect(openPlate.textInkHex).toBe("#FAF7F2");
+    expect(openPlate.logoVariant).toBe("light_svg");
+  });
+
+  it("enforces strict slide word budgets, splits long body copy, and compiles HTML/SVG", () => {
+    const longBody = new Array(70).fill("operator").join(" ");
+    const budgeted = enforceSlideWordBudgets([
+      {
+        slideIndex: 0,
+        kind: "cover",
+        headline:
+          "How cutting five messy pricing tiers down to two lifted conversion thirty one percent immediately",
+        supportingText: "5 lessons from 200 founder calls",
+        layoutMode: "matte_editorial",
+        solvedBox: { origin_x: 0.08, origin_y: 0.35, width: 0.8, height: 0.4 },
+        measuredLuminance: 245,
+        textInkHex: "#121210",
+        logoCorner: "top_left",
+        logoVariant: "monogram",
+      },
+      {
+        slideIndex: 1,
+        kind: "body",
+        headline: "Profile the real bottleneck first before rewriting",
+        supportingText: longBody,
+        layoutMode: "svg_data",
+        solvedBox: { origin_x: 0.08, origin_y: 0.2, width: 0.84, height: 0.6 },
+        measuredLuminance: 245,
+        textInkHex: "#121210",
+        logoCorner: "top_right",
+        logoVariant: "monogram",
+      },
+    ]);
+
+    expect(budgeted.length).toBe(3);
+    expect(budgeted[0]?.headline.split(/\s+/).length).toBeLessThanOrEqual(10);
+
+    const fixed = applyVisualQcFixAction(
+      {
+        version: 1,
+        aspectRatio: "4:5",
+        visualFamily: "vector_svg_data",
+        brandBlendUsed: false,
+        palette: {
+          paperHex: "#F7F6F2",
+          inkHex: "#121210",
+          accentHex: "#134E8E",
+        },
+        fonts: { displayFont: "Instrument Serif", bodyFont: "Inter" },
+        authorSignature: "Arjun Mehta",
+        slides: budgeted,
+      },
+      "flip_contrast"
+    );
+
+    expect(fixed.slides[0]?.textInkHex).toBe("#FAF7F2");
+    const html = compileVisualSpecToHtml(fixed);
+    expect(html).toContain("@page { size: 1080px 1350px; margin: 0; }");
+    expect(html).toContain("<svg");
+  });
+});
