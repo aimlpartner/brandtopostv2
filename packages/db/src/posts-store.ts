@@ -7,6 +7,10 @@ import type {
   VisualStatus,
 } from "@brandtopost/contracts";
 import { getOrCreateWorkspaceCoreState } from "./workspace-store";
+import {
+  isLivePostgresMode,
+  scheduleWorkspacePostgresSync,
+} from "./postgres-sync";
 
 export type PostComposerType =
   | "story"
@@ -67,6 +71,9 @@ function getPostsMap(): Map<string, WorkspacePostRecord[]> {
 }
 
 function buildSeedPosts(workspaceId: string): WorkspacePostRecord[] {
+  if (isLivePostgresMode()) {
+    return [];
+  }
   const core = getOrCreateWorkspaceCoreState({
     workspaceId,
     ownerUserId: workspaceId,
@@ -450,6 +457,7 @@ export function prependWorkspacePost(
   const current = getOrCreateWorkspacePosts(workspaceId);
   const next = [structuredClone(post), ...current];
   getPostsMap().set(workspaceId, next);
+  scheduleWorkspacePostgresSync(workspaceId);
   return structuredClone(next);
 }
 
@@ -470,6 +478,7 @@ export function updateWorkspacePostById(
   clone.updatedAtIso = new Date().toISOString();
   current[idx] = clone;
   getPostsMap().set(workspaceId, current);
+  scheduleWorkspacePostgresSync(workspaceId);
   return structuredClone(clone);
 }
 
@@ -480,6 +489,7 @@ export function deleteWorkspacePostById(
   const current = getOrCreateWorkspacePosts(workspaceId);
   const filtered = current.filter((p) => p.id !== postId);
   getPostsMap().set(workspaceId, filtered);
+  scheduleWorkspacePostgresSync(workspaceId);
   return structuredClone(filtered);
 }
 

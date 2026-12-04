@@ -19,7 +19,10 @@ import {
 } from "@brandtopost/core";
 import {
   getOrCreateOnboardingState,
+  getOrCreateWorkspacePosts,
+  prependWorkspacePost,
   updateOnboardingState,
+  updateWorkspaceCoreState,
   type OnboardingWorkspaceState,
 } from "@brandtopost/db";
 import { getCorrelationId, withCorrelationContext } from "@brandtopost/observability";
@@ -508,13 +511,17 @@ export async function setOnboardingStepAction(
   const input = JumpStepSchema.parse(rawInput);
   const user = await requireAuthenticatedUser();
 
-  return updateOnboardingState(user.workspaceId, (draft) => {
-    draft.onboardingStep = input.step;
-    if (input.step === 8 && draft.starterPosts.length === 0) {
-      draft.starterPosts = buildStarterPostCardsForState(user.workspaceId);
-      draft.starterPostsStatus = "ready";
-    }
-  });
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () =>
+      updateOnboardingState(user.workspaceId, (draft) => {
+        draft.onboardingStep = input.step;
+        if (input.step === 8 && draft.starterPosts.length === 0) {
+          draft.starterPosts = buildStarterPostCardsForState(user.workspaceId);
+          draft.starterPostsStatus = "ready";
+        }
+      })
+  );
 }
 
 const CompleteOnboardingSchema = z.object({
@@ -556,6 +563,71 @@ export async function completeOnboardingAction(
         draft.onboardingCompleted = true;
         draft.onboardingStep = 8;
       });
+
+      // Sync onboarding answers + starter posts into workspace core & posts store
+      updateWorkspaceCoreState(user.workspaceId, (ws) => {
+        ws.activeStyleId = updatedState.selectedVoiceId || "own";
+        ws.brain.displayName =
+          updatedState.linkedinAccount?.displayName ?? updatedState.fullName;
+        if (updatedState.linkedinAccount?.linkedinSlug) {
+          ws.brain.linkedinSlug = updatedState.linkedinAccount.linkedinSlug;
+        }
+        if (updatedState.linkedinAccount?.avatarUrl) {
+          ws.brain.avatarUrl = updatedState.linkedinAccount.avatarUrl;
+        }
+        if (updatedState.selectedGoals.length > 0) {
+          ws.brain.activeGoals = [...updatedState.selectedGoals];
+        }
+        ws.brand.companyBrandEnabled = updatedState.hasCompanyBrand;
+        if (updatedState.websiteUrl) {
+          ws.brand.websiteUrl = updatedState.websiteUrl;
+        }
+        if (updatedState.primaryHex) {
+          ws.brand.primaryHex = updatedState.primaryHex;
+        }
+      });
+
+      const existingPosts = getOrCreateWorkspacePosts(user.workspaceId);
+      if (existingPosts.length === 0 && updatedState.starterPosts.length > 0) {
+        const nowIso = new Date().toISOString();
+        for (const sp of [...updatedState.starterPosts].reverse()) {
+          prependWorkspacePost(user.workspaceId, {
+            id: sp.id,
+            workspaceId: user.workspaceId,
+            status: sp.status,
+            statusLabel:
+              sp.status === "scheduled" ? "Scheduled" : "Starter Draft",
+            sourceKind: "onboarding",
+            postType: "story",
+            topic: sp.lines[0] ?? sp.tag,
+            proof: updatedState.spokenAnswer1 || sp.tag,
+            voiceStyleId: updatedState.selectedVoiceId || "own",
+            voiceName: "My own voice",
+            brandBlendUsed: updatedState.hasCompanyBrand,
+            bodyText: sp.bodyText,
+            firstCommentText:
+              updatedState.hasCompanyBrand && updatedState.websiteUrl
+                ? `Learn more: ${updatedState.websiteUrl}`
+                : "",
+            autoFirstComment: updatedState.hasCompanyBrand,
+            scheduledForIso: null,
+            visualFormat: sp.visualFormat,
+            visualStatus: sp.visualStatus,
+            visualSpec: null,
+            visualConceptLabel: sp.tag,
+            customArtDirection: "",
+            uploadedMediaDataUrl: null,
+            finalAssetR2Key:
+              sp.visualStatus === "ready"
+                ? R2_KEYS.postFinalPng(user.workspaceId, sp.id, 1)
+                : null,
+            qcScore: sp.visualStatus === "ready" ? 9 : null,
+            version: sp.version,
+            createdAtIso: nowIso,
+            updatedAtIso: nowIso,
+          });
+        }
+      }
 
       if (input.selectedPostId && input.mode === "schedule") {
         const scheduledPost = updatedState.starterPosts.find(

@@ -11,6 +11,7 @@ import type {
 } from "@brandtopost/contracts";
 import type { PostComposerType } from "./posts-store";
 import { getOrCreateWorkspaceCoreState } from "./workspace-store";
+import { scheduleWorkspacePostgresSync } from "./postgres-sync";
 
 export { VOICE_INTERVIEW_PROMPTS, type VoiceInterviewPrompt };
 
@@ -244,6 +245,7 @@ export function registerPublicMagicLink(input: {
   };
 
   getPublicLinksMap().set(tokenHash, record);
+  scheduleWorkspacePostgresSync(input.workspaceId);
   return { rawToken, record };
 }
 
@@ -260,6 +262,7 @@ export function markPublicMagicLinkUsed(rawToken: string): void {
   const existing = getPublicLinksMap().get(hash);
   if (existing && !existing.usedAtIso) {
     existing.usedAtIso = new Date().toISOString();
+    scheduleWorkspacePostgresSync(existing.workspaceId);
   }
 }
 
@@ -605,6 +608,7 @@ export function updateVoiceAndTeamState(
 ): VoiceAndTeamWorkspaceState {
   const state = getOrCreateVoiceAndTeamState(workspaceId);
   mutator(state);
+  scheduleWorkspacePostgresSync(workspaceId);
   return state;
 }
 

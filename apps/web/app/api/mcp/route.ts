@@ -5,7 +5,11 @@ import {
   handleMcpJsonRpcRequest,
   MCP_PROTOCOL_VERSION,
 } from "@brandtopost/core";
-import { verifyMcpAccessToken, type McpTokenRecord } from "@brandtopost/db";
+import {
+  hydrateByPublicTokenOrMcpFromPostgres,
+  verifyMcpAccessToken,
+  type McpTokenRecord,
+} from "@brandtopost/db";
 import { withCorrelationContext } from "@brandtopost/observability";
 import { NextResponse, type NextRequest } from "next/server";
 
@@ -42,13 +46,16 @@ function buildUnauthorizedResponse(request: NextRequest): NextResponse {
   );
 }
 
-function authenticateBearerToken(request: NextRequest): McpTokenRecord | null {
+async function authenticateBearerToken(
+  request: NextRequest
+): Promise<McpTokenRecord | null> {
   const authHeader = request.headers.get("authorization") ?? "";
   if (!authHeader.toLowerCase().startsWith("bearer ")) {
     return null;
   }
   const rawToken = authHeader.slice(7).trim();
   if (!rawToken) return null;
+  await hydrateByPublicTokenOrMcpFromPostgres({ rawMcpBearerToken: rawToken });
   return verifyMcpAccessToken(rawToken);
 }
 
@@ -57,7 +64,7 @@ export async function OPTIONS() {
 }
 
 export async function GET(request: NextRequest) {
-  const token = authenticateBearerToken(request);
+  const token = await authenticateBearerToken(request);
   if (!token) {
     return buildUnauthorizedResponse(request);
   }
@@ -75,7 +82,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const token = authenticateBearerToken(request);
+  const token = await authenticateBearerToken(request);
   if (!token) {
     return buildUnauthorizedResponse(request);
   }
@@ -83,7 +90,7 @@ export async function DELETE(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const token = authenticateBearerToken(request);
+  const token = await authenticateBearerToken(request);
   if (!token) {
     return buildUnauthorizedResponse(request);
   }

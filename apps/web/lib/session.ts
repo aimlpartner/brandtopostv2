@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { hydrateWorkspaceFromPostgres } from "@brandtopost/db";
 import {
   getProviders,
   type AuthenticatedSessionUser,
@@ -12,5 +13,13 @@ export async function getCurrentSessionUser(): Promise<AuthenticatedSessionUser 
   if (!token) {
     return null;
   }
-  return getProviders().auth.verifySessionToken(token);
+  const verified = await getProviders().auth.verifySessionToken(token);
+  if (!verified) {
+    return null;
+  }
+  const hydrated = await hydrateWorkspaceFromPostgres(
+    verified.workspaceId,
+    verified
+  );
+  return hydrated ?? verified;
 }

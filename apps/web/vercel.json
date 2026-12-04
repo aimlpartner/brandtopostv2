@@ -2,6 +2,11 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "installCommand": "cd ../.. && pnpm install --frozen-lockfile",
   "buildCommand": "cd ../.. && pnpm turbo run build --filter=@brandtopost/web",
+  "functions": {
+    "app/**": {
+      "maxDuration": 60
+    }
+  },
   "rewrites": [
     {
       "source": "/mcp",

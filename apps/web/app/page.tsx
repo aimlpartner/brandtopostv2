@@ -41,7 +41,7 @@ export default function Home() {
       <main className="flex-1 flex items-center justify-center px-6 py-12">
         <div className="w-full max-w-4xl text-center space-y-6">
           <div className="text-[11px] font-mono uppercase tracking-[0.18em] text-cobalt">
-            Phase 0 Infrastructure Scaffold · LinkedIn Personal Brand OS
+            LinkedIn Personal &amp; Company Brand OS
           </div>
           <h1 className="serif-display text-4xl sm:text-5xl font-normal text-ink leading-[1.1]">
             From 2-minute voice notes &amp; brand DNA to Native-grade LinkedIn
@@ -77,8 +77,8 @@ export default function Home() {
 
       <footer className="w-full py-3.5 px-6 border-t border-rule/70">
         <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
-          <span>BrandToPost v2 · Strict TypeScript + Zod + Fake Providers</span>
-          <span className="font-mono text-[10px]">PROVIDERS_MODE=fake ready</span>
+          <span>BrandToPost v2 · Voice-First LinkedIn Content &amp; Editorial Visual Engine</span>
+          <span className="font-mono text-[10px]">Personal LinkedIn Profiles · Free Remote MCP</span>
         </div>
       </footer>
     </div>

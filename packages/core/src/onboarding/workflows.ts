@@ -431,14 +431,14 @@ export async function runGenerateStarterPostsWorkflow(input: {
   return cards;
 }
 
-let fakeRunnerAttached = false;
+const attachedQueues = new WeakSet<object>();
 
 export function ensureFakeOnboardingJobRunnerRegistered(): void {
   const providers = getProviders();
-  if (providers.mode !== "fake" || fakeRunnerAttached) {
+  if (attachedQueues.has(providers.jobQueue)) {
     return;
   }
-  fakeRunnerAttached = true;
+  attachedQueues.add(providers.jobQueue);
 
   providers.jobQueue.registerFakeRunner(
     async (taskId: TaskId, payload: Record<string, unknown>) => {

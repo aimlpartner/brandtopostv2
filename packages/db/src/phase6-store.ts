@@ -7,6 +7,11 @@ import type {
 } from "@brandtopost/contracts";
 import { hashSecretToken } from "./voice-team-store";
 import { updateWorkspaceCoreState } from "./workspace-store";
+import {
+  isLivePostgresMode,
+  scheduleGlobalArtifactsPostgresSync,
+  scheduleWorkspacePostgresSync,
+} from "./postgres-sync";
 
 // ============================================================================
 // 1. USAGE LEDGER, STRIPE BILLING & AUDIT LOG STORE
@@ -94,15 +99,22 @@ export function getOrCreateWorkspaceBillingState(
     return structuredClone(existing);
   }
 
+  const liveMode = isLivePostgresMode();
   const created: WorkspaceBillingState = {
     workspaceId,
-    plan: "pro",
-    stripeCustomerId: `cus_demo_${workspaceId.slice(0, 8)}`,
-    stripeSubscriptionId: `sub_demo_${workspaceId.slice(0, 8)}`,
-    monthlyVisualsLimit: PLAN_QUOTAS.pro.monthlyVisualsLimit,
-    monthlyCallMinutesLimit: PLAN_QUOTAS.pro.monthlyCallMinutesLimit,
-    baselineVisualsUsed: 14,
-    baselineCallSecondsUsed: 18 * 60,
+    plan: liveMode ? "free" : "pro",
+    stripeCustomerId: liveMode ? null : `cus_demo_${workspaceId.slice(0, 8)}`,
+    stripeSubscriptionId: liveMode
+      ? null
+      : `sub_demo_${workspaceId.slice(0, 8)}`,
+    monthlyVisualsLimit: liveMode
+      ? PLAN_QUOTAS.free.monthlyVisualsLimit
+      : PLAN_QUOTAS.pro.monthlyVisualsLimit,
+    monthlyCallMinutesLimit: liveMode
+      ? PLAN_QUOTAS.free.monthlyCallMinutesLimit
+      : PLAN_QUOTAS.pro.monthlyCallMinutesLimit,
+    baselineVisualsUsed: liveMode ? 0 : 14,
+    baselineCallSecondsUsed: liveMode ? 0 : 18 * 60,
     updatedAtIso: new Date().toISOString(),
   };
   mem.billingByWorkspace.set(workspaceId, created);
@@ -328,6 +340,7 @@ export function registerMcpOAuthClient(input: {
     createdAtIso: new Date().toISOString(),
   };
   mem.mcpClientsById.set(clientId, created);
+  scheduleGlobalArtifactsPostgresSync();
   return structuredClone(created);
 }
 
@@ -372,6 +385,7 @@ export function createMcpAuthorizationCode(input: {
     createdAtIso: now.toISOString(),
   };
   mem.mcpAuthCodesByHash.set(codeHash, record);
+  scheduleWorkspacePostgresSync(input.workspaceId);
   return { rawCode, record: structuredClone(record) };
 }
 
@@ -485,6 +499,7 @@ export function issueMcpTokenPair(input: {
   mem.mcpTokensById.set(record.id, record);
   mem.mcpTokenIdByAccessHash.set(accessTokenHash, record.id);
   mem.mcpTokenIdByRefreshHash.set(refreshTokenHash, record.id);
+  scheduleWorkspacePostgresSync(input.workspaceId);
 
   return {
     accessToken,
@@ -589,6 +604,7 @@ export function revokeMcpTokenByRawValue(rawToken: string): boolean {
   const rec = mem.mcpTokensById.get(id);
   if (!rec) return false;
   rec.revokedAtIso = new Date().toISOString();
+  scheduleWorkspacePostgresSync(rec.workspaceId);
   return true;
 }
 
@@ -600,6 +616,7 @@ export function revokeMcpConnectionById(
   const rec = mem.mcpTokensById.get(tokenId);
   if (!rec || rec.workspaceId !== workspaceId) return false;
   rec.revokedAtIso = new Date().toISOString();
+  scheduleWorkspacePostgresSync(rec.workspaceId);
   return true;
 }
 

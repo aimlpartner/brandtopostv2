@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { scheduleWorkspacePostgresSync } from "./postgres-sync";
 
 export type AnalyticsRangeKey = "7d" | "30d" | "90d";
 
@@ -360,6 +361,7 @@ export function updateWorkspaceAnalyticsState(
   const current = getOrCreateWorkspaceAnalyticsState(workspaceId);
   mutator(current);
   map.set(workspaceId, current);
+  scheduleWorkspacePostgresSync(workspaceId);
   return structuredClone(current);
 }
 

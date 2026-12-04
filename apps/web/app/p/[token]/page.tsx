@@ -1,4 +1,5 @@
 import { getPublicCallPreviewByToken } from "@brandtopost/core";
+import { hydrateByPublicTokenOrMcpFromPostgres } from "@brandtopost/db";
 import { Suspense } from "react";
 import { CallPreviewCardClient } from "./call-preview-card";
 
@@ -8,6 +9,7 @@ async function PublicCallPreviewContent({
   params: Promise<{ token: string }>;
 }) {
   const { token } = await params;
+  await hydrateByPublicTokenOrMcpFromPostgres({ rawPublicToken: token });
   const view = getPublicCallPreviewByToken(token);
 
   if (!view.valid || !view.post) {

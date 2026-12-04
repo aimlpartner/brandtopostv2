@@ -1,4 +1,7 @@
-import { bootstrapFakeWorkspace } from "@brandtopost/db";
+import {
+  bootstrapFakeWorkspace,
+  hydrateWorkspaceFromPostgres,
+} from "@brandtopost/db";
 import { withCorrelationContext } from "@brandtopost/observability";
 import { getProviders } from "@brandtopost/providers";
 import { NextResponse, type NextRequest } from "next/server";
@@ -21,8 +24,9 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const { sessionToken, user } =
-      await getProviders().auth.exchangeCodeForSession({
+    const providers = getProviders();
+    const { sessionToken: initialToken, user } =
+      await providers.auth.exchangeCodeForSession({
         code: parsed.data.code,
       });
 
@@ -31,14 +35,33 @@ export async function GET(request: NextRequest) {
       ownerUserId: user.userId,
       fullName: user.fullName,
     });
-    const onboardingCompleted = user.onboardingCompleted || ws.onboardingCompleted;
+
+    const hydrated = await hydrateWorkspaceFromPostgres(user.workspaceId, {
+      ...user,
+      onboardingCompleted: user.onboardingCompleted || ws.onboardingCompleted,
+      onboardingStep: ws.onboardingStep,
+    });
+
+    const effectiveUser = hydrated ?? {
+      ...user,
+      onboardingCompleted: user.onboardingCompleted || ws.onboardingCompleted,
+      onboardingStep: ws.onboardingStep,
+    };
+
+    const finalToken =
+      effectiveUser.onboardingCompleted !== user.onboardingCompleted ||
+      effectiveUser.onboardingStep !== user.onboardingStep
+        ? await providers.auth.issueSessionTokenForUser(effectiveUser)
+        : initialToken;
 
     const isHttps =
       request.nextUrl.protocol === "https:" ||
       request.headers.get("x-forwarded-proto") === "https";
-    const destination = onboardingCompleted ? "/posts" : "/onboarding";
+    const destination = effectiveUser.onboardingCompleted
+      ? "/posts"
+      : "/onboarding";
     const response = NextResponse.redirect(new URL(destination, request.url));
-    response.cookies.set(SESSION_COOKIE_NAME, sessionToken, {
+    response.cookies.set(SESSION_COOKIE_NAME, finalToken, {
       httpOnly: true,
       sameSite: "lax",
       secure: isHttps,

@@ -105,6 +105,14 @@ async function callGeminiGenerateJson<T>(input: {
   );
 }
 
+const TASK_JSON_CONTRACT_SPECS: Record<LlmTaskKind, string> = {
+  writer: `Return JSON matching: {"hook": string (5..210 chars), "bodyBlocks": string[] (2..12 short paragraphs, no URLs, no em-dashes), "fullBodyText": string (paragraphs joined by "\\n\\n", 40..2800 chars), "extractedUrls": string[], "suggestedFirstComment": string | null, "suggestedVisualFormat": "none" | "single" | "pdf_deck", "antiSlopClean": true}.`,
+  team_rewriter: `Return JSON matching: {"hook": string (5..210 chars), "bodyBlocks": string[] (2..10 short paragraphs adapted to the teammate's roleTitle and voiceNotes), "fullBodyText": string (paragraphs joined by "\\n\\n"), "extractedUrls": string[], "suggestedFirstComment": string | null, "suggestedVisualFormat": "single", "antiSlopClean": true}.`,
+  style_cloner: `Return JSON matching: {"version": 6, "vibeLabel": string, "mobileFormatting": {"targetCharsPerLine": number (30..70), "maxLinesPerParagraph": number (1..4), "hookMaxChars": number (60..210), "usesNumberedLists": boolean}, "signatureMoves": string[] (2..6 items), "hardRules": string[] (2..8 items), "antiSlopClean": true}.`,
+  art_director: `Return JSON matching: {"version": 1, "aspectRatio": "4:5", "visualFamily": "editorial_still_life" | "ink_sketch" | "matte_text_plate" | "vector_svg_data", "brandBlendUsed": boolean, "palette": {"paperHex": "#F7F6F2", "inkHex": "#121210", "accentHex": "#RRGGBB"}, "fonts": {"displayFont": "Instrument Serif", "bodyFont": "Inter"}, "authorSignature": string, "slides": Array<{"slideIndex": number (0-based), "kind": "single" | "cover" | "body" | "closer", "eyebrow"?: string (<=40 chars), "headline": string (2..85 chars), "supportingText"?: string (<=380 chars), "layoutMode": "continuous_overlay" | "bottom_paper_band" | "matte_editorial" | "svg_data", "cleanPlatePrompt"?: string, "solvedBox": {"origin_x": number (0..0.3), "origin_y": number (0.1..0.7), "width": number (0.5..0.88), "height": number (0.2..0.65)}, "measuredLuminance": number (0..255), "textInkHex": "#121210" | "#FAF7F2", "logoCorner": "top_left" | "top_right" | "bottom_left" | "bottom_right", "logoVariant": "none" | "monogram" | "dark_svg" | "light_svg"}>}. Use 1 slide ("single") when visualFormat="single", or 5 slides ("cover", 3x "body", "closer") when visualFormat="pdf_deck".`,
+  brain_synthesizer: `Return JSON matching: {"overview": string, "visualKitNotes": string, "offers": string, "icp": string, "proofStats": string, "battlecards": string, "lexicon": string}.`,
+};
+
 export class GeminiLlmGatewayAdapter implements LlmGatewayPort {
   async generateStructured<T>(req: {
     task: LlmTaskKind;
@@ -133,7 +141,7 @@ export class GeminiLlmGatewayAdapter implements LlmGatewayPort {
         const result = await callGeminiGenerateJson({
           apiKey,
           model,
-          systemInstruction: `Task: ${req.task} (${req.promptId}@v1). Return strictly valid JSON matching the requested contract.`,
+          systemInstruction: `Task: ${req.task} (${req.promptId}@v1). ${TASK_JSON_CONTRACT_SPECS[req.task]} Output raw JSON only without markdown fences.`,
           parts: [{ text: JSON.stringify(req.variables) }],
           schema: req.schema,
           timeoutMs: 28000,
@@ -233,7 +241,7 @@ export class GeminiVisionAdapter implements VisionPort {
       apiKey: env.GEMINI_API_KEY ?? "",
       model: GEMINI_MODELS.visionSaliency,
       systemInstruction:
-        "Inspect this clean editorial visual plate and return normalized 0..1 subject_box, free_space_box, leading_line_y, best_logo_corner, and plate_crowded JSON.",
+        'Inspect this clean editorial visual plate and return strictly valid JSON: {"subject_box": {"x_min": number, "y_min": number, "x_max": number, "y_max": number} | null, "free_space_box": {"origin_x": number (0..0.5), "origin_y": number (0..0.7), "width": number (0.3..0.9), "height": number (0.2..0.8)}, "leading_line_y": number | null, "best_logo_corner": "top_left" | "top_right" | "bottom_left" | "bottom_right", "plate_crowded": boolean}.',
       parts: [
         {
           inline_data: {
@@ -258,7 +266,7 @@ export class GeminiVisionAdapter implements VisionPort {
       apiKey: env.GEMINI_API_KEY ?? "",
       model: GEMINI_MODELS.visionQc,
       systemInstruction:
-        "Audit this rendered 4:5 LinkedIn visual for subject overlap, logo collision, clipped text, mobile readability, whitespace cleanliness score (1..10), and fix_action.",
+        'Audit this rendered 4:5 LinkedIn visual and return strictly valid JSON: {"face_or_subject_overlap": boolean, "logo_collision": boolean, "text_clipped_or_overflowing": boolean, "mobile_readability_pass": boolean, "whitespace_cleanliness_score": integer 1..10, "fix_action": "none" | "move_to_bottom_band" | "tighten_copy" | "flip_contrast" | "regenerate_plate"}.',
       parts: [
         { text: `Intended headline: ${intendedHeadline}` },
         {
@@ -284,7 +292,7 @@ export class GeminiVisionAdapter implements VisionPort {
       apiKey: env.GEMINI_API_KEY ?? "",
       model: GEMINI_MODELS.visionQc,
       systemInstruction:
-        "Extract primaryHex, paperHex, inkHex, accentHex, displayFont, bodyFont, selectedLogoUrl, and coreOfferSummary from this website screenshot and candidate logos.",
+        'Extract brand visuals from this website screenshot and return strictly valid JSON: {"primaryHex": "#RRGGBB", "paperHex": "#F7F6F2", "inkHex": "#121210", "accentHex": "#RRGGBB", "displayFont": "Instrument Serif", "bodyFont": "Inter", "selectedLogoUrl": string | null, "coreOfferSummary": string}.',
       parts: [
         { text: JSON.stringify({ candidateLogos: input.candidateLogos }) },
         {

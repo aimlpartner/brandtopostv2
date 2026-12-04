@@ -1,4 +1,5 @@
 import { getPublicTeamReviewByToken } from "@brandtopost/core";
+import { hydrateByPublicTokenOrMcpFromPostgres } from "@brandtopost/db";
 import { Suspense } from "react";
 import { TeamReviewCardClient } from "./team-review-card";
 
@@ -8,6 +9,7 @@ async function PublicTeamReviewContent({
   params: Promise<{ token: string }>;
 }) {
   const { token } = await params;
+  await hydrateByPublicTokenOrMcpFromPostgres({ rawPublicToken: token });
   const view = getPublicTeamReviewByToken(token);
 
   if (!view.valid || !view.cards) {

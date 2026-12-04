@@ -5,6 +5,7 @@ import type {
   VisualFormat,
   VisualStatus,
 } from "@brandtopost/contracts";
+import { scheduleWorkspacePostgresSync } from "./postgres-sync";
 
 export type ScanRunStatus = "idle" | "running" | "ready" | "skipped" | "failed";
 
@@ -170,6 +171,7 @@ export function updateOnboardingState(
   mutator(next);
   next.version += 1;
   store.set(workspaceId, next);
+  scheduleWorkspacePostgresSync(workspaceId);
   return structuredClone(next);
 }
 

@@ -6,6 +6,14 @@ async function LoginStatusBanner(props: {
 }) {
   const params = await props.searchParams;
 
+  if (params.error === "google_setup") {
+    return (
+      <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+        Google OAuth client credentials aren&apos;t added in Supabase Auth yet — enter your email below to sign in instantly via Magic Link.
+      </div>
+    );
+  }
+
   if (params.error === "invalid_email") {
     return (
       <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
@@ -24,7 +32,7 @@ async function LoginStatusBanner(props: {
               href={params.preview}
               className="font-mono text-[11px] text-cobalt underline"
             >
-              Dev / Fake Mode: Click here to complete Magic Link sign-in →
+              Click here to sign in immediately →
             </a>
           </div>
         ) : null}

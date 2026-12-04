@@ -1,4 +1,5 @@
 import { exchangeMcpOAuthTokenWorkflow } from "@brandtopost/core";
+import { hydrateByPublicTokenOrMcpFromPostgres } from "@brandtopost/db";
 import { withCorrelationContext } from "@brandtopost/observability";
 import { NextResponse, type NextRequest } from "next/server";
 
@@ -37,6 +38,13 @@ export async function POST(request: NextRequest) {
         { status: 400, headers: CORS_HEADERS }
       );
     }
+
+    await hydrateByPublicTokenOrMcpFromPostgres({
+      mcpClientId:
+        typeof bodyObj.client_id === "string" ? bodyObj.client_id : undefined,
+      rawMcpAuthCode:
+        typeof bodyObj.code === "string" ? bodyObj.code : undefined,
+    });
 
     const result = exchangeMcpOAuthTokenWorkflow(bodyObj);
     if (!result.ok) {

@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { getExistingOnboardingState } from "./onboarding-store";
+import {
+  isLivePostgresMode,
+  scheduleWorkspacePostgresSync,
+} from "./postgres-sync";
 
 export type BrainStoryCategory =
   | "Call Story"
@@ -453,20 +457,25 @@ export function getOrCreateWorkspaceCoreState(input: {
     })
   );
 
+  const liveMode = isLivePostgresMode();
   const created: WorkspaceCoreState = {
     workspaceId: input.workspaceId,
     ownerUserId: input.ownerUserId,
-    plan: "pro",
+    plan: liveMode ? "free" : "pro",
     activeStyleId: ob?.selectedVoiceId ?? "own",
     timezone: "Asia/Kolkata",
-    visualsUsed: 14,
-    visualsLimit: 20,
+    visualsUsed: liveMode ? 0 : 14,
+    visualsLimit: liveMode ? 5 : 20,
     swipesCount: 24,
-    scheduledCount: 4,
+    scheduledCount: liveMode ? 0 : 4,
     draftPrefill: null,
     brain: {
       displayName: ob?.linkedinAccount?.displayName ?? input.fullName,
-      linkedinSlug: ob?.linkedinAccount?.linkedinSlug ?? "arjunmehta",
+      linkedinSlug:
+        ob?.linkedinAccount?.linkedinSlug ??
+        (liveMode
+          ? input.fullName.toLowerCase().replace(/[^a-z0-9]+/g, "") || "builder"
+          : "arjunmehta"),
       avatarUrl:
         ob?.linkedinAccount?.avatarUrl ?? "https://i.pravatar.cc/120?img=68",
       headline:
@@ -847,5 +856,6 @@ export function updateWorkspaceCoreState(
   mutator(next);
   next.version += 1;
   map.set(workspaceId, next);
+  scheduleWorkspacePostgresSync(workspaceId);
   return structuredClone(next);
 }

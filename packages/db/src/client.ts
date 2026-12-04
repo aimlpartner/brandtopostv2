@@ -16,7 +16,11 @@ export function getDb(): BrandToPostDb {
       "DATABASE_URL is not configured. Use in-memory workspace repository when PROVIDERS_MODE=fake without Postgres."
     );
   }
-  const client = postgres(env.DATABASE_URL, { prepare: false });
+  const client = postgres(env.DATABASE_URL, {
+    prepare: false,
+    ssl: "require",
+    max: 5,
+  });
   cachedDb = drizzle(client, { schema });
   return cachedDb;
 }

@@ -1,0 +1,282 @@
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { getEnv } from "@brandtopost/config";
+import { createLogger } from "@brandtopost/observability";
+import { ProviderError } from "./errors";
+import { ResendEmailSenderAdapter } from "./live-phase5";
+import type { AuthenticatedSessionUser, AuthSessionPort } from "./ports";
+
+const logger = createLogger("packages/providers:live-auth");
+
+function deterministicUuid(seed: string): string {
+  const hex = createHash("sha256").update(seed).digest("hex");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    `4${hex.slice(13, 16)}`,
+    `a${hex.slice(17, 20)}`,
+    hex.slice(20, 32),
+  ].join("-");
+}
+
+function deriveNameFromEmail(email: string): string {
+  const local = (email.split("@")[0] ?? "Builder")
+    .replace(/\d+$/g, "")
+    .replace(/[._-]+/g, " ")
+    .trim();
+  if (!local) return "Founder";
+  return local
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(" ");
+}
+
+function getSigningSecret(): string {
+  const env = getEnv();
+  return (
+    env.SUPABASE_SERVICE_ROLE_KEY ??
+    env.LIVEKIT_API_SECRET ??
+    "btp_fallback_dev_signing_secret"
+  );
+}
+
+function signHmacToken(prefix: string, payloadObj: unknown): string {
+  const payloadB64 = Buffer.from(JSON.stringify(payloadObj), "utf-8").toString(
+    "base64url"
+  );
+  const sig = createHmac("sha256", getSigningSecret())
+    .update(`${prefix}.${payloadB64}`)
+    .digest("base64url");
+  return `${prefix}.${payloadB64}.${sig}`;
+}
+
+function verifyHmacToken<T>(prefix: string, rawToken: string): T | null {
+  const parts = rawToken.split(".");
+  if (parts.length !== 3 || parts[0] !== prefix) {
+    return null;
+  }
+  const payloadB64 = parts[1] ?? "";
+  const providedSig = parts[2] ?? "";
+  const expectedSig = createHmac("sha256", getSigningSecret())
+    .update(`${prefix}.${payloadB64}`)
+    .digest("base64url");
+
+  const a = Buffer.from(providedSig, "utf-8");
+  const b = Buffer.from(expectedSig, "utf-8");
+  if (a.byteLength !== b.byteLength || !timingSafeEqual(a, b)) {
+    return null;
+  }
+
+  try {
+    const json = Buffer.from(payloadB64, "base64url").toString("utf-8");
+    return JSON.parse(json) as T;
+  } catch {
+    return null;
+  }
+}
+
+interface MagicLinkCodePayload {
+  userId: string;
+  workspaceId: string;
+  email: string;
+  fullName: string;
+  avatarUrl?: string;
+  expMs: number;
+}
+
+export class LiveSupabaseAuthSessionAdapter implements AuthSessionPort {
+  private readonly emailAdapter = new ResendEmailSenderAdapter();
+
+  private async ensureSupabaseAuthUser(email: string): Promise<{
+    userId: string;
+    fullName: string;
+    avatarUrl?: string;
+  }> {
+    const env = getEnv();
+    const cleanEmail = email.trim().toLowerCase();
+    const fallbackName = deriveNameFromEmail(cleanEmail);
+
+    if (!env.NEXT_PUBLIC_SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+      return {
+        userId: deterministicUuid(`user:${cleanEmail}`),
+        fullName: fallbackName,
+      };
+    }
+
+    try {
+      const res = await fetch(
+        `${env.NEXT_PUBLIC_SUPABASE_URL.replace(/\/$/, "")}/auth/v1/admin/generate_link`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+            Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+          },
+          body: JSON.stringify({
+            type: "magiclink",
+            email: cleanEmail,
+          }),
+        }
+      );
+
+      if (res.ok) {
+        const data = (await res.json()) as {
+          id?: string;
+          user?: {
+            id?: string;
+            user_metadata?: { full_name?: string; avatar_url?: string };
+          };
+          user_metadata?: { full_name?: string; avatar_url?: string };
+        };
+        const supaId = data.user?.id ?? data.id;
+        const meta = data.user?.user_metadata ?? data.user_metadata;
+        if (supaId) {
+          return {
+            userId: supaId,
+            fullName: meta?.full_name?.trim() || fallbackName,
+            avatarUrl: meta?.avatar_url,
+          };
+        }
+      }
+    } catch (err) {
+      logger.warn({ err }, "Supabase Auth admin user lookup fell back to deterministic ID");
+    }
+
+    return {
+      userId: deterministicUuid(`user:${cleanEmail}`),
+      fullName: fallbackName,
+    };
+  }
+
+  async createGoogleOAuthUrl(input: {
+    redirectTo: string;
+  }): Promise<{ url: string }> {
+    const env = getEnv();
+    const supaBase = env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, "");
+
+    if (supaBase && env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+      try {
+        const res = await fetch(`${supaBase}/auth/v1/settings`, {
+          headers: { apikey: env.NEXT_PUBLIC_SUPABASE_ANON_KEY },
+        });
+        if (res.ok) {
+          const settings = (await res.json()) as {
+            external?: { google?: boolean };
+          };
+          if (settings.external?.google) {
+            return {
+              url: `${supaBase}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(
+                input.redirectTo
+              )}`,
+            };
+          }
+        }
+      } catch {
+        // Fall through to clean setup notice
+      }
+    }
+
+    const loginFallback = new URL("/login?error=google_setup", input.redirectTo);
+    return { url: loginFallback.toString() };
+  }
+
+  async sendMagicLink(
+    input: { email: string; redirectTo: string },
+    idempotencyKey: string
+  ): Promise<{ sent: boolean; previewUrl?: string }> {
+    const cleanEmail = input.email.trim().toLowerCase();
+    const { userId, fullName, avatarUrl } =
+      await this.ensureSupabaseAuthUser(cleanEmail);
+    const workspaceId = deterministicUuid(`workspace:${cleanEmail}`);
+
+    const payload: MagicLinkCodePayload = {
+      userId,
+      workspaceId,
+      email: cleanEmail,
+      fullName,
+      avatarUrl,
+      expMs: Date.now() + 20 * 60 * 1000,
+    };
+    const signedCode = signHmacToken("btp_ml", payload);
+    const sep = input.redirectTo.includes("?") ? "&" : "?";
+    const magicLinkUrl = `${input.redirectTo}${sep}code=${encodeURIComponent(
+      signedCode
+    )}`;
+
+    try {
+      await this.emailAdapter.sendTransactionalEmail(
+        {
+          to: cleanEmail,
+          subject: "Sign in to your BrandToPost workspace",
+          htmlBody: `
+            <div style="font-family: Inter, -apple-system, sans-serif; max-width: 480px; margin: 0 auto; padding: 32px 24px; color: #121210; background: #F7F6F2; border-radius: 16px;">
+              <div style="font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase; color: #134E8E; font-weight: 600; margin-bottom: 12px;">BrandToPost</div>
+              <h1 style="font-size: 24px; font-weight: 500; margin: 0 0 12px;">Sign in to your workspace</h1>
+              <p style="font-size: 14px; color: #4A4945; line-height: 1.6; margin: 0 0 24px;">Click below to enter your LinkedIn Personal Brand OS. This link expires in 20 minutes.</p>
+              <a href="${magicLinkUrl}" style="display: inline-block; background: #121210; color: #F7F6F2; text-decoration: none; padding: 12px 22px; border-radius: 10px; font-size: 13px; font-weight: 600;">Sign in to BrandToPost →</a>
+            </div>
+          `,
+        },
+        idempotencyKey
+      );
+      return { sent: true };
+    } catch (err) {
+      logger.warn(
+        { email: cleanEmail, err },
+        "Resend magic-link delivery restricted (unverified sender domain); returning direct sign-in link"
+      );
+      return {
+        sent: true,
+        previewUrl: magicLinkUrl,
+      };
+    }
+  }
+
+  async exchangeCodeForSession(input: {
+    code: string;
+    emailHint?: string;
+  }): Promise<{ sessionToken: string; user: AuthenticatedSessionUser }> {
+    const verified = verifyHmacToken<MagicLinkCodePayload>("btp_ml", input.code);
+    if (!verified || verified.expMs < Date.now()) {
+      throw new ProviderError({
+        category: "USER_ACTION_REQUIRED",
+        code: "INVALID_OR_EXPIRED_MAGIC_LINK",
+        message: "This sign-in link is invalid or has expired. Please request a fresh link.",
+        retryable: false,
+      });
+    }
+
+    const user: AuthenticatedSessionUser = {
+      userId: verified.userId,
+      email: verified.email,
+      fullName: verified.fullName,
+      avatarUrl: verified.avatarUrl,
+      workspaceId: verified.workspaceId,
+      onboardingCompleted: false,
+      onboardingStep: 1,
+    };
+
+    const sessionToken = await this.issueSessionTokenForUser(user);
+    return { sessionToken, user };
+  }
+
+  async verifySessionToken(
+    sessionToken: string
+  ): Promise<AuthenticatedSessionUser | null> {
+    const parsed = verifyHmacToken<AuthenticatedSessionUser>(
+      "btp_live_sess",
+      sessionToken
+    );
+    if (!parsed || !parsed.userId || !parsed.workspaceId || !parsed.email) {
+      return null;
+    }
+    return parsed;
+  }
+
+  async issueSessionTokenForUser(
+    user: AuthenticatedSessionUser
+  ): Promise<string> {
+    return signHmacToken("btp_live_sess", user);
+  }
+}

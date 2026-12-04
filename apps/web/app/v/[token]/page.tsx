@@ -1,4 +1,5 @@
 import { getPublicExecVoicePromptView } from "@brandtopost/core";
+import { hydrateByPublicTokenOrMcpFromPostgres } from "@brandtopost/db";
 import { Suspense } from "react";
 import { ExecVoiceRecorder } from "./exec-voice-recorder";
 
@@ -8,6 +9,7 @@ async function PublicExecVoiceContent({
   params: Promise<{ token: string }>;
 }) {
   const { token } = await params;
+  await hydrateByPublicTokenOrMcpFromPostgres({ rawPublicToken: token });
   const view = getPublicExecVoicePromptView(token);
 
   if (!view.valid) {

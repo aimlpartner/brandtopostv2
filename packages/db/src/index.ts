@@ -6,3 +6,4 @@ export * from "./posts-store";
 export * from "./analytics-store";
 export * from "./voice-team-store";
 export * from "./phase6-store";
+export * from "./postgres-sync";
