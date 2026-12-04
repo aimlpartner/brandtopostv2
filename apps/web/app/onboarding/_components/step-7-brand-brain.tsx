@@ -66,13 +66,12 @@ export function Step7BrandBrain({
     state.spokenAnswer2 || cfg.interview.a2
   }`;
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [showAllCreators, setShowAllCreators] = useState(false);
+  const [showAllArchetypes, setShowAllArchetypes] = useState(false);
   const [cloneUrl, setCloneUrl] = useState("");
   const [isCloning, startClone] = useTransition();
   const [isGenerating, startGenerate] = useTransition();
 
-  const allLibraryCreators = useMemo(() => getAllCuratedCreators(), []);
+  const allArchetypes = useMemo(() => getAllCuratedCreators(), []);
 
   const customAsCreators: CuratedCreatorVoice[] = useMemo(
     () =>
@@ -82,7 +81,10 @@ export function Step7BrandBrain({
         initials: s.initials,
         avatarBg: s.avatarBg,
         avatarUrl: s.avatarUrl,
-        shortTag: s.shortTag,
+        shortTag:
+          s.status === "analyzing"
+            ? "Cloning via Apify…"
+            : s.shortTag || "Cloned via link ✓",
         styleMode: s.styleMode,
         niche: s.niche,
         isCustomCloned: true,
@@ -91,16 +93,9 @@ export function Step7BrandBrain({
     [state.clonedStyles]
   );
 
-  const visibleCreators = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (q) {
-      return [...customAsCreators, ...allLibraryCreators].filter((c) =>
-        `${c.name} ${c.shortTag} ${c.niche}`.toLowerCase().includes(q)
-      );
-    }
-
-    if (showAllCreators) {
-      return [...customAsCreators, ...allLibraryCreators];
+  const visibleVoices = useMemo(() => {
+    if (showAllArchetypes) {
+      return [...customAsCreators, ...allArchetypes];
     }
 
     const matched = CREATOR_STYLE_BY_ICP[state.icpRole];
@@ -109,9 +104,7 @@ export function Step7BrandBrain({
     const seenNames = new Set(list.map((c) => c.name.toLowerCase()));
 
     if (state.selectedVoiceId !== "own") {
-      const chosen = allLibraryCreators.find(
-        (c) => c.id === state.selectedVoiceId
-      );
+      const chosen = allArchetypes.find((c) => c.id === state.selectedVoiceId);
       if (
         chosen &&
         !seenIds.has(chosen.id) &&
@@ -133,21 +126,20 @@ export function Step7BrandBrain({
 
     return list;
   }, [
-    allLibraryCreators,
+    allArchetypes,
     customAsCreators,
-    searchQuery,
-    showAllCreators,
+    showAllArchetypes,
     state.icpRole,
     state.selectedVoiceId,
   ]);
 
-  const activeVoiceName = useMemo(() => {
+  const activeVoiceSelection = useMemo(() => {
     if (state.selectedVoiceId === "own") return null;
-    const found = [...customAsCreators, ...allLibraryCreators].find(
+    const found = [...customAsCreators, ...allArchetypes].find(
       (c) => c.id === state.selectedVoiceId
     );
-    return found?.name ?? null;
-  }, [allLibraryCreators, customAsCreators, state.selectedVoiceId]);
+    return found ?? null;
+  }, [allArchetypes, customAsCreators, state.selectedVoiceId]);
 
   function handleCloneSubmit() {
     if (!cloneUrl.trim()) return;
@@ -155,8 +147,7 @@ export function Step7BrandBrain({
     startClone(async () => {
       await onCloneCreatorUrl(targetUrl);
       setCloneUrl("");
-      setSearchQuery("");
-      setShowAllCreators(false);
+      setShowAllArchetypes(false);
     });
   }
 
@@ -351,8 +342,8 @@ export function Step7BrandBrain({
               Writing Voice
             </span>
             <div className="text-xs text-ink-soft mt-0.5">
-              Use your own voice, search {allLibraryCreators.length} creators in
-              our library, or add a LinkedIn link
+              Use your own voice, pick an editorial archetype matched to your
+              path, or paste any LinkedIn URL to clone a creator live
             </div>
           </div>
 
@@ -374,34 +365,8 @@ export function Step7BrandBrain({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mb-3">
-          <div className="relative flex items-center">
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search creator library (Sahil, Elena, Hormozi...)"
-              className="clean-input w-full rounded-xl pl-3.5 pr-24 py-2 text-xs text-ink"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                if (searchQuery || showAllCreators) {
-                  setSearchQuery("");
-                  setShowAllCreators(false);
-                } else {
-                  setShowAllCreators(true);
-                }
-              }}
-              className="absolute right-2.5 text-[11px] font-medium text-cobalt hover:underline cursor-pointer"
-            >
-              {searchQuery || showAllCreators
-                ? "Clear"
-                : `Browse (${allLibraryCreators.length})`}
-            </button>
-          </div>
-
-          <div className="flex gap-1.5">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 mb-3">
+          <div className="flex flex-1 gap-1.5">
             <input
               type="url"
               value={cloneUrl}
@@ -412,8 +377,8 @@ export function Step7BrandBrain({
                   handleCloneSubmit();
                 }
               }}
-              placeholder="Add via link: linkedin.com/in/creator..."
-              className="clean-input flex-1 min-w-0 rounded-xl px-3 py-2 text-xs text-ink"
+              placeholder="Paste any LinkedIn profile URL to clone their voice (linkedin.com/in/...)"
+              className="clean-input flex-1 min-w-0 rounded-xl px-3.5 py-2 text-xs text-ink"
             />
             <button
               type="button"
@@ -421,70 +386,60 @@ export function Step7BrandBrain({
               onClick={handleCloneSubmit}
               className="px-3.5 py-2 bg-ink hover:bg-cobalt disabled:opacity-60 text-paper text-xs font-medium rounded-xl transition-colors shrink-0 cursor-pointer"
             >
-              {isCloning ? "Cloning..." : "+ Add voice"}
+              {isCloning ? "Cloning…" : "+ Clone URL"}
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowAllArchetypes((prev) => !prev)}
+            className="text-[11px] font-medium text-cobalt hover:underline px-2 py-1 shrink-0 cursor-pointer text-right"
+          >
+            {showAllArchetypes
+              ? "Show top 4 for my path"
+              : `All ${allArchetypes.length} archetypes`}
+          </button>
         </div>
 
-        {searchQuery || showAllCreators ? (
-          <div className="flex items-center justify-between text-[11px] text-muted mb-2 px-0.5">
-            <span>
-              {searchQuery
-                ? `${visibleCreators.length} creator${visibleCreators.length === 1 ? "" : "s"} matching “${searchQuery}”`
-                : `Browsing full library (${visibleCreators.length} creators)`}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setSearchQuery("");
-                setShowAllCreators(false);
-              }}
-              className="text-cobalt hover:underline cursor-pointer"
-            >
-              Reset to top 4
-            </button>
-          </div>
-        ) : null}
-
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          {visibleCreators.length === 0 ? (
-            <div className="col-span-2 sm:col-span-4 py-4 px-4 rounded-xl border border-dashed border-rule bg-paper text-center text-xs text-muted">
-              No creator named “{searchQuery}” in library yet — paste their{" "}
-              <strong>linkedin.com/in/...</strong> link on the right to add
-              their voice!
-            </div>
-          ) : (
-            visibleCreators.map((creator) => {
-              const isSelected = state.selectedVoiceId === creator.id;
-              return (
-                <button
-                  key={creator.id}
-                  type="button"
-                  onClick={() =>
-                    void onPatchSynthesis({ selectedVoiceId: creator.id })
-                  }
-                  className={`tap-card text-left px-3 py-2.5 rounded-xl border border-rule bg-paper flex items-center gap-2.5 ${
-                    isSelected ? "selected" : ""
-                  }`}
-                >
+          {visibleVoices.map((voice) => {
+            const isSelected = state.selectedVoiceId === voice.id;
+            return (
+              <button
+                key={voice.id}
+                type="button"
+                onClick={() =>
+                  void onPatchSynthesis({ selectedVoiceId: voice.id })
+                }
+                className={`tap-card text-left px-3 py-2.5 rounded-xl border border-rule bg-paper flex items-center gap-2.5 ${
+                  isSelected ? "selected" : ""
+                }`}
+              >
+                {voice.avatarUrl ? (
+                  <img
+                    src={voice.avatarUrl}
+                    alt={voice.name}
+                    className="w-9 h-9 rounded-full object-cover border border-rule shrink-0"
+                  />
+                ) : (
                   <span
                     className="w-9 h-9 rounded-full text-white text-[11px] font-semibold inline-flex items-center justify-center shrink-0 overflow-hidden"
-                    style={{ backgroundColor: creator.avatarBg }}
+                    style={{ backgroundColor: voice.avatarBg }}
                   >
-                    {creator.initials}
+                    {voice.initials}
                   </span>
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold truncate">
-                      {creator.name}
-                    </div>
-                    <div className="sub text-[11px] text-muted truncate">
-                      {creator.shortTag}
-                    </div>
+                )}
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold truncate">
+                    {voice.name}
                   </div>
-                </button>
-              );
-            })
-          )}
+                  <div className="sub text-[11px] text-muted truncate">
+                    {voice.shortTag}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -504,8 +459,10 @@ export function Step7BrandBrain({
         >
           {isGenerating
             ? "Generating 3 Posts + Visuals…"
-            : activeVoiceName
-              ? `Generate 3 Posts in ${activeVoiceName}’s Style →`
+            : activeVoiceSelection
+              ? activeVoiceSelection.isCustomCloned
+                ? `Generate 3 Posts in ${activeVoiceSelection.name}’s Style →`
+                : `Generate 3 Posts in ${activeVoiceSelection.name} Mode →`
               : "Generate My First 3 Posts + Visuals →"}
         </button>
       </div>

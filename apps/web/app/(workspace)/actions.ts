@@ -6,9 +6,11 @@ import { HexColorSchema, TASK_IDS } from "@brandtopost/contracts";
 import {
   cleanDomainFromUrl,
   ensureFakeOnboardingJobRunnerRegistered,
+  extractCanonicalLinkedInSlug,
   parseCreatorFromLinkedInInput,
 } from "@brandtopost/core";
 import {
+  findGlobalCachedCreatorVoice,
   getOrCreateWorkspaceCoreState,
   updateWorkspaceCoreState,
   type BrainStoryCategory,
@@ -878,80 +880,109 @@ export async function cloneWritingStyleFromUrlAction(
         };
       }
 
+      const linkedinSlug = extractCanonicalLinkedInSlug(parsed.normalizedUrl);
+      const cachedGlobal = await findGlobalCachedCreatorVoice(linkedinSlug);
       const styleId = `custom_${parsed.idSlug}`;
-      const avatarIndex = (parsed.name.length * 7) % 65 + 1;
-      const newStyle: WritingStyleEntry = {
-        id: styleId,
-        name: parsed.name,
-        initials: parsed.initials,
-        avatarBg: "#134E8E",
-        avatarUrl: `https://i.pravatar.cc/120?img=${avatarIndex}`,
-        tag: "Analyzing via Apify…",
-        type: "Custom",
-        status: providers.mode === "fake" ? "ready" : "analyzing",
-        sourceMeta: "Imported up to 250 LinkedIn posts via Apify · schema v6",
-        stats: {
-          avgChars: "830 chars",
-          oneLine: "63% 1-line",
-          hookMax: "< 54 chars",
-          clean: "0 emojis · 0 —",
-        },
-        hooks: [
-          `Open with ${parsed.name}'s signature 1-line pattern interrupt`,
-          "Anchor the premise in one concrete metric or test before line 3",
-          "Zero throat-clearing warm-up sentences",
-        ],
-        rhythm: [
-          "Short 1–2 line mobile blocks wrapped cleanly at 50 chars",
-          "Alternating crisp claim + plain-digit operator proof",
-          "Quiet 1-sentence grounded takeaway at the close",
-        ],
-        banned: [
-          "Never use em dashes (—)",
-          "Zero emojis & zero footer #hashtags",
-          'No "Delve", "Tapestry", or engagement-pod questions',
-        ],
-        moves: [
-          {
-            label: "Pattern-Interrupt Hook",
-            desc: `Drop straight into a sharp observation distilled from ${parsed.name}'s top 15% outlier posts.`,
-          },
-          {
-            label: "Concrete Proof Bridge",
-            desc: "Pair the claim immediately with real numbers instead of abstract adjectives.",
-          },
-          {
-            label: "Grounded Operator Close",
-            desc: "Land on one memorable principle without begging for likes or comments.",
-          },
-        ],
-        samplePost: `Most B2B teams overcomplicate LinkedIn.\n\nHere is the pattern extracted from ${parsed.name}'s top-performing posts:\n\n1. Cut the warm-up intro completely.\n2. Anchor every opinion in 1 real test (we saw 17 of 20 accounts lose reach on daily templates).\n3. Speak for 2 minutes right after a call — 6 demos in 7 days.\n\nClarity and real proof beat frequency every single week.`,
-      };
+      const newStyle: WritingStyleEntry = cachedGlobal
+        ? {
+            id: styleId,
+            name: cachedGlobal.fullName,
+            initials: cachedGlobal.initials,
+            avatarBg: cachedGlobal.avatarBg,
+            avatarUrl: cachedGlobal.avatarUrl,
+            tag: "Cached creator ✓",
+            type: "Custom",
+            status: "ready",
+            sourceMeta: cachedGlobal.compiledVoice.sourceMeta,
+            stats: cachedGlobal.compiledVoice.stats,
+            hooks: cachedGlobal.compiledVoice.hooks,
+            rhythm: cachedGlobal.compiledVoice.rhythm,
+            banned: cachedGlobal.compiledVoice.banned,
+            moves: cachedGlobal.compiledVoice.moves,
+            samplePost: cachedGlobal.compiledVoice.samplePost,
+          }
+        : {
+            id: styleId,
+            name: parsed.name,
+            initials: parsed.initials,
+            avatarBg: "#134E8E",
+            avatarUrl: "",
+            tag:
+              providers.mode === "fake"
+                ? "Cloned via Apify ✓"
+                : "Analyzing via Apify…",
+            type: "Custom",
+            status: providers.mode === "fake" ? "ready" : "analyzing",
+            sourceMeta: "Importing LinkedIn posts via Apify · schema v6",
+            stats: {
+              avgChars: "830 chars",
+              oneLine: "63% 1-line",
+              hookMax: "< 54 chars",
+              clean: "0 emojis · 0 —",
+            },
+            hooks: [
+              `Open with ${parsed.name}'s signature 1-line pattern interrupt`,
+              "Anchor the premise in one concrete metric or test before line 3",
+              "Zero throat-clearing warm-up sentences",
+            ],
+            rhythm: [
+              "Short 1–2 line mobile blocks wrapped cleanly at 50 chars",
+              "Alternating crisp claim + plain-digit operator proof",
+              "Quiet 1-sentence grounded takeaway at the close",
+            ],
+            banned: [
+              "Never use em dashes (—)",
+              "Zero emojis & zero footer #hashtags",
+              'No "Delve", "Tapestry", or engagement-pod questions',
+            ],
+            moves: [
+              {
+                label: "Pattern-Interrupt Hook",
+                desc: `Drop straight into a sharp observation distilled from ${parsed.name}'s top outlier posts.`,
+              },
+              {
+                label: "Concrete Proof Bridge",
+                desc: "Pair the claim immediately with real numbers instead of abstract adjectives.",
+              },
+              {
+                label: "Grounded Operator Close",
+                desc: "Land on one memorable principle without begging for likes or comments.",
+              },
+            ],
+            samplePost: `Most B2B teams overcomplicate LinkedIn.\n\nHere is the pattern extracted from ${parsed.name}'s top-performing posts:\n\n1. Cut the warm-up intro completely.\n2. Anchor every opinion in 1 real test (we saw 17 of 20 accounts lose reach on daily templates).\n3. Speak for 2 minutes right after a call — 6 demos in 7 days.\n\nClarity and real proof beat frequency every single week.`,
+          };
 
-      const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
+      let next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
         draft.styles.push(newStyle);
         draft.activeStyleId = styleId;
       });
 
-      await providers.jobQueue.enqueue(
-        TASK_IDS.styleCloneFromUrl,
-        {
+      if (!cachedGlobal) {
+        await providers.jobQueue.enqueue(
+          TASK_IDS.styleCloneFromUrl,
+          {
+            workspaceId: user.workspaceId,
+            styleId,
+            linkedinProfileUrl: parsed.normalizedUrl,
+            correlationId: getCorrelationId(),
+          },
+          {
+            idempotencyKey: `style-clone:${user.workspaceId}:${styleId}`,
+          }
+        );
+        next = getOrCreateWorkspaceCoreState({
           workspaceId: user.workspaceId,
-          styleId,
-          linkedinProfileUrl: parsed.normalizedUrl,
-          correlationId: getCorrelationId(),
-        },
-        {
-          idempotencyKey: `style-clone:${user.workspaceId}:${styleId}`,
-        }
-      );
+          ownerUserId: user.userId,
+          fullName: user.fullName,
+        });
+      }
 
       broadcastWorkspaceRealtimeEvent({
         workspaceId: user.workspaceId,
         table: "writing_styles",
         payload: {
           styleId,
-          status: newStyle.status,
+          status: cachedGlobal ? "ready" : newStyle.status,
         },
       });
 

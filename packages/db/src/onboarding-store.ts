@@ -4,10 +4,27 @@ import type {
   PostStatus,
   VisualFormat,
   VisualStatus,
+  VoiceProfileV6,
 } from "@brandtopost/contracts";
 import { scheduleWorkspacePostgresSync } from "./postgres-sync";
 
 export type ScanRunStatus = "idle" | "running" | "ready" | "skipped" | "failed";
+
+export interface CompiledClonedVoiceSnapshot {
+  sourceMeta: string;
+  voiceProfileV6: VoiceProfileV6;
+  stats: {
+    avgChars: string;
+    oneLine: string;
+    hookMax: string;
+    clean: string;
+  };
+  hooks: string[];
+  rhythm: string[];
+  banned: string[];
+  moves: Array<{ label: string; desc: string }>;
+  samplePost: string;
+}
 
 export interface ClonedStyleRecord {
   id: string;
@@ -21,6 +38,7 @@ export interface ClonedStyleRecord {
   niche: string;
   status: "analyzing" | "ready" | "failed";
   sourceUrl: string;
+  compiledVoice?: CompiledClonedVoiceSnapshot;
 }
 
 export interface StarterPostCardRecord {

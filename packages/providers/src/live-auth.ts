@@ -158,8 +158,10 @@ export class LiveSupabaseAuthSessionAdapter implements AuthSessionPort {
     if (supaBase && env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
       try {
         const res = await fetch(`${supaBase}/auth/v1/settings`, {
-          headers: { apikey: env.NEXT_PUBLIC_SUPABASE_ANON_KEY },
-          cache: "no-store",
+          headers: {
+            apikey: env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+            "Cache-Control": "no-cache",
+          },
         });
         if (res.ok) {
           const settings = (await res.json()) as {

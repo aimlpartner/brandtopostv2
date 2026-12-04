@@ -193,15 +193,15 @@ const DEFAULT_WRITING_STYLES: WritingStyleEntry[] = [
       "Everyone tells founders to post daily AI templates.\n\nWe audited 20 B2B accounts doing exactly that. Reach dropped on 17 of them.\n\nLast month a founder recorded a 2-minute raw voice rant right after a call. Zero polish. It booked 6 inbound demos in 7 days.\n\nLinkedIn is rarely a writing problem. It is a capture problem.",
   },
   {
-    id: "adam_robinson",
-    name: "Adam Robinson",
-    initials: "AR",
+    id: "blunt_operator",
+    name: "Blunt Operator",
+    initials: "BO",
     avatarBg: "#134E8E",
-    avatarUrl: "https://i.pravatar.cc/120?img=11",
-    tag: "Blunt founder",
+    avatarUrl: "",
+    tag: "Short lines · hard numbers",
     type: "Vault",
     status: "ready",
-    sourceMeta: "Pre-compiled from 250 LinkedIn posts via Apify · schema v6",
+    sourceMeta: "Built-in BrandToPost Editorial Archetype · schema v6",
     stats: {
       avgChars: "680 chars",
       oneLine: "74% 1-line",
@@ -209,14 +209,14 @@ const DEFAULT_WRITING_STYLES: WritingStyleEntry[] = [
       clean: "0 emojis · 0 —",
     },
     hooks: [
-      "Open with a sharp contrarian truth or confession",
-      "Drop real ARR or conversion numbers before line 3",
+      "Open with a concrete metric or blunt operational truth",
+      "Drop real ARR, latency, or conversion numbers before line 3",
       'Cut every softening qualifier ("maybe", "in my opinion")',
     ],
     rhythm: [
       "Rapid-fire single-line drops",
       "Heavy contrast between old consensus and real results",
-      "Direct, unfiltered founder-to-founder tone",
+      "Direct, unfiltered operator-to-operator tone",
     ],
     banned: [
       "No buzzwords or motivational filler",
@@ -241,15 +241,63 @@ const DEFAULT_WRITING_STYLES: WritingStyleEntry[] = [
       "Unpopular truth:\n\nDaily AI templates are killing your LinkedIn pipeline.\n\nWe checked 20 B2B accounts running them. 17 watched their reach collapse.\n\nOne founder ditched templates, spoke for 2 minutes after a real call, and booked 6 demos in a week.\n\nBuyers ignore brochures. They reply to real proof.",
   },
   {
-    id: "justin_welsh",
-    name: "Justin Welsh",
-    initials: "JW",
+    id: "contrarian_challenger",
+    name: "Contrarian Challenger",
+    initials: "CC",
     avatarBg: "#18181B",
-    avatarUrl: "https://i.pravatar.cc/120?img=12",
-    tag: "Short systems",
+    avatarUrl: "",
+    tag: "Challenges consensus",
     type: "Vault",
     status: "ready",
-    sourceMeta: "Pre-compiled from 250 LinkedIn posts via Apify · schema v6",
+    sourceMeta: "Built-in BrandToPost Editorial Archetype · schema v6",
+    stats: {
+      avgChars: "760 chars",
+      oneLine: "68% 1-line",
+      hookMax: "< 52 chars",
+      clean: "0 emojis · 0 —",
+    },
+    hooks: [
+      "Dismantle popular industry advice in the very first line",
+      "Name why the default playbook fails in real buyer conversations",
+      "Follow immediately with what actually worked in testing",
+    ],
+    rhythm: [
+      "Sharp contrast pairs (what everyone preaches vs. what works)",
+      "Crisp 1-2 line paragraphs wrapped cleanly at 50 chars",
+      "Memorable 1-sentence reframe at the close",
+    ],
+    banned: [
+      "No generic ChatGPT transitions",
+      "No lukewarm fence-sitting",
+      "No empty hook-bait without real evidence",
+    ],
+    moves: [
+      {
+        label: "Consensus Flip",
+        desc: "Challenge a sacred cow in your category on line 1.",
+      },
+      {
+        label: "Tested Reality Contrast",
+        desc: "Show the exact side-by-side difference from real customer work.",
+      },
+      {
+        label: "Quotable Reframe",
+        desc: "Close with a sharp principle readers remember all week.",
+      },
+    ],
+    samplePost:
+      "Everyone tells B2B teams to post every single morning.\n\nWe tested that advice across 20 accounts. Quality beat daily frequency by 10x.\n\nTwo honest stories pulled from real work earned 4x more buyer DMs than 30 safe templates.\n\nStop feeding the algorithm noise. Publish when you have real signal.",
+  },
+  {
+    id: "tactical_playbook",
+    name: "Tactical Playbook",
+    initials: "TP",
+    avatarBg: "#1B4332",
+    avatarUrl: "",
+    tag: "Numbered frameworks",
+    type: "Vault",
+    status: "ready",
+    sourceMeta: "Built-in BrandToPost Editorial Archetype · schema v6",
     stats: {
       avgChars: "890 chars",
       oneLine: "58% list",
@@ -289,15 +337,15 @@ const DEFAULT_WRITING_STYLES: WritingStyleEntry[] = [
       "How to turn one real customer call into a week of LinkedIn authority:\n\n1. Record a 2-minute raw voice note right after hanging up.\n2. Pull out 1 specific objection and 1 concrete number.\n3. Cut warm-up intros, emojis, and generic template phrases.\n\nTwo honest operator stories outperform 30 recycled posts.",
   },
   {
-    id: "lara_acosta",
-    name: "Lara Acosta",
-    initials: "LA",
+    id: "story_first_builder",
+    name: "Story-First Builder",
+    initials: "SB",
     avatarBg: "#7C2D12",
-    avatarUrl: "https://i.pravatar.cc/120?img=32",
-    tag: "Story-first",
+    avatarUrl: "",
+    tag: "Mid-moment stories",
     type: "Vault",
     status: "ready",
-    sourceMeta: "Pre-compiled from 250 LinkedIn posts via Apify · schema v6",
+    sourceMeta: "Built-in BrandToPost Editorial Archetype · schema v6",
     stats: {
       avgChars: "940 chars",
       oneLine: "65% 1-line",
@@ -306,8 +354,8 @@ const DEFAULT_WRITING_STYLES: WritingStyleEntry[] = [
     },
     hooks: [
       "Start right in the middle of a real human moment",
-      "Create an emotional curiosity gap on line 2",
-      'Speak directly to "you" like texting a sharp friend',
+      "Create an honest curiosity gap on line 2",
+      'Speak directly to "you" like talking to a sharp peer',
     ],
     rhythm: [
       "Story -> Turning Point -> Practical takeaway",
@@ -336,55 +384,174 @@ const DEFAULT_WRITING_STYLES: WritingStyleEntry[] = [
     samplePost:
       "A founder showed me 14 ChatGPT drafts sitting untouched in his folder.\n\nHe was too embarrassed to publish a single one.\n\nNot because he had nothing to say. Because every draft sounded like a corporate robot instead of him.\n\nWe switched him to 2-minute voice notes right after calls. 6 demos in 7 days.\n\nHow are you capturing real stories before the details fade?",
   },
-  {
-    id: "greg_isenberg",
-    name: "Greg Isenberg",
-    initials: "GI",
-    avatarBg: "#1B4332",
-    avatarUrl: "https://i.pravatar.cc/120?img=14",
-    tag: "Idea builder",
+];
+
+const EXTRA_ARCHETYPE_STYLES: Record<string, WritingStyleEntry> = {
+  proof_teardown: {
+    id: "proof_teardown",
+    name: "Proof & Teardown",
+    initials: "PT",
+    avatarBg: "#18181B",
+    avatarUrl: "",
+    tag: "Before/after audits",
     type: "Vault",
     status: "ready",
-    sourceMeta: "Pre-compiled from 250 LinkedIn posts via Apify · schema v6",
+    sourceMeta: "Built-in BrandToPost Editorial Archetype · schema v6",
     stats: {
-      avgChars: "820 chars",
-      oneLine: "54% short",
-      hookMax: "< 58 chars",
+      avgChars: "840 chars",
+      oneLine: "61% short",
+      hookMax: "< 56 chars",
       clean: "0 emojis · 0 —",
     },
     hooks: [
-      "Spot an overlooked market shift early",
-      "Frame around what smart builders are quietly doing",
-      "Name the specific niche or workflow opportunity",
+      "Name the exact expensive bottleneck before proposing a fix",
+      "Show before-and-after metrics in the first 3 lines",
     ],
     rhythm: [
-      "Concise thesis + 3 concrete builder examples",
-      "Curious, opportunity-first framing",
-      "Forward-looking, optimistic operator close",
+      "Diagnostic setup -> 3 concrete fixes -> plain-digit lift",
+      "Calm specialist tone with zero sleazy pitches",
     ],
     banned: [
-      "No academic jargon",
-      "No fluff warm-up intros",
-      "No cynical dunking without a better alternative",
+      'No sleazy "DM me READY" CTAs',
+      "No fabricated screenshots or vague claims",
     ],
     moves: [
       {
-        label: "Quiet Shift Signal",
-        desc: "Highlight an under-discussed behavior winning right now.",
+        label: "Bottleneck Diagnosis",
+        desc: "Pinpoint why the buyer's current approach stalls conversions.",
       },
       {
-        label: "3-Part Playbook Sketch",
-        desc: "Lay out the simple stack or loop anyone can replicate this week.",
-      },
-      {
-        label: "Builder Future Close",
-        desc: "Zoom out cleanly on why the new workflow wins long-term.",
+        label: "Before / After Delta",
+        desc: "Anchor the teardown in concrete numbers and timeframe.",
       },
     ],
     samplePost:
-      "The smartest B2B founders right now are quietly ditching prompt libraries.\n\nHere is the simple capture loop winning on LinkedIn:\n\n• Talk for 2 minutes right after a real customer call\n• Compile your raw words into your own voice fingerprint\n• Pair it with one clean brand-locked diagram\n\nDistribution belongs to builders who ship real proof, not polished templates.",
+      "Most B2B teams spend 3 months redesigning their homepage when their offer clarity is broken.\n\nWe rewrote just 4 sections around buyer pain instead:\n\n1. Replaced vague slogans with the #1 buyer bottleneck.\n2. Moved real customer proof above the fold.\n3. Cut demo form fields from 9 down to 3.\n\nDemo conversions jumped 38% in 14 days.",
   },
-];
+  executive_memo: {
+    id: "executive_memo",
+    name: "Executive Memo",
+    initials: "EM",
+    avatarBg: "#134E8E",
+    avatarUrl: "",
+    tag: "Calm board-level clarity",
+    type: "Vault",
+    status: "ready",
+    sourceMeta: "Built-in BrandToPost Editorial Archetype · schema v6",
+    stats: {
+      avgChars: "860 chars",
+      oneLine: "52% 2-line",
+      hookMax: "< 60 chars",
+      clean: "0 emojis · 0 —",
+    },
+    hooks: [
+      "Frame a real leadership or scaling trade-off calmly",
+      "Lead with hard-won operational judgment",
+    ],
+    rhythm: [
+      "Measured 2-line paragraphs with zero bro-etry",
+      "Clear strategic context -> trade-off -> operating principle",
+    ],
+    banned: [
+      "No hype superlatives or dramatic 1-word lines",
+      "No corporate jargon or hashtags",
+    ],
+    moves: [
+      {
+        label: "Trade-Off Framing",
+        desc: "Show both sides of a hard leadership decision honestly.",
+      },
+      {
+        label: "Durable Principle Close",
+        desc: "End with an operating rule leaders can bring to their next meeting.",
+      },
+    ],
+    samplePost:
+      "When an organization slows down, leaders almost always add another weekly alignment sync.\n\nAcross 3 scaling cycles, the opposite fix worked every time.\n\nCutting 2 layers of status meetings and assigning single-owner outcomes doubled shipping velocity within one quarter.\n\nClarity of ownership scales better than process.",
+  },
+  anti_slop_essayist: {
+    id: "anti_slop_essayist",
+    name: "Sharp Essayist",
+    initials: "SE",
+    avatarBg: "#7C2D12",
+    avatarUrl: "",
+    tag: "Tight hooks · zero clichés",
+    type: "Vault",
+    status: "ready",
+    sourceMeta: "Built-in BrandToPost Editorial Archetype · schema v6",
+    stats: {
+      avgChars: "740 chars",
+      oneLine: "66% 1-line",
+      hookMax: "< 48 chars",
+      clean: "0 emojis · 0 —",
+    },
+    hooks: [
+      "Every word in line 1 earns line 2 with zero throat-clearing",
+      "Lead with a spiky observation backed by lived craft",
+    ],
+    rhythm: [
+      "Crisp active verbs and concrete nouns",
+      "Tight cadence with generous whitespace",
+    ],
+    banned: [
+      'No AI clichés ("delve", "tapestry", "thrilled")',
+      "No filler transitions or em dashes",
+    ],
+    moves: [
+      {
+        label: "Zero-Warmup Hook",
+        desc: "Delete the first sentence if the post actually starts on sentence two.",
+      },
+      {
+        label: "Quotable Close",
+        desc: "Land cleanly on one sharp editorial line.",
+      },
+    ],
+    samplePost:
+      "Good LinkedIn writing sounds like a smart operator talking at dinner.\n\nBad LinkedIn writing sounds like a press release trying to go viral.\n\nStrip the buzzwords. Keep the 2-minute story you told right after the call.\n\nVoice is what remains when you stop performing.",
+  },
+  transparent_shipper: {
+    id: "transparent_shipper",
+    name: "Build-in-Public Log",
+    initials: "BP",
+    avatarBg: "#1B4332",
+    avatarUrl: "",
+    tag: "Shipped, broke & learned",
+    type: "Vault",
+    status: "ready",
+    sourceMeta: "Built-in BrandToPost Editorial Archetype · schema v6",
+    stats: {
+      avgChars: "810 chars",
+      oneLine: "60% short",
+      hookMax: "< 56 chars",
+      clean: "0 emojis · 0 —",
+    },
+    hooks: [
+      "Open with the exact bottleneck or bug you tackled this week",
+      "Share plain-digit before/after engineering or product metrics",
+    ],
+    rhythm: [
+      "Problem -> What broke -> Exact fix -> Lesson",
+      "Humble, technical, zero-hype builder notes",
+    ],
+    banned: [
+      "No vague resume buzzwords",
+      "No performative hustle bragging",
+    ],
+    moves: [
+      {
+        label: "Changelog Opener",
+        desc: "State the concrete problem and result in plain digits.",
+      },
+      {
+        label: "Reusable Fix",
+        desc: "Explain the root cause clearly enough for peers to learn from it.",
+      },
+    ],
+    samplePost:
+      "We cut a 4-second search query down to 180ms in 30 lines of code this week.\n\n1. Stopped guessing it was an infrastructure scaling problem.\n2. Profiled the real query plan under load.\n3. Added 1 composite index and removed 2 redundant joins.\n\nAlways measure the bottleneck before rewriting the system.",
+  },
+};
 
 const globalWsStore = globalThis as unknown as {
   __btpWorkspaceCoreStore?: Map<string, WorkspaceCoreState>;
@@ -424,26 +591,31 @@ export function getOrCreateWorkspaceCoreState(input: {
       initials: s.initials,
       avatarBg: s.avatarBg,
       avatarUrl: s.avatarUrl,
-      tag: "Cloned via Apify",
+      tag: s.shortTag || "Cloned via Apify",
       type: "Custom",
       status: s.status,
-      sourceMeta: "Imported up to 250 LinkedIn posts via Apify · schema v6",
-      stats: {
+      sourceMeta:
+        s.compiledVoice?.sourceMeta ??
+        "Imported LinkedIn creator posts via Apify · schema v6",
+      stats: s.compiledVoice?.stats ?? {
         avgChars: "810 chars",
         oneLine: "64% 1-line",
         hookMax: "< 56 chars",
         clean: "0 emojis · 0 —",
       },
-      hooks: [
+      hooks: s.compiledVoice?.hooks ?? [
         "Pattern-interrupt opening line under 12 words",
         "Drop specific concrete proof before the fold",
       ],
-      rhythm: [
+      rhythm: s.compiledVoice?.rhythm ?? [
         "Short scannable mobile blocks",
         "Clean white-space pacing with plain digits",
       ],
-      banned: ["Zero em dashes", "Zero AI cliché phrases or hashtags"],
-      moves: [
+      banned: s.compiledVoice?.banned ?? [
+        "Zero em dashes",
+        "Zero AI cliché phrases or hashtags",
+      ],
+      moves: s.compiledVoice?.moves ?? [
         {
           label: "Direct Opener",
           desc: "Open with a sharp observed insight instead of a warm-up.",
@@ -453,9 +625,16 @@ export function getOrCreateWorkspaceCoreState(input: {
           desc: "Follow immediately with one concrete number or story.",
         },
       ],
-      samplePost: `Here is the pattern across ${s.name}'s top LinkedIn posts:\n\n1. Cut the warm-up intro completely.\n2. Share one real test with concrete numbers.\n3. End cleanly on a single grounded takeaway.`,
+      samplePost:
+        s.compiledVoice?.samplePost ??
+        `Here is the pattern across ${s.name}'s top LinkedIn posts:\n\n1. Cut the warm-up intro completely.\n2. Share one real test with concrete numbers.\n3. End cleanly on a single grounded takeaway.`,
     })
   );
+
+  const selectedExtraArchetype =
+    ob?.selectedVoiceId && EXTRA_ARCHETYPE_STYLES[ob.selectedVoiceId]
+      ? [structuredClone(EXTRA_ARCHETYPE_STYLES[ob.selectedVoiceId]!)]
+      : [];
 
   const liveMode = isLivePostgresMode();
   const created: WorkspaceCoreState = {
@@ -831,7 +1010,11 @@ export function getOrCreateWorkspaceCoreState(input: {
           "# Verified Fact Bank (Zero Fabrication)\n- 6 inbound demos in 7 days from a 2-minute voice rant\n- 17 of 20 founder accounts lost reach using daily AI templates\n- +31% demo-to-paid conversion after simplifying 5 pricing tiers to 2",
       },
     },
-    styles: [...DEFAULT_WRITING_STYLES, ...importedCustomStyles],
+    styles: [
+      ...DEFAULT_WRITING_STYLES,
+      ...selectedExtraArchetype,
+      ...importedCustomStyles,
+    ],
     version: 1,
   };
 

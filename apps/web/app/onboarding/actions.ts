@@ -10,7 +10,7 @@ import {
 import {
   buildStarterPostCardsForState,
   ensureFakeOnboardingJobRunnerRegistered,
-  getAllCuratedCreators,
+  extractCanonicalLinkedInSlug,
   ICP_CATALOG,
   parseCreatorFromLinkedInInput,
   searchCuratedCreators,
@@ -18,8 +18,10 @@ import {
   type CuratedCreatorVoice,
 } from "@brandtopost/core";
 import {
+  findGlobalCachedCreatorVoice,
   getOrCreateOnboardingState,
   getOrCreateWorkspacePosts,
+  listGlobalCachedCreatorVoices,
   prependWorkspacePost,
   updateOnboardingState,
   updateWorkspaceCoreState,
@@ -283,7 +285,31 @@ export async function searchCreatorLibraryAction(
     sourceUrl: s.sourceUrl,
   }));
 
-  return searchCuratedCreators(input.query, customVoices);
+  const globalCachedVoices: CuratedCreatorVoice[] =
+    listGlobalCachedCreatorVoices().map((c) => ({
+      id: `cached_${c.linkedinSlug}`,
+      name: c.fullName,
+      initials: c.initials,
+      avatarBg: c.avatarBg,
+      avatarUrl: c.avatarUrl,
+      shortTag: c.compiledVoice.voiceProfileV6.vibeLabel,
+      styleMode: c.styleMode,
+      niche: `${c.linkedinSlug} ${c.headline}`,
+      isCustomCloned: true,
+      sourceUrl: `https://www.linkedin.com/in/${c.linkedinSlug}`,
+      voiceProfileV6: c.compiledVoice.voiceProfileV6,
+    }));
+
+  const dedupedCustomAndGlobal = [...customVoices];
+  const seenNames = new Set(customVoices.map((v) => v.name.toLowerCase()));
+  for (const gVoice of globalCachedVoices) {
+    if (!seenNames.has(gVoice.name.toLowerCase())) {
+      seenNames.add(gVoice.name.toLowerCase());
+      dedupedCustomAndGlobal.push(gVoice);
+    }
+  }
+
+  return searchCuratedCreators(input.query, dedupedCustomAndGlobal);
 }
 
 const CloneCreatorStyleSchema = z.object({
@@ -329,8 +355,13 @@ export async function cloneCreatorStyleAction(
         };
       }
 
+      const linkedinSlug = extractCanonicalLinkedInSlug(
+        parsedCreator.normalizedUrl
+      );
       const existingCustom = currentState.clonedStyles.find(
-        (c) => c.name.toLowerCase() === parsedCreator.name.toLowerCase()
+        (c) =>
+          extractCanonicalLinkedInSlug(c.sourceUrl) === linkedinSlug ||
+          c.name.toLowerCase() === parsedCreator.name.toLowerCase()
       );
       if (existingCustom) {
         const nextState = updateOnboardingState(user.workspaceId, (draft) => {
@@ -343,9 +374,7 @@ export async function cloneCreatorStyleAction(
         };
       }
 
-      const libMatch = getAllCuratedCreators().find(
-        (c) => c.name.toLowerCase() === parsedCreator.name.toLowerCase()
-      );
+      const cachedGlobal = await findGlobalCachedCreatorVoice(linkedinSlug);
       const palette = ["#134E8E", "#1B4332", "#7C2D12", "#18181B"] as const;
       const modes = ["contrarian", "tactical", "storyteller"] as const;
       const hash = parsedCreator.name
@@ -354,30 +383,39 @@ export async function cloneCreatorStyleAction(
 
       const styleId = randomUUID();
       const chosenBg =
-        libMatch?.avatarBg ?? palette[hash % palette.length] ?? "#134E8E";
+        cachedGlobal?.avatarBg ?? palette[hash % palette.length] ?? "#134E8E";
       const chosenMode =
-        libMatch?.styleMode ?? modes[hash % modes.length] ?? "tactical";
+        cachedGlobal?.styleMode ?? modes[hash % modes.length] ?? "tactical";
+      const providers = getProviders();
 
       const nextState = updateOnboardingState(user.workspaceId, (draft) => {
         draft.clonedStyles.unshift({
           id: styleId,
           workspaceId: user.workspaceId,
-          name: libMatch ? libMatch.name : parsedCreator.name,
-          initials: libMatch ? libMatch.initials : parsedCreator.initials,
+          name: cachedGlobal ? cachedGlobal.fullName : parsedCreator.name,
+          initials: cachedGlobal
+            ? cachedGlobal.initials
+            : parsedCreator.initials,
           avatarBg: chosenBg,
-          avatarUrl: libMatch ? libMatch.avatarUrl : "",
-          shortTag: libMatch ? "Cached voice ✓" : "Added via link ✓",
-          styleMode: chosenMode === "own" ? "tactical" : chosenMode,
+          avatarUrl: cachedGlobal ? cachedGlobal.avatarUrl : "",
+          shortTag: cachedGlobal
+            ? cachedGlobal.compiledVoice.voiceProfileV6.vibeLabel
+            : providers.mode === "fake"
+              ? "Cloned via link ✓"
+              : "Cloning via Apify…",
+          styleMode: chosenMode,
           niche: parsedCreator.idSlug,
-          status: libMatch ? "ready" : "analyzing",
+          status:
+            cachedGlobal || providers.mode === "fake" ? "ready" : "analyzing",
           sourceUrl: parsedCreator.normalizedUrl,
+          compiledVoice: cachedGlobal?.compiledVoice,
         });
         draft.selectedVoiceId = styleId;
       });
 
-      if (!libMatch) {
+      if (!cachedGlobal) {
         ensureFakeOnboardingJobRunnerRegistered();
-        await getProviders().jobQueue.enqueue(
+        await providers.jobQueue.enqueue(
           TASK_IDS.styleCloneFromUrl,
           {
             workspaceId: user.workspaceId,
@@ -385,14 +423,22 @@ export async function cloneCreatorStyleAction(
             linkedinProfileUrl: parsedCreator.normalizedUrl,
             correlationId: getCorrelationId(),
           },
-          { idempotencyKey: `clone_style:${user.workspaceId}:${parsedCreator.idSlug}` }
+          {
+            idempotencyKey: `clone_style:${user.workspaceId}:${linkedinSlug || parsedCreator.idSlug}`,
+          }
         );
       }
 
+      const refreshedState = getOrCreateOnboardingState({
+        workspaceId: user.workspaceId,
+        ownerUserId: user.userId,
+        fullName: user.fullName,
+      });
+
       return {
         ok: true,
-        creatorName: libMatch ? libMatch.name : parsedCreator.name,
-        state: nextState,
+        creatorName: cachedGlobal ? cachedGlobal.fullName : parsedCreator.name,
+        state: refreshedState.version >= nextState.version ? refreshedState : nextState,
       };
     }
   );

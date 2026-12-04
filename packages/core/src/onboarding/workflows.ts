@@ -2,10 +2,13 @@ import { randomUUID } from "node:crypto";
 import { R2_KEYS } from "@brandtopost/config";
 import { TASK_IDS, VoiceProfileV6Schema, type TaskId } from "@brandtopost/contracts";
 import {
+  findGlobalCachedCreatorVoice,
   getExistingWorkspaceCoreState,
   getOrCreateOnboardingState,
+  saveGlobalCachedCreatorVoice,
   updateOnboardingState,
   updateWorkspaceCoreState,
+  type GlobalCachedCreatorVoice,
   type StarterPostCardRecord,
 } from "@brandtopost/db";
 import { inspectAndCleanCaption } from "@brandtopost/lint";
@@ -17,8 +20,10 @@ import {
 import {
   cleanDomainFromUrl,
   CREATOR_STYLE_BY_ICP,
+  extractCanonicalLinkedInSlug,
   getAllCuratedCreators,
   ICP_CATALOG,
+  parseCreatorFromLinkedInInput,
   transformCarouselHookForVoice,
   transformStarterPostLinesForVoice,
   type CreatorStyleMode,
@@ -293,6 +298,123 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
   }
 }
 
+function computeScrapedPostMobileStats(
+  posts: ReadonlyArray<{
+    bodyText: string;
+    likesCount: number;
+    commentsCount: number;
+    repostsCount: number;
+  }>
+): {
+  avgChars: number;
+  oneLinePct: number;
+  avgHookChars: number;
+  usesNumberedLists: boolean;
+  topPostBodies: string[];
+} {
+  if (posts.length === 0) {
+    return {
+      avgChars: 760,
+      oneLinePct: 64,
+      avgHookChars: 92,
+      usesNumberedLists: false,
+      topPostBodies: [],
+    };
+  }
+
+  let totalChars = 0;
+  let totalBlocks = 0;
+  let oneLineBlocks = 0;
+  let totalHookChars = 0;
+  let numberedPosts = 0;
+
+  for (const post of posts) {
+    const body = post.bodyText.trim();
+    totalChars += body.length;
+    const blocks = body
+      .split(/\n\s*\n/)
+      .map((b) => b.trim())
+      .filter(Boolean);
+    const firstBlock = blocks[0] ?? body;
+    totalHookChars += Math.min(firstBlock.length, 210);
+    for (const block of blocks) {
+      totalBlocks += 1;
+      if (!block.includes("\n") && block.length <= 65) {
+        oneLineBlocks += 1;
+      }
+    }
+    if (/(?:^|\n)\s*1[.)]\s+/m.test(body)) {
+      numberedPosts += 1;
+    }
+  }
+
+  const topPostBodies = [...posts]
+    .sort(
+      (a, b) =>
+        b.likesCount +
+        b.commentsCount * 2 +
+        b.repostsCount * 3 -
+        (a.likesCount + a.commentsCount * 2 + a.repostsCount * 3)
+    )
+    .slice(0, 8)
+    .map((p) => p.bodyText.trim().slice(0, 900));
+
+  return {
+    avgChars: Math.round(totalChars / posts.length),
+    oneLinePct:
+      totalBlocks > 0 ? Math.round((oneLineBlocks / totalBlocks) * 100) : 64,
+    avgHookChars: Math.round(totalHookChars / posts.length),
+    usesNumberedLists: numberedPosts / posts.length >= 0.25,
+    topPostBodies,
+  };
+}
+
+function applyCompiledCreatorVoiceToWorkspace(input: {
+  workspaceId: string;
+  styleId: string;
+  cached: GlobalCachedCreatorVoice;
+  tagLabel: string;
+}) {
+  const updated = updateOnboardingState(input.workspaceId, (draft) => {
+    const target = draft.clonedStyles.find((s) => s.id === input.styleId);
+    if (target) {
+      target.status = "ready";
+      target.name = input.cached.fullName;
+      target.initials = input.cached.initials;
+      if (input.cached.avatarUrl) {
+        target.avatarUrl = input.cached.avatarUrl;
+      }
+      target.shortTag = input.cached.compiledVoice.voiceProfileV6.vibeLabel;
+      target.styleMode = input.cached.styleMode;
+      target.compiledVoice = input.cached.compiledVoice;
+    }
+  });
+
+  if (getExistingWorkspaceCoreState(input.workspaceId)) {
+    updateWorkspaceCoreState(input.workspaceId, (wsDraft) => {
+      const wsTarget = wsDraft.styles.find((s) => s.id === input.styleId);
+      if (wsTarget) {
+        wsTarget.status = "ready";
+        wsTarget.name = input.cached.fullName;
+        wsTarget.initials = input.cached.initials;
+        if (input.cached.avatarUrl) {
+          wsTarget.avatarUrl = input.cached.avatarUrl;
+        }
+        wsTarget.tag = input.tagLabel;
+        wsTarget.sourceMeta = input.cached.compiledVoice.sourceMeta;
+        wsTarget.stats = input.cached.compiledVoice.stats;
+        wsTarget.hooks = input.cached.compiledVoice.hooks;
+        wsTarget.rhythm = input.cached.compiledVoice.rhythm;
+        wsTarget.banned = input.cached.compiledVoice.banned;
+        wsTarget.moves = input.cached.compiledVoice.moves;
+        wsTarget.samplePost = input.cached.compiledVoice.samplePost;
+      }
+    });
+  }
+
+  return updated;
+}
+
 export async function runCloneCreatorStyleWorkflow(input: {
   workspaceId: string;
   styleId: string;
@@ -301,36 +423,98 @@ export async function runCloneCreatorStyleWorkflow(input: {
 }): Promise<void> {
   const providers = getProviders();
   try {
-    await providers.linkedInScraper.scrapeCreatorPosts(
+    const linkedinSlug = extractCanonicalLinkedInSlug(input.linkedinProfileUrl);
+    const parsedHint = parseCreatorFromLinkedInInput(input.linkedinProfileUrl);
+    const currentOb = getOrCreateOnboardingState({
+      workspaceId: input.workspaceId,
+      ownerUserId: input.workspaceId,
+      fullName: "Arjun Mehta",
+    });
+    const existingObStyle = currentOb.clonedStyles.find(
+      (s) => s.id === input.styleId
+    );
+    const existingWsStyle = getExistingWorkspaceCoreState(
+      input.workspaceId
+    )?.styles.find((s) => s.id === input.styleId);
+    const preferredDisplayName =
+      (existingObStyle?.name.includes(" ") ? existingObStyle.name : undefined) ??
+      (existingWsStyle?.name.includes(" ") ? existingWsStyle.name : undefined) ??
+      parsedHint?.name ??
+      existingObStyle?.name ??
+      existingWsStyle?.name;
+
+    // 1. Check Global Creators Cache first (<100ms, $0 redundant Apify cost)
+    const cachedHit = await findGlobalCachedCreatorVoice(linkedinSlug);
+    if (cachedHit) {
+      const updated = applyCompiledCreatorVoiceToWorkspace({
+        workspaceId: input.workspaceId,
+        styleId: input.styleId,
+        cached: cachedHit,
+        tagLabel: "Cached creator ✓",
+      });
+      broadcastWorkspaceRealtimeEvent({
+        workspaceId: input.workspaceId,
+        table: "writing_styles",
+        payload: {
+          styleId: input.styleId,
+          status: "ready",
+          cached: true,
+          clonedStyles: updated.clonedStyles,
+        },
+      });
+      return;
+    }
+
+    // 2. Scrape public LinkedIn posts via Apify
+    const scraped = await providers.linkedInScraper.scrapeCreatorPosts(
       input.linkedinProfileUrl,
       50
     );
-    await providers.llmGateway.generateStructured({
+    const mobileStats = computeScrapedPostMobileStats(scraped.posts);
+
+    // 3. Compile structured VoiceProfileV6 from real scraped posts & mobile fold stats
+    const llmRes = await providers.llmGateway.generateStructured({
       task: "style_cloner",
       promptId: "style-cloner",
       schema: VoiceProfileV6Schema,
-      variables: { url: input.linkedinProfileUrl },
+      variables: {
+        url: input.linkedinProfileUrl,
+        creatorName: preferredDisplayName ?? scraped.profile.fullName,
+        headline: scraped.profile.headline ?? "",
+        postCount: scraped.posts.length,
+        mobileStats: {
+          avgChars: mobileStats.avgChars,
+          oneLinePct: mobileStats.oneLinePct,
+          avgHookChars: mobileStats.avgHookChars,
+          usesNumberedLists: mobileStats.usesNumberedLists,
+        },
+        samplePosts: mobileStats.topPostBodies,
+      },
       workspaceId: input.workspaceId,
       correlationId: input.correlationId,
     });
 
-    const updated = updateOnboardingState(input.workspaceId, (draft) => {
-      const target = draft.clonedStyles.find((s) => s.id === input.styleId);
-      if (target) {
-        target.status = "ready";
-        target.shortTag = "Added via link ✓";
-      }
+    // 4. Save into Global Creators Library (creators + creator_posts + writing_styles)
+    const savedGlobal = await saveGlobalCachedCreatorVoice({
+      linkedinSlug: linkedinSlug || scraped.profile.linkedinSlug,
+      displayNameOverride: preferredDisplayName,
+      profile: scraped.profile,
+      posts: scraped.posts,
+      voiceProfileV6: llmRes.data,
+      avgChars: mobileStats.avgChars,
+      oneLinePct: mobileStats.oneLinePct,
     });
 
-    if (getExistingWorkspaceCoreState(input.workspaceId)) {
-      updateWorkspaceCoreState(input.workspaceId, (wsDraft) => {
-        const wsTarget = wsDraft.styles.find((s) => s.id === input.styleId);
-        if (wsTarget) {
-          wsTarget.status = "ready";
-          wsTarget.tag = "Cloned via Apify";
-        }
-      });
-    }
+    // 5. Apply compiled VoiceProfileV6 back onto the workspace style
+    const updated = applyCompiledCreatorVoiceToWorkspace({
+      workspaceId: input.workspaceId,
+      styleId: input.styleId,
+      cached: savedGlobal,
+      tagLabel:
+        scraped.posts.length > 0
+          ? `Cloned · ${scraped.posts.length} posts ✓`
+          : "Cloned via Apify ✓",
+    });
 
     broadcastWorkspaceRealtimeEvent({
       workspaceId: input.workspaceId,
@@ -346,11 +530,17 @@ export async function runCloneCreatorStyleWorkflow(input: {
     updateOnboardingState(input.workspaceId, (draft) => {
       const target = draft.clonedStyles.find((s) => s.id === input.styleId);
       if (target) target.status = "failed";
+      if (draft.selectedVoiceId === input.styleId) {
+        draft.selectedVoiceId = "own";
+      }
     });
     if (getExistingWorkspaceCoreState(input.workspaceId)) {
       updateWorkspaceCoreState(input.workspaceId, (wsDraft) => {
         const wsTarget = wsDraft.styles.find((s) => s.id === input.styleId);
         if (wsTarget) wsTarget.status = "failed";
+        if (wsDraft.activeStyleId === input.styleId) {
+          wsDraft.activeStyleId = "own";
+        }
       });
     }
   }

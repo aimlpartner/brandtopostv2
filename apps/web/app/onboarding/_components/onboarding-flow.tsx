@@ -163,7 +163,7 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
     const lib = getAllCuratedCreators().find(
       (c) => c.id === state.selectedVoiceId
     );
-    return lib ? `${lib.name}’s style` : "Your own voice";
+    return lib ? `${lib.name} mode` : "Your own voice";
   }, [state.clonedStyles, state.selectedVoiceId]);
 
   async function goToStep(step: number) {

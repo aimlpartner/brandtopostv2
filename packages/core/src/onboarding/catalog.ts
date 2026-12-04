@@ -1,4 +1,4 @@
-import type { IcpRole } from "@brandtopost/contracts";
+import type { IcpRole, VoiceProfileV6 } from "@brandtopost/contracts";
 
 export type CreatorStyleMode = "own" | "contrarian" | "tactical" | "storyteller";
 
@@ -67,8 +67,10 @@ export interface CuratedCreatorVoice {
   shortTag: string;
   styleMode: CreatorStyleMode;
   niche: string;
+  isArchetype?: boolean;
   isCustomCloned?: boolean;
   sourceUrl?: string;
+  voiceProfileV6?: VoiceProfileV6;
 }
 
 export const ICP_CATALOG: Record<IcpRole, IcpOnboardingConfig> = {
@@ -1012,405 +1014,327 @@ export const ICP_CATALOG: Record<IcpRole, IcpOnboardingConfig> = {
   },
 };
 
+const ARCHETYPE_BLUNT_OPERATOR: CuratedCreatorVoice = {
+  id: "blunt_operator",
+  name: "Blunt Operator",
+  initials: "BO",
+  avatarBg: "#134E8E",
+  avatarUrl: "",
+  shortTag: "Short lines · hard numbers",
+  styleMode: "contrarian",
+  niche: "founder executive freelancer blunt operator numbers revenue",
+  isArchetype: true,
+  voiceProfileV6: {
+    version: 6,
+    vibeLabel: "Blunt & Grounded Operator",
+    mobileFormatting: {
+      targetCharsPerLine: 48,
+      maxLinesPerParagraph: 2,
+      hookMaxChars: 120,
+      usesNumberedLists: false,
+    },
+    signatureMoves: [
+      "Opens with a concrete metric or blunt operational truth",
+      "Drops real numbers before line 3 with zero warm-up",
+      "Ends immediately on one punchy sentence without fluff",
+    ],
+    hardRules: [
+      "Zero em dashes",
+      "Zero softening qualifiers ('maybe', 'in my opinion')",
+      "Zero emojis and zero hashtag spam",
+    ],
+    antiSlopClean: true,
+  },
+};
+
+const ARCHETYPE_CONTRARIAN_CHALLENGER: CuratedCreatorVoice = {
+  id: "contrarian_challenger",
+  name: "Contrarian Challenger",
+  initials: "CC",
+  avatarBg: "#18181B",
+  avatarUrl: "",
+  shortTag: "Challenges consensus · sharp",
+  styleMode: "contrarian",
+  niche: "founder influencer executive ghostwriter contrarian pov",
+  isArchetype: true,
+  voiceProfileV6: {
+    version: 6,
+    vibeLabel: "Contrarian Industry Challenger",
+    mobileFormatting: {
+      targetCharsPerLine: 50,
+      maxLinesPerParagraph: 2,
+      hookMaxChars: 140,
+      usesNumberedLists: false,
+    },
+    signatureMoves: [
+      "Dismantles mainstream industry advice in line 1",
+      "Contrasts old consensus habit against tested reality",
+      "Closes with a sharp memorable reframe",
+    ],
+    hardRules: [
+      "Zero generic ChatGPT transitions",
+      "Zero em dashes",
+      "Zero engagement-bait questions",
+    ],
+    antiSlopClean: true,
+  },
+};
+
+const ARCHETYPE_TACTICAL_PLAYBOOK: CuratedCreatorVoice = {
+  id: "tactical_playbook",
+  name: "Tactical Playbook",
+  initials: "TP",
+  avatarBg: "#1B4332",
+  avatarUrl: "",
+  shortTag: "1–2 line numbered frameworks",
+  styleMode: "tactical",
+  niche: "founder freelancer influencer job_aspirant custom tactical systems",
+  isArchetype: true,
+  voiceProfileV6: {
+    version: 6,
+    vibeLabel: "Crisp Tactical Systems",
+    mobileFormatting: {
+      targetCharsPerLine: 50,
+      maxLinesPerParagraph: 2,
+      hookMaxChars: 165,
+      usesNumberedLists: true,
+    },
+    signatureMoves: [
+      "Promises a specific step-by-step system in the opening line",
+      "Uses symmetrical 1-2 line numbered steps built for mobile scanning",
+      "Distills the framework into a clean 1-line closing principle",
+    ],
+    hardRules: [
+      "No paragraphs over 2 mobile lines",
+      "No vague theory without concrete action steps",
+      "Zero emojis as bullet points",
+    ],
+    antiSlopClean: true,
+  },
+};
+
+const ARCHETYPE_STORY_FIRST_BUILDER: CuratedCreatorVoice = {
+  id: "story_first_builder",
+  name: "Story-First Builder",
+  initials: "SB",
+  avatarBg: "#7C2D12",
+  avatarUrl: "",
+  shortTag: "Mid-moment real call stories",
+  styleMode: "storyteller",
+  niche: "founder freelancer ghostwriter influencer executive job_aspirant storytelling",
+  isArchetype: true,
+  voiceProfileV6: {
+    version: 6,
+    vibeLabel: "In-Media-Res Operator Storyteller",
+    mobileFormatting: {
+      targetCharsPerLine: 52,
+      maxLinesPerParagraph: 2,
+      hookMaxChars: 155,
+      usesNumberedLists: false,
+    },
+    signatureMoves: [
+      "Drops straight into a real customer call or mistake mid-scene",
+      "Builds a 2-line curiosity bridge across LinkedIn's mobile fold",
+      "Turns the lived moment into one grounded takeaway",
+    ],
+    hardRules: [
+      "Zero corporate PR language",
+      "Zero fake humble-brags",
+      "Zero em dashes or hashtag spam",
+    ],
+    antiSlopClean: true,
+  },
+};
+
+const ARCHETYPE_PROOF_TEARDOWN: CuratedCreatorVoice = {
+  id: "proof_teardown",
+  name: "Proof & Teardown",
+  initials: "PT",
+  avatarBg: "#18181B",
+  avatarUrl: "",
+  shortTag: "Before/after audits & data",
+  styleMode: "tactical",
+  niche: "freelancer ghostwriter job_aspirant consulting audit conversion proof",
+  isArchetype: true,
+  voiceProfileV6: {
+    version: 6,
+    vibeLabel: "Diagnostic Before/After Teardown",
+    mobileFormatting: {
+      targetCharsPerLine: 50,
+      maxLinesPerParagraph: 2,
+      hookMaxChars: 160,
+      usesNumberedLists: true,
+    },
+    signatureMoves: [
+      "Names the exact bottleneck costing teams time or pipeline",
+      "Walks through before-vs-after fixes with plain-digit proof",
+      "Closes on calm diagnostic authority without sleazy CTAs",
+    ],
+    hardRules: [
+      "Zero 'DM me READY' sleaze",
+      "Zero fabricated metrics",
+      "Zero em dashes",
+    ],
+    antiSlopClean: true,
+  },
+};
+
+const ARCHETYPE_EXECUTIVE_MEMO: CuratedCreatorVoice = {
+  id: "executive_memo",
+  name: "Executive Memo",
+  initials: "EM",
+  avatarBg: "#134E8E",
+  avatarUrl: "",
+  shortTag: "Calm board-level authority",
+  styleMode: "storyteller",
+  niche: "executive leadership strategy operator management",
+  isArchetype: true,
+  voiceProfileV6: {
+    version: 6,
+    vibeLabel: "Measured Executive Clarity",
+    mobileFormatting: {
+      targetCharsPerLine: 54,
+      maxLinesPerParagraph: 3,
+      hookMaxChars: 175,
+      usesNumberedLists: false,
+    },
+    signatureMoves: [
+      "Frames strategic trade-offs with calm first-principles clarity",
+      "Uses measured 2-line blocks with zero forced bro-etry",
+      "Closes with a durable leadership or operating heuristic",
+    ],
+    hardRules: [
+      "Zero hype superlatives",
+      "Zero forced 1-word dramatic line breaks",
+      "Zero emojis or hashtags",
+    ],
+    antiSlopClean: true,
+  },
+};
+
+const ARCHETYPE_SHARP_ESSAYIST: CuratedCreatorVoice = {
+  id: "anti_slop_essayist",
+  name: "Sharp Essayist",
+  initials: "SE",
+  avatarBg: "#7C2D12",
+  avatarUrl: "",
+  shortTag: "Tight hooks · zero AI clichés",
+  styleMode: "contrarian",
+  niche: "ghostwriter influencer custom writing craft hooks",
+  isArchetype: true,
+  voiceProfileV6: {
+    version: 6,
+    vibeLabel: "Crisp Anti-Slop Editorial Craft",
+    mobileFormatting: {
+      targetCharsPerLine: 48,
+      maxLinesPerParagraph: 2,
+      hookMaxChars: 135,
+      usesNumberedLists: false,
+    },
+    signatureMoves: [
+      "Every sentence earns the next with zero throat-clearing",
+      "Uses concrete nouns and active verbs over abstract adjectives",
+      "Lands on a clean quotable closing line",
+    ],
+    hardRules: [
+      "Zero AI clichés ('delve', 'tapestry', 'game-changer')",
+      "Zero em dashes",
+      "Zero filler transitions",
+    ],
+    antiSlopClean: true,
+  },
+};
+
+const ARCHETYPE_BUILD_IN_PUBLIC: CuratedCreatorVoice = {
+  id: "transparent_shipper",
+  name: "Build-in-Public Log",
+  initials: "BP",
+  avatarBg: "#1B4332",
+  avatarUrl: "",
+  shortTag: "Shipped, broke & learned",
+  styleMode: "tactical",
+  niche: "job_aspirant founder engineering product build in public",
+  isArchetype: true,
+  voiceProfileV6: {
+    version: 6,
+    vibeLabel: "Transparent Builder Field Notes",
+    mobileFormatting: {
+      targetCharsPerLine: 50,
+      maxLinesPerParagraph: 2,
+      hookMaxChars: 160,
+      usesNumberedLists: true,
+    },
+    signatureMoves: [
+      "Opens with the exact technical or product problem tackled",
+      "Shares what broke first alongside the plain-digit fix",
+      "Ends with a practical lesson fellow builders can reuse",
+    ],
+    hardRules: [
+      "Zero vague resume buzzwords",
+      "Zero corporate bragging",
+      "Zero em dashes or hashtag spam",
+    ],
+    antiSlopClean: true,
+  },
+};
+
+export const EDITORIAL_VOICE_ARCHETYPES: CuratedCreatorVoice[] = [
+  ARCHETYPE_BLUNT_OPERATOR,
+  ARCHETYPE_CONTRARIAN_CHALLENGER,
+  ARCHETYPE_TACTICAL_PLAYBOOK,
+  ARCHETYPE_STORY_FIRST_BUILDER,
+  ARCHETYPE_PROOF_TEARDOWN,
+  ARCHETYPE_EXECUTIVE_MEMO,
+  ARCHETYPE_SHARP_ESSAYIST,
+  ARCHETYPE_BUILD_IN_PUBLIC,
+];
+
 export const CREATOR_STYLE_BY_ICP: Record<IcpRole, CuratedCreatorVoice[]> = {
   founder: [
-    {
-      id: "adam_robinson",
-      name: "Adam Robinson",
-      initials: "AR",
-      avatarBg: "#134E8E",
-      avatarUrl: "https://i.pravatar.cc/120?img=11",
-      shortTag: "Blunt founder",
-      styleMode: "contrarian",
-      niche: "founder blunt bootstrap saas",
-    },
-    {
-      id: "justin_welsh",
-      name: "Justin Welsh",
-      initials: "JW",
-      avatarBg: "#18181B",
-      avatarUrl: "https://i.pravatar.cc/120?img=12",
-      shortTag: "Short systems",
-      styleMode: "tactical",
-      niche: "founder creator systems solopreneur",
-    },
-    {
-      id: "lara_acosta",
-      name: "Lara Acosta",
-      initials: "LA",
-      avatarBg: "#7C2D12",
-      avatarUrl: "https://i.pravatar.cc/120?img=32",
-      shortTag: "Story-first",
-      styleMode: "storyteller",
-      niche: "founder ghostwriter creator storytelling",
-    },
-    {
-      id: "greg_isenberg",
-      name: "Greg Isenberg",
-      initials: "GI",
-      avatarBg: "#1B4332",
-      avatarUrl: "https://i.pravatar.cc/120?img=14",
-      shortTag: "Idea builder",
-      styleMode: "tactical",
-      niche: "founder startups community ideas",
-    },
+    ARCHETYPE_BLUNT_OPERATOR,
+    ARCHETYPE_CONTRARIAN_CHALLENGER,
+    ARCHETYPE_TACTICAL_PLAYBOOK,
+    ARCHETYPE_STORY_FIRST_BUILDER,
   ],
   freelancer: [
-    {
-      id: "matt_barker",
-      name: "Matt Barker",
-      initials: "MB",
-      avatarBg: "#134E8E",
-      avatarUrl: "https://i.pravatar.cc/120?img=15",
-      shortTag: "Client stories",
-      styleMode: "storyteller",
-      niche: "freelancer copywriting client stories",
-    },
-    {
-      id: "jasmin_alic",
-      name: "Jasmin Alić",
-      initials: "JA",
-      avatarBg: "#1B4332",
-      avatarUrl: "https://i.pravatar.cc/120?img=33",
-      shortTag: "Tight audits",
-      styleMode: "tactical",
-      niche: "freelancer copy audits linkedin",
-    },
-    {
-      id: "chris_do",
-      name: "Chris Do",
-      initials: "CD",
-      avatarBg: "#18181B",
-      avatarUrl: "https://i.pravatar.cc/120?img=52",
-      shortTag: "Bold reframes",
-      styleMode: "contrarian",
-      niche: "freelancer pricing design consulting",
-    },
-    {
-      id: "dakota_r_fl",
-      name: "Dakota Robertson",
-      initials: "DR",
-      avatarBg: "#7C2D12",
-      avatarUrl: "https://i.pravatar.cc/120?img=53",
-      shortTag: "Clean copy",
-      styleMode: "tactical",
-      niche: "freelancer ghostwriter clean copy",
-    },
+    ARCHETYPE_PROOF_TEARDOWN,
+    ARCHETYPE_STORY_FIRST_BUILDER,
+    ARCHETYPE_BLUNT_OPERATOR,
+    ARCHETYPE_TACTICAL_PLAYBOOK,
   ],
   ghostwriter: [
-    {
-      id: "lara_acosta_gw",
-      name: "Lara Acosta",
-      initials: "LA",
-      avatarBg: "#7C2D12",
-      avatarUrl: "https://i.pravatar.cc/120?img=32",
-      shortTag: "Hook craft",
-      styleMode: "storyteller",
-      niche: "ghostwriter hooks storytelling",
-    },
-    {
-      id: "dakota_robertson",
-      name: "Dakota Robertson",
-      initials: "DR",
-      avatarBg: "#134E8E",
-      avatarUrl: "https://i.pravatar.cc/120?img=53",
-      shortTag: "Copy teardowns",
-      styleMode: "tactical",
-      niche: "ghostwriter copywriting teardowns",
-    },
-    {
-      id: "luke_matthews",
-      name: "Luke Matthews",
-      initials: "LM",
-      avatarBg: "#18181B",
-      avatarUrl: "https://i.pravatar.cc/120?img=59",
-      shortTag: "Raw & real",
-      styleMode: "contrarian",
-      niche: "ghostwriter agency raw",
-    },
-    {
-      id: "kieran_drew",
-      name: "Kieran Drew",
-      initials: "KD",
-      avatarBg: "#1B4332",
-      avatarUrl: "https://i.pravatar.cc/120?img=60",
-      shortTag: "Punchy essays",
-      styleMode: "storyteller",
-      niche: "ghostwriter essays storytelling",
-    },
+    ARCHETYPE_SHARP_ESSAYIST,
+    ARCHETYPE_STORY_FIRST_BUILDER,
+    ARCHETYPE_PROOF_TEARDOWN,
+    ARCHETYPE_CONTRARIAN_CHALLENGER,
   ],
   job_aspirant: [
-    {
-      id: "alex_xu",
-      name: "Alex Xu",
-      initials: "AX",
-      avatarBg: "#134E8E",
-      avatarUrl: "https://i.pravatar.cc/120?img=51",
-      shortTag: "Visual systems",
-      styleMode: "tactical",
-      niche: "job_aspirant engineering architecture systems",
-    },
-    {
-      id: "gergely_orosz",
-      name: "Gergely Orosz",
-      initials: "GO",
-      avatarBg: "#18181B",
-      avatarUrl: "https://i.pravatar.cc/120?img=54",
-      shortTag: "Zero-hype tech",
-      styleMode: "contrarian",
-      niche: "job_aspirant tech engineering career",
-    },
-    {
-      id: "lenny_rachitsky",
-      name: "Lenny Rachitsky",
-      initials: "LR",
-      avatarBg: "#1B4332",
-      avatarUrl: "https://i.pravatar.cc/120?img=56",
-      shortTag: "Clear lessons",
-      styleMode: "storyteller",
-      niche: "job_aspirant product career growth",
-    },
-    {
-      id: "swyx_dev",
-      name: "Shawn Wang",
-      initials: "SW",
-      avatarBg: "#7C2D12",
-      avatarUrl: "https://i.pravatar.cc/120?img=57",
-      shortTag: "Builder notes",
-      styleMode: "tactical",
-      niche: "job_aspirant ai builder learn in public",
-    },
+    ARCHETYPE_BUILD_IN_PUBLIC,
+    ARCHETYPE_TACTICAL_PLAYBOOK,
+    ARCHETYPE_STORY_FIRST_BUILDER,
+    ARCHETYPE_PROOF_TEARDOWN,
   ],
   influencer: [
-    {
-      id: "justin_welsh_cr",
-      name: "Justin Welsh",
-      initials: "JW",
-      avatarBg: "#18181B",
-      avatarUrl: "https://i.pravatar.cc/120?img=12",
-      shortTag: "Crisp lists",
-      styleMode: "tactical",
-      niche: "influencer creator systems",
-    },
-    {
-      id: "sahil_bloom",
-      name: "Sahil Bloom",
-      initials: "SB",
-      avatarBg: "#134E8E",
-      avatarUrl: "https://i.pravatar.cc/120?img=61",
-      shortTag: "Mental models",
-      styleMode: "contrarian",
-      niche: "influencer mental models frameworks",
-    },
-    {
-      id: "lara_acosta_cr",
-      name: "Lara Acosta",
-      initials: "LA",
-      avatarBg: "#7C2D12",
-      avatarUrl: "https://i.pravatar.cc/120?img=32",
-      shortTag: "Human stories",
-      styleMode: "storyteller",
-      niche: "influencer creator stories",
-    },
-    {
-      id: "dan_koe",
-      name: "Dan Koe",
-      initials: "DK",
-      avatarBg: "#1B4332",
-      avatarUrl: "https://i.pravatar.cc/120?img=68",
-      shortTag: "Deep takes",
-      styleMode: "contrarian",
-      niche: "influencer philosophy creator",
-    },
+    ARCHETYPE_CONTRARIAN_CHALLENGER,
+    ARCHETYPE_TACTICAL_PLAYBOOK,
+    ARCHETYPE_STORY_FIRST_BUILDER,
+    ARCHETYPE_SHARP_ESSAYIST,
   ],
   executive: [
-    {
-      id: "claire_hj",
-      name: "Claire H. Johnson",
-      initials: "CJ",
-      avatarBg: "#1B4332",
-      avatarUrl: "https://i.pravatar.cc/120?img=44",
-      shortTag: "Calm operator",
-      styleMode: "storyteller",
-      niche: "executive leadership scaling operator",
-    },
-    {
-      id: "shreyas_doshi",
-      name: "Shreyas Doshi",
-      initials: "SD",
-      avatarBg: "#134E8E",
-      avatarUrl: "https://i.pravatar.cc/120?img=65",
-      shortTag: "Clear systems",
-      styleMode: "tactical",
-      niche: "executive product strategy operator",
-    },
-    {
-      id: "dave_kellogg",
-      name: "Dave Kellogg",
-      initials: "DK",
-      avatarBg: "#18181B",
-      avatarUrl: "https://i.pravatar.cc/120?img=67",
-      shortTag: "Candid truths",
-      styleMode: "contrarian",
-      niche: "executive saas board metrics",
-    },
-    {
-      id: "julie_zhuo",
-      name: "Julie Zhuo",
-      initials: "JZ",
-      avatarBg: "#7C2D12",
-      avatarUrl: "https://i.pravatar.cc/120?img=47",
-      shortTag: "Team craft",
-      styleMode: "storyteller",
-      niche: "executive management design leadership",
-    },
+    ARCHETYPE_EXECUTIVE_MEMO,
+    ARCHETYPE_CONTRARIAN_CHALLENGER,
+    ARCHETYPE_STORY_FIRST_BUILDER,
+    ARCHETYPE_BLUNT_OPERATOR,
   ],
   custom: [
-    {
-      id: "justin_welsh_cu",
-      name: "Justin Welsh",
-      initials: "JW",
-      avatarBg: "#18181B",
-      avatarUrl: "https://i.pravatar.cc/120?img=12",
-      shortTag: "Clear systems",
-      styleMode: "tactical",
-      niche: "custom creator systems",
-    },
-    {
-      id: "sahil_bloom_cu",
-      name: "Sahil Bloom",
-      initials: "SB",
-      avatarBg: "#134E8E",
-      avatarUrl: "https://i.pravatar.cc/120?img=61",
-      shortTag: "Sharp notes",
-      styleMode: "contrarian",
-      niche: "custom frameworks notes",
-    },
-    {
-      id: "lara_acosta_cu",
-      name: "Lara Acosta",
-      initials: "LA",
-      avatarBg: "#7C2D12",
-      avatarUrl: "https://i.pravatar.cc/120?img=32",
-      shortTag: "Human stories",
-      styleMode: "storyteller",
-      niche: "custom human stories",
-    },
-    {
-      id: "ali_abdaal",
-      name: "Ali Abdaal",
-      initials: "AA",
-      avatarBg: "#1B4332",
-      avatarUrl: "https://i.pravatar.cc/120?img=69",
-      shortTag: "Friendly guide",
-      styleMode: "tactical",
-      niche: "custom education friendly guide",
-    },
+    ARCHETYPE_BLUNT_OPERATOR,
+    ARCHETYPE_TACTICAL_PLAYBOOK,
+    ARCHETYPE_STORY_FIRST_BUILDER,
+    ARCHETYPE_CONTRARIAN_CHALLENGER,
   ],
 };
 
-export const EXTRA_CURATED_CREATORS: CuratedCreatorVoice[] = [
-  {
-    id: "elena_verna",
-    name: "Elena Verna",
-    initials: "EV",
-    avatarBg: "#134E8E",
-    avatarUrl: "https://i.pravatar.cc/120?img=45",
-    shortTag: "PLG & growth",
-    styleMode: "tactical",
-    niche: "growth plg saas founder executive",
-  },
-  {
-    id: "katelyn_bourgoin",
-    name: "Katelyn Bourgoin",
-    initials: "KB",
-    avatarBg: "#7C2D12",
-    avatarUrl: "https://i.pravatar.cc/120?img=48",
-    shortTag: "Buyer psychology",
-    styleMode: "storyteller",
-    niche: "marketing psychology copy founder freelancer",
-  },
-  {
-    id: "alex_hormozi",
-    name: "Alex Hormozi",
-    initials: "AH",
-    avatarBg: "#18181B",
-    avatarUrl: "https://i.pravatar.cc/120?img=13",
-    shortTag: "Direct offers",
-    styleMode: "contrarian",
-    niche: "founder offers sales blunt",
-  },
-  {
-    id: "april_dunford",
-    name: "April Dunford",
-    initials: "AD",
-    avatarBg: "#1B4332",
-    avatarUrl: "https://i.pravatar.cc/120?img=49",
-    shortTag: "B2B positioning",
-    styleMode: "tactical",
-    niche: "positioning b2b saas consultant executive",
-  },
-  {
-    id: "chris_walker",
-    name: "Chris Walker",
-    initials: "CW",
-    avatarBg: "#134E8E",
-    avatarUrl: "https://i.pravatar.cc/120?img=58",
-    shortTag: "GTM contrarian",
-    styleMode: "contrarian",
-    niche: "gtm demand gen b2b founder executive",
-  },
-  {
-    id: "guillermo_rauch",
-    name: "Guillermo Rauch",
-    initials: "GR",
-    avatarBg: "#18181B",
-    avatarUrl: "https://i.pravatar.cc/120?img=62",
-    shortTag: "Ship velocity",
-    styleMode: "tactical",
-    niche: "engineering product founder ai",
-  },
-  {
-    id: "wes_kao",
-    name: "Wes Kao",
-    initials: "WK",
-    avatarBg: "#7C2D12",
-    avatarUrl: "https://i.pravatar.cc/120?img=43",
-    shortTag: "Spiky POV",
-    styleMode: "contrarian",
-    niche: "leadership operator communication executive",
-  },
-  {
-    id: "kyle_poyar",
-    name: "Kyle Poyar",
-    initials: "KP",
-    avatarBg: "#1B4332",
-    avatarUrl: "https://i.pravatar.cc/120?img=64",
-    shortTag: "SaaS benchmarks",
-    styleMode: "tactical",
-    niche: "pricing benchmarks saas vc founder",
-  },
-  {
-    id: "emily_kramer",
-    name: "Emily Kramer",
-    initials: "EK",
-    avatarBg: "#134E8E",
-    avatarUrl: "https://i.pravatar.cc/120?img=41",
-    shortTag: "MKT1 frameworks",
-    styleMode: "tactical",
-    niche: "b2b marketing startup operator",
-  },
-  {
-    id: "pieter_levels",
-    name: "Pieter Levels",
-    initials: "PL",
-    avatarBg: "#18181B",
-    avatarUrl: "https://i.pravatar.cc/120?img=66",
-    shortTag: "Indie builder",
-    styleMode: "contrarian",
-    niche: "indie builder solo founder shipping",
-  },
-];
+export const EXTRA_CURATED_CREATORS: CuratedCreatorVoice[] = [];
 
 export function getAllCuratedCreators(): CuratedCreatorVoice[] {
   const seenNames = new Set<string>();
@@ -1503,6 +1427,33 @@ export function parseCreatorFromLinkedInInput(rawInput: string): {
     : `https://www.linkedin.com/in/${idSlug.replace(/_/g, "-")}`;
 
   return { name, initials, idSlug, normalizedUrl };
+}
+
+export function extractCanonicalLinkedInSlug(rawUrlOrSlug: string): string {
+  const cleaned = rawUrlOrSlug
+    .trim()
+    .replace(/[?#].*$/, "")
+    .replace(/\/+$/, "");
+  const inMatch = cleaned.match(/linkedin\.com\/(?:in|pub)\/([^/?#]+)/i);
+  const rawSlug =
+    inMatch?.[1] ??
+    cleaned
+      .replace(/^https?:\/\/(www\.)?/i, "")
+      .replace(/^@/, "")
+      .trim();
+  try {
+    return decodeURIComponent(rawSlug)
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "");
+  } catch {
+    return rawSlug
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "");
+  }
 }
 
 export function cleanDomainFromUrl(rawUrl: string | undefined, fallbackUrl: string): string {
