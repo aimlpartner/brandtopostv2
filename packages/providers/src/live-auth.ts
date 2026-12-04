@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { getEnv } from "@brandtopost/config";
 import { createLogger } from "@brandtopost/observability";
 import { ProviderError } from "./errors";
@@ -151,7 +151,7 @@ export class LiveSupabaseAuthSessionAdapter implements AuthSessionPort {
 
   async createGoogleOAuthUrl(input: {
     redirectTo: string;
-  }): Promise<{ url: string }> {
+  }): Promise<{ url: string; pkceCodeVerifier?: string }> {
     const env = getEnv();
     const supaBase = env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, "");
 
@@ -159,16 +159,24 @@ export class LiveSupabaseAuthSessionAdapter implements AuthSessionPort {
       try {
         const res = await fetch(`${supaBase}/auth/v1/settings`, {
           headers: { apikey: env.NEXT_PUBLIC_SUPABASE_ANON_KEY },
+          cache: "no-store",
         });
         if (res.ok) {
           const settings = (await res.json()) as {
             external?: { google?: boolean };
           };
           if (settings.external?.google) {
+            const pkceCodeVerifier = randomBytes(32).toString("base64url");
+            const codeChallenge = createHash("sha256")
+              .update(pkceCodeVerifier, "ascii")
+              .digest("base64url");
             return {
               url: `${supaBase}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(
                 input.redirectTo
-              )}`,
+              )}&code_challenge=${encodeURIComponent(
+                codeChallenge
+              )}&code_challenge_method=s256`,
+              pkceCodeVerifier,
             };
           }
         }
@@ -236,23 +244,109 @@ export class LiveSupabaseAuthSessionAdapter implements AuthSessionPort {
   async exchangeCodeForSession(input: {
     code: string;
     emailHint?: string;
+    pkceCodeVerifier?: string;
   }): Promise<{ sessionToken: string; user: AuthenticatedSessionUser }> {
-    const verified = verifyHmacToken<MagicLinkCodePayload>("btp_ml", input.code);
-    if (!verified || verified.expMs < Date.now()) {
+    // Path 1: Signed Magic Link token (btp_ml.*)
+    if (input.code.startsWith("btp_ml.")) {
+      const verified = verifyHmacToken<MagicLinkCodePayload>(
+        "btp_ml",
+        input.code
+      );
+      if (!verified || verified.expMs < Date.now()) {
+        throw new ProviderError({
+          category: "USER_ACTION_REQUIRED",
+          code: "INVALID_OR_EXPIRED_MAGIC_LINK",
+          message:
+            "This sign-in link is invalid or has expired. Please request a fresh link.",
+          retryable: false,
+        });
+      }
+
+      const user: AuthenticatedSessionUser = {
+        userId: verified.userId,
+        email: verified.email,
+        fullName: verified.fullName,
+        avatarUrl: verified.avatarUrl,
+        workspaceId: verified.workspaceId,
+        onboardingCompleted: false,
+        onboardingStep: 1,
+      };
+
+      const sessionToken = await this.issueSessionTokenForUser(user);
+      return { sessionToken, user };
+    }
+
+    // Path 2: Supabase Google OAuth PKCE code exchange (/auth/v1/token?grant_type=pkce)
+    const env = getEnv();
+    const supaBase = env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, "");
+    if (!supaBase || !env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
       throw new ProviderError({
-        category: "USER_ACTION_REQUIRED",
-        code: "INVALID_OR_EXPIRED_MAGIC_LINK",
-        message: "This sign-in link is invalid or has expired. Please request a fresh link.",
+        category: "PERMANENT",
+        code: "SUPABASE_AUTH_NOT_CONFIGURED",
+        message: "Supabase URL and anon key are required for Google OAuth exchange",
         retryable: false,
       });
     }
 
+    const tokenRes = await fetch(`${supaBase}/auth/v1/token?grant_type=pkce`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+      },
+      body: JSON.stringify({
+        auth_code: input.code,
+        code_verifier: input.pkceCodeVerifier ?? "",
+      }),
+    });
+
+    if (!tokenRes.ok) {
+      throw new ProviderError({
+        category: "USER_ACTION_REQUIRED",
+        code: "GOOGLE_OAUTH_EXCHANGE_FAILED",
+        message: "Google OAuth session exchange failed or expired. Please try again.",
+        retryable: false,
+      });
+    }
+
+    const tokenJson = (await tokenRes.json()) as {
+      user?: {
+        id?: string;
+        email?: string;
+        user_metadata?: {
+          full_name?: string;
+          name?: string;
+          avatar_url?: string;
+          picture?: string;
+        };
+      };
+    };
+
+    const rawEmail = tokenJson.user?.email?.trim().toLowerCase();
+    if (!rawEmail) {
+      throw new ProviderError({
+        category: "USER_ACTION_REQUIRED",
+        code: "GOOGLE_OAUTH_NO_EMAIL",
+        message: "Google account did not return an email address.",
+        retryable: false,
+      });
+    }
+
+    const meta = tokenJson.user?.user_metadata;
+    const fullName =
+      meta?.full_name?.trim() ||
+      meta?.name?.trim() ||
+      deriveNameFromEmail(rawEmail);
+    const avatarUrl = meta?.avatar_url ?? meta?.picture;
+    const userId = tokenJson.user?.id ?? deterministicUuid(`user:${rawEmail}`);
+    const workspaceId = deterministicUuid(`workspace:${rawEmail}`);
+
     const user: AuthenticatedSessionUser = {
-      userId: verified.userId,
-      email: verified.email,
-      fullName: verified.fullName,
-      avatarUrl: verified.avatarUrl,
-      workspaceId: verified.workspaceId,
+      userId,
+      email: rawEmail,
+      fullName,
+      avatarUrl,
+      workspaceId,
       onboardingCompleted: false,
       onboardingStep: 1,
     };

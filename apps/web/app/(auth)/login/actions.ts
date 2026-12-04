@@ -3,7 +3,7 @@
 import { getEnv } from "@brandtopost/config";
 import { withCorrelationContext } from "@brandtopost/observability";
 import { getProviders } from "@brandtopost/providers";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
@@ -30,18 +30,28 @@ async function resolveAppOrigin(): Promise<string> {
 }
 
 export async function startGoogleOAuthAction(): Promise<void> {
-  const oauthUrl = await withCorrelationContext(
+  const oauthResult = await withCorrelationContext(
     { actor: "anonymous:login" },
     async () => {
       const appOrigin = await resolveAppOrigin();
-      const { url } = await getProviders().auth.createGoogleOAuthUrl({
+      return getProviders().auth.createGoogleOAuthUrl({
         redirectTo: `${appOrigin}/auth/callback`,
       });
-      return url;
     }
   );
 
-  redirect(oauthUrl);
+  if (oauthResult.pkceCodeVerifier) {
+    const cookieStore = await cookies();
+    cookieStore.set("btp_pkce_verifier", oauthResult.pkceCodeVerifier, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: oauthResult.url.startsWith("https://"),
+      path: "/",
+      maxAge: 600,
+    });
+  }
+
+  redirect(oauthResult.url);
 }
 
 export async function sendMagicLinkAction(formData: FormData): Promise<void> {

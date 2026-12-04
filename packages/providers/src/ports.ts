@@ -150,7 +150,9 @@ export interface AuthenticatedSessionUser {
 }
 
 export interface AuthSessionPort {
-  createGoogleOAuthUrl(input: { redirectTo: string }): Promise<{ url: string }>;
+  createGoogleOAuthUrl(input: {
+    redirectTo: string;
+  }): Promise<{ url: string; pkceCodeVerifier?: string }>;
   sendMagicLink(
     input: { email: string; redirectTo: string },
     idempotencyKey: string
@@ -158,6 +160,7 @@ export interface AuthSessionPort {
   exchangeCodeForSession(input: {
     code: string;
     emailHint?: string;
+    pkceCodeVerifier?: string;
   }): Promise<{ sessionToken: string; user: AuthenticatedSessionUser }>;
   verifySessionToken(
     sessionToken: string

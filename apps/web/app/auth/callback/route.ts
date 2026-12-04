@@ -25,9 +25,11 @@ export async function GET(request: NextRequest) {
     }
 
     const providers = getProviders();
+    const pkceVerifier = request.cookies.get("btp_pkce_verifier")?.value;
     const { sessionToken: initialToken, user } =
       await providers.auth.exchangeCodeForSession({
         code: parsed.data.code,
+        pkceCodeVerifier: pkceVerifier,
       });
 
     const ws = bootstrapFakeWorkspace({
@@ -68,6 +70,7 @@ export async function GET(request: NextRequest) {
       path: "/",
       maxAge: 60 * 60 * 24 * 30,
     });
+    response.cookies.delete("btp_pkce_verifier");
     return response;
   });
 }
