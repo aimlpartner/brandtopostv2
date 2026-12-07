@@ -5,6 +5,7 @@ import {
   findGlobalCachedCreatorVoice,
   getExistingWorkspaceCoreState,
   getOrCreateOnboardingState,
+  hydrateWorkspaceFromPostgres,
   saveGlobalCachedCreatorVoice,
   updateOnboardingState,
   updateWorkspaceCoreState,
@@ -250,16 +251,29 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
   const providers = getProviders();
   try {
     const crawled = await providers.browserRun.crawlSite(input.websiteUrl, 10);
+    const primaryPageMarkdown = crawled.pages[0]?.markdown ?? "";
     const extracted = await providers.vision.extractBrandKitFromSite({
       screenshotPng: crawled.screenshotPng,
       candidateLogos: crawled.domAssets.logoCandidates,
+      websiteUrl: input.websiteUrl,
+      pageTitle: crawled.domAssets.title,
+      pageDescription: crawled.domAssets.description,
+      pageTextSnippet: primaryPageMarkdown.slice(0, 3500),
     });
+
+    // Re-hydrate from Postgres right before mutating so any Step 5/6 edits saved while
+    // the crawl was running are preserved instead of overwritten by an older snapshot.
+    await hydrateWorkspaceFromPostgres(input.workspaceId);
+
+    const extractedSummary = extracted.coreOfferSummary?.trim() ?? "";
 
     const updated = updateOnboardingState(input.workspaceId, (draft) => {
       draft.siteCrawlStatus = "ready";
       draft.primaryHex = extracted.primaryHex;
-      draft.crawledPagesCount = Math.max(crawled.pages.length, 9);
-      if (!draft.extractedOfferSummary) {
+      draft.crawledPagesCount = Math.max(crawled.pages.length, 1);
+      if (extractedSummary.length > 0) {
+        draft.extractedOfferSummary = extractedSummary.slice(0, 380);
+      } else if (!draft.extractedOfferSummary) {
         const cfg = ICP_CATALOG[draft.icpRole];
         const domain = cleanDomainFromUrl(input.websiteUrl, cfg.sitePlaceholder);
         draft.extractedOfferSummary = `Pulled from ${domain}: helping ${cfg.label.toLowerCase()} buyers get results with authentic operator voice.`;
@@ -276,6 +290,9 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
         if (firstPart.length > 1) {
           wsDraft.brand.brandName =
             firstPart.charAt(0).toUpperCase() + firstPart.slice(1);
+        }
+        if (extractedSummary.length > 0) {
+          wsDraft.brand.brandDocs.overview = extractedSummary.slice(0, 600);
         }
         for (const page of wsDraft.brand.crawledPages) {
           page.status = "Indexed ✓";
@@ -295,6 +312,7 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
     });
   } catch (err) {
     logger.warn({ err }, "Brand site crawl failed; manual hex/offer controls remain unlocked");
+    await hydrateWorkspaceFromPostgres(input.workspaceId);
     const updated = updateOnboardingState(input.workspaceId, (draft) => {
       draft.siteCrawlStatus = "failed";
     });

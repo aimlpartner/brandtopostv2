@@ -8,7 +8,7 @@ import {
   type PlateSaliencyDto,
   type VisualQcDto,
 } from "@brandtopost/contracts";
-import type { z } from "zod";
+import { z } from "zod";
 import {
   classifyHttpStatus,
   ProviderError,
@@ -286,26 +286,98 @@ export class GeminiVisionAdapter implements VisionPort {
   async extractBrandKitFromSite(input: {
     screenshotPng: Buffer;
     candidateLogos: LogoCandidate[];
+    websiteUrl?: string;
+    pageTitle?: string;
+    pageDescription?: string;
+    pageTextSnippet?: string;
   }): Promise<ExtractedBrandVisualsDto> {
     const env = getEnv();
+    const RawBrandKitSchema = z.object({
+      primaryHex: z.string().optional(),
+      paperHex: z.string().optional(),
+      inkHex: z.string().optional(),
+      accentHex: z.string().optional(),
+      displayFont: z.string().optional(),
+      bodyFont: z.string().optional(),
+      selectedLogoUrl: z.string().nullable().optional(),
+      coreOfferSummary: z.string().optional(),
+    });
+
+    const normalizeHex = (raw: string | undefined, fallback: string): string => {
+      if (!raw) return fallback;
+      const trimmed = raw.trim();
+      const withHash = trimmed.startsWith("#") ? trimmed : `#${trimmed}`;
+      if (/^#[0-9A-Fa-f]{6}$/.test(withHash)) return withHash.toUpperCase();
+      if (/^#[0-9A-Fa-f]{3}$/.test(withHash)) {
+        const [, r, g, b] = withHash;
+        return `#${r}${r}${g}${g}${b}${b}`.toUpperCase();
+      }
+      return fallback;
+    };
+
+    const normalizeLogoUrl = (raw: string | null | undefined): string | null => {
+      if (!raw) return null;
+      const trimmed = raw.trim();
+      if (!trimmed || !/^https?:\/\//i.test(trimmed)) return null;
+      try {
+        return new URL(trimmed).toString();
+      } catch {
+        return null;
+      }
+    };
+
+    const parts: Array<
+      { text: string } | { inline_data: { mime_type: string; data: string } }
+    > = [
+      {
+        text: JSON.stringify({
+          websiteUrl: input.websiteUrl,
+          pageTitle: input.pageTitle,
+          pageDescription: input.pageDescription,
+          pageTextSnippet: input.pageTextSnippet?.slice(0, 3500),
+          candidateLogos: input.candidateLogos,
+        }),
+      },
+    ];
+
+    // Only attach screenshot bytes when we have a real screenshot (larger than 1x1 placeholder PNG)
+    if (input.screenshotPng.length > 256) {
+      parts.push({
+        inline_data: {
+          mime_type: "image/png",
+          data: input.screenshotPng.toString("base64"),
+        },
+      });
+    }
+
     const res = await callGeminiGenerateJson({
       apiKey: env.GEMINI_API_KEY ?? "",
       model: GEMINI_MODELS.visionQc,
       systemInstruction:
-        'Extract brand visuals from this website screenshot and return strictly valid JSON: {"primaryHex": "#RRGGBB", "paperHex": "#F7F6F2", "inkHex": "#121210", "accentHex": "#RRGGBB", "displayFont": "Instrument Serif", "bodyFont": "Inter", "selectedLogoUrl": string | null, "coreOfferSummary": string}.',
-      parts: [
-        { text: JSON.stringify({ candidateLogos: input.candidateLogos }) },
-        {
-          inline_data: {
-            mime_type: "image/png",
-            data: input.screenshotPng.toString("base64"),
-          },
-        },
-      ],
-      schema: ExtractedBrandVisualsDtoSchema,
-      timeoutMs: 16000,
+        'Extract brand visuals and positioning from this website screenshot and crawled page copy. Return strictly valid JSON: {"primaryHex": "#RRGGBB" (distinctive brand accent color, avoid pure #FFFFFF), "paperHex": "#F7F6F2", "inkHex": "#121210", "accentHex": "#RRGGBB", "displayFont": string, "bodyFont": string, "selectedLogoUrl": "https://..." | null, "coreOfferSummary": string (1-2 sharp sentences summarizing what the company actually builds/offers and for whom based strictly on the site copy)}.',
+      parts,
+      schema: RawBrandKitSchema,
+      timeoutMs: 20000,
       operationName: "gemini_vision_brand_kit",
     });
-    return res.data;
+
+    const primaryHex = normalizeHex(res.data.primaryHex, "#134E8E");
+    const fallbackSummary =
+      input.pageDescription?.trim() ||
+      (input.pageTitle
+        ? `${input.pageTitle} — extracted from ${input.websiteUrl ?? "company website"}.`
+        : "Company positioning extracted from website.");
+
+    return ExtractedBrandVisualsDtoSchema.parse({
+      primaryHex,
+      paperHex: normalizeHex(res.data.paperHex, "#F7F6F2"),
+      inkHex: normalizeHex(res.data.inkHex, "#121210"),
+      accentHex: normalizeHex(res.data.accentHex, primaryHex),
+      displayFont: res.data.displayFont?.trim() || "Instrument Serif",
+      bodyFont: res.data.bodyFont?.trim() || "Inter",
+      selectedLogoUrl: normalizeLogoUrl(res.data.selectedLogoUrl),
+      coreOfferSummary:
+        res.data.coreOfferSummary?.trim().slice(0, 380) || fallbackSummary,
+    });
   }
 }

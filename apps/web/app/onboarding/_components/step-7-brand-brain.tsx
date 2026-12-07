@@ -11,7 +11,7 @@ import {
   type VisualThemeMood,
 } from "@brandtopost/core/catalog";
 import type { OnboardingWorkspaceState } from "@brandtopost/db";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 
 const HEX_SWATCHES = ["#134E8E", "#1B4332", "#9A3412", "#18181B"] as const;
 
@@ -108,9 +108,17 @@ export function Step7BrandBrain({
     state.roleVibeOverride || defaultRoleVibe
   );
   const [offerDraft, setOfferDraft] = useState(defaultOffer);
+  const [offerEditedByUser, setOfferEditedByUser] = useState(false);
   const [storyDraft, setStoryDraft] = useState(
     state.voiceTakeOverride || defaultVoiceTake
   );
+
+  // Sync newly extracted crawl offer summary into the Brand Brain card when the background job completes
+  useEffect(() => {
+    if (!offerEditedByUser && state.extractedOfferSummary) {
+      setOfferDraft(state.extractedOfferSummary);
+    }
+  }, [offerEditedByUser, state.extractedOfferSummary]);
 
   const [voiceTab, setVoiceTab] = useState<
     "icp_creators" | "all_creators" | "archetypes"
@@ -348,6 +356,13 @@ export function Step7BrandBrain({
                     <span className="text-xs text-ink-soft shrink-0">
                       {activeThemeShort}
                     </span>
+                    {state.hasCompanyBrand &&
+                    state.siteCrawlStatus === "running" ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-medium text-cobalt bg-cobalt/10 px-2 py-0.5 rounded-full shrink-0">
+                        <span className="w-1.5 h-1.5 rounded-full bg-cobalt animate-pulse" />
+                        Crawling…
+                      </span>
+                    ) : null}
                   </div>
                   <div className="text-xs text-muted line-clamp-2 leading-relaxed mt-0.5">
                     {offerDraft}
@@ -434,7 +449,10 @@ export function Step7BrandBrain({
                   <input
                     type="text"
                     value={offerDraft}
-                    onChange={(e) => setOfferDraft(e.target.value)}
+                    onChange={(e) => {
+                      setOfferEditedByUser(true);
+                      setOfferDraft(e.target.value);
+                    }}
                     onBlur={(e) =>
                       void onPatchSynthesis({
                         extractedOfferSummary: e.target.value,

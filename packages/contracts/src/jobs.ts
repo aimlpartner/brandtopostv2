@@ -3,11 +3,11 @@ import { IdempotencyKeySchema, UsPhoneE164Schema } from "./common";
 
 export const QUEUE_CONFIGS = {
   apify: { name: "apify", concurrencyLimit: 3 },
-  cfBrowser: { name: "cf-browser", concurrencyLimit: 6 },
-  llmGemini: { name: "llm-gemini", concurrencyLimit: 20 },
-  geminiImage: { name: "gemini-image", concurrencyLimit: 10 },
-  voiceDispatch: { name: "voice-dispatch", concurrencyLimit: 10 },
-  transcribe: { name: "transcribe", concurrencyLimit: 10 },
+  cfBrowser: { name: "cf-browser", concurrencyLimit: 3 },
+  llmGemini: { name: "llm-gemini", concurrencyLimit: 5 },
+  geminiImage: { name: "gemini-image", concurrencyLimit: 5 },
+  voiceDispatch: { name: "voice-dispatch", concurrencyLimit: 5 },
+  transcribe: { name: "transcribe", concurrencyLimit: 5 },
   publisherBundle: { name: "publisher-bundle", concurrencyLimit: 5 },
 } as const;
 

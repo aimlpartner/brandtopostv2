@@ -82,6 +82,10 @@ export interface VisionPort {
   extractBrandKitFromSite(input: {
     screenshotPng: Buffer;
     candidateLogos: LogoCandidate[];
+    websiteUrl?: string;
+    pageTitle?: string;
+    pageDescription?: string;
+    pageTextSnippet?: string;
   }): Promise<ExtractedBrandVisualsDto>;
 }
 

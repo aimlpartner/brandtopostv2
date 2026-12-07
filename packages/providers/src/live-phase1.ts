@@ -239,6 +239,153 @@ export class BundleSocialPublisherAdapter implements SocialPublisherPort {
   }
 }
 
+function decodeBasicHtmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractMetaContent(html: string, names: string[]): string | undefined {
+  const metaTags = html.match(/<meta\b[^>]*>/gi) ?? [];
+  for (const tag of metaTags) {
+    const nameMatch = tag.match(/\b(?:name|property)\s*=\s*["']([^"']+)["']/i);
+    const key = nameMatch?.[1]?.trim().toLowerCase();
+    if (!key || !names.includes(key)) continue;
+    const contentMatch = tag.match(/\bcontent\s*=\s*["']([^"']*)["']/i);
+    const val = contentMatch?.[1] ? decodeBasicHtmlEntities(contentMatch[1]) : "";
+    if (val) return val;
+  }
+  return undefined;
+}
+
+function extractHtmlDomSummary(html: string, pageUrl: string): {
+  title: string;
+  description?: string;
+  readableText: string;
+  detectedHexColors: string[];
+  logoCandidates: Array<{
+    url: string;
+    format: "svg" | "png" | "webp" | "unknown";
+    altText?: string;
+  }>;
+} {
+  let hostname = pageUrl;
+  try {
+    hostname = new URL(pageUrl).hostname.replace(/^www\./i, "");
+  } catch {
+    // Keep raw URL
+  }
+
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title =
+    (titleMatch?.[1] ? decodeBasicHtmlEntities(titleMatch[1]) : "") ||
+    extractMetaContent(html, ["og:site_name", "og:title"]) ||
+    hostname;
+
+  const description = extractMetaContent(html, [
+    "description",
+    "og:description",
+    "twitter:description",
+  ]);
+
+  const themeColor = extractMetaContent(html, ["theme-color"]);
+  const hexSet = new Set<string>();
+  if (themeColor && /^#[0-9a-f]{6}$/i.test(themeColor)) {
+    hexSet.add(themeColor.toUpperCase());
+  }
+  const inlineHexMatches = html.match(/#[0-9a-f]{6}\b/gi) ?? [];
+  for (const hex of inlineHexMatches) {
+    const up = hex.toUpperCase();
+    if (up !== "#FFFFFF" && up !== "#000000") {
+      hexSet.add(up);
+      if (hexSet.size >= 6) break;
+    }
+  }
+  const detectedHexColors =
+    hexSet.size > 0
+      ? Array.from(hexSet)
+      : ["#134E8E", "#F7F6F2", "#121210"];
+
+  const logoCandidates: Array<{
+    url: string;
+    format: "svg" | "png" | "webp" | "unknown";
+    altText?: string;
+  }> = [];
+  const seenLogoUrls = new Set<string>();
+
+  const pushCandidate = (rawSrc: string | undefined, altText?: string) => {
+    if (!rawSrc || rawSrc.startsWith("data:")) return;
+    try {
+      const resolved = new URL(rawSrc, pageUrl).toString();
+      if (!/^https?:\/\//i.test(resolved) || seenLogoUrls.has(resolved)) return;
+      seenLogoUrls.add(resolved);
+      const lower = resolved.toLowerCase();
+      const format: "svg" | "png" | "webp" | "unknown" = lower.includes(".svg")
+        ? "svg"
+        : lower.includes(".png")
+          ? "png"
+          : lower.includes(".webp")
+            ? "webp"
+            : "unknown";
+      logoCandidates.push({
+        url: resolved,
+        format,
+        ...(altText ? { altText } : {}),
+      });
+    } catch {
+      // Ignore malformed candidate URL
+    }
+  };
+
+  const imgTags = html.match(/<img\b[^>]*>/gi) ?? [];
+  for (const tag of imgTags) {
+    if (logoCandidates.length >= 4) break;
+    if (!/logo|brand|mark/i.test(tag)) continue;
+    const srcMatch = tag.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
+    const altMatch = tag.match(/\balt\s*=\s*["']([^"']*)["']/i);
+    pushCandidate(
+      srcMatch?.[1],
+      altMatch?.[1] ? decodeBasicHtmlEntities(altMatch[1]) : undefined
+    );
+  }
+
+  const linkTags = html.match(/<link\b[^>]*>/gi) ?? [];
+  for (const tag of linkTags) {
+    if (logoCandidates.length >= 6) break;
+    if (!/\brel\s*=\s*["'][^"']*icon[^"']*["']/i.test(tag)) continue;
+    const hrefMatch = tag.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+    pushCandidate(hrefMatch?.[1], "Site icon");
+  }
+
+  const stripped = html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " ")
+    .replace(/<[^>]+>/g, " ");
+  const bodyText = decodeBasicHtmlEntities(stripped).slice(0, 5000);
+
+  const readableParts = [
+    `# ${title}`,
+    description ? `Description: ${description}` : "",
+    bodyText,
+  ].filter(Boolean);
+
+  return {
+    title,
+    description,
+    readableText: readableParts.join("\n\n").slice(0, 6000),
+    detectedHexColors,
+    logoCandidates,
+  };
+}
+
 export class CloudflareBrowserRunAdapter implements BrowserRunPort {
   private get cfBaseUrl(): string {
     const env = getEnv();
@@ -329,7 +476,7 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
       throw new ProviderError({
         category: "TRANSIENT",
         code: "CRAWL_BLOCKED_NO_FIRECRAWL_KEY",
-        message: "Cloudflare /crawl failed and FIRECRAWL_API_KEY fallback is not configured",
+        message: "Cloudflare /snapshot failed and FIRECRAWL_API_KEY fallback is not configured",
         retryable: false,
       });
     }
@@ -375,39 +522,67 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
 
     return withTimeoutAndRetry(
       async (signal) => {
-        const [shotRes, markdownRes] = await Promise.all([
-          fetch(`${this.cfBaseUrl}/screenshot`, {
-            method: "POST",
-            headers: this.cfHeaders,
-            body: JSON.stringify({
-              url,
-              viewport: { width: 1440, height: 900, deviceScaleFactor: 1 },
-            }),
-            signal,
+        // Use single-call /snapshot to fetch BOTH rendered HTML and screenshot in one browser session,
+        // avoiding Cloudflare Free-tier burst 429 rate limits caused by parallel /screenshot + /markdown calls.
+        const snapshotRes = await fetch(`${this.cfBaseUrl}/snapshot`, {
+          method: "POST",
+          headers: this.cfHeaders,
+          body: JSON.stringify({
+            url,
+            viewport: { width: 1440, height: 900, deviceScaleFactor: 1 },
+            gotoOptions: { waitUntil: "networkidle2" },
           }),
-          fetch(`${this.cfBaseUrl}/markdown`, {
-            method: "POST",
-            headers: this.cfHeaders,
-            body: JSON.stringify({ url }),
-            signal,
-          }),
-        ]);
+          signal,
+        });
+
+        if (snapshotRes.ok) {
+          const snapPayload = (await snapshotRes.json()) as {
+            result?: { content?: string; screenshot?: string };
+          };
+          const html = snapPayload.result?.content ?? "";
+          const screenshotB64 = snapPayload.result?.screenshot ?? "";
+          const screenshotPng =
+            screenshotB64.length > 0
+              ? Buffer.from(screenshotB64, "base64")
+              : emptyPng;
+          const summary = extractHtmlDomSummary(html, url);
+
+          return {
+            pages: [{ url, markdown: summary.readableText }].slice(0, maxPages),
+            screenshotPng,
+            domAssets: {
+              title: summary.title,
+              description: summary.description,
+              detectedFonts: ["Instrument Serif", "Inter"],
+              detectedHexColors: summary.detectedHexColors,
+              logoCandidates: summary.logoCandidates,
+            },
+          };
+        }
+
+        // Fallback to single-call /markdown if /snapshot returned an error
+        const markdownRes = await fetch(`${this.cfBaseUrl}/markdown`, {
+          method: "POST",
+          headers: this.cfHeaders,
+          body: JSON.stringify({ url }),
+          signal,
+        });
 
         if (!markdownRes.ok) {
           throw classifyHttpStatus(markdownRes.status, "cloudflare_crawl");
         }
 
-        const screenshotPng = shotRes.ok
-          ? Buffer.from(await shotRes.arrayBuffer())
-          : emptyPng;
         const mdPayload = (await markdownRes.json()) as { result?: string };
         const markdown = mdPayload.result ?? "";
+        const titleFromMd = markdown.match(/title:\s*"([^"]+)"/i)?.[1];
+        const descFromMd = markdown.match(/description:\s*"([^"]+)"/i)?.[1];
 
         return {
           pages: [{ url, markdown }].slice(0, maxPages),
-          screenshotPng,
+          screenshotPng: emptyPng,
           domAssets: {
-            title: new URL(url).hostname,
+            title: titleFromMd ?? new URL(url).hostname,
+            description: descFromMd,
             detectedFonts: ["Instrument Serif", "Inter"],
             detectedHexColors: ["#134E8E", "#F7F6F2", "#121210"],
             logoCandidates: [],

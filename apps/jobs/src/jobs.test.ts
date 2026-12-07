@@ -22,6 +22,9 @@ describe("@brandtopost/jobs (Inngest v4 catalog)", () => {
   it("registers all 7 shared concurrency queues and all 20 Inngest functions/crons across Phase 1–6", () => {
     expect(inngest.id).toBe("brandtopost");
     expect(Object.keys(ALL_JOB_QUEUES)).toHaveLength(7);
+    for (const queue of Object.values(ALL_JOB_QUEUES)) {
+      expect(queue.concurrency.limit).toBeLessThanOrEqual(5);
+    }
     expect(ALL_JOB_QUEUES.apifyQueue.concurrency).toEqual({
       scope: "env",
       key: '"apify"',

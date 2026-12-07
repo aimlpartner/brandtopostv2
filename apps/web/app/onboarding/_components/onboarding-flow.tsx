@@ -17,6 +17,7 @@ import {
   completeOnboardingAction,
   connectLinkedInOneClickAction,
   finalizeBrainAndGenerateStarterAction,
+  getOnboardingStatusAction,
   retryStarterVisualAction,
   saveBrandScopeAction,
   saveKickoffStoryAction,
@@ -129,22 +130,82 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
     }
   }, [state.onboardingStep]);
 
+  const hasRunningBackgroundJob =
+    state.siteCrawlStatus === "running" ||
+    state.linkedinScanStatus === "running" ||
+    state.starterPostsStatus === "running" ||
+    state.clonedStyles.some((s) => s.status === "analyzing");
+
+  // Serverless-safe Postgres refresh while any background Inngest job is running
+  useEffect(() => {
+    if (!hasRunningBackgroundJob) return;
+    let cancelled = false;
+
+    const poll = async () => {
+      try {
+        const fresh = await getOnboardingStatusAction();
+        if (cancelled) return;
+        setState((prev) => ({
+          ...prev,
+          linkedinScanStatus: fresh.linkedinScanStatus,
+          analyzedPostsCount: fresh.analyzedPostsCount,
+          siteCrawlStatus: fresh.siteCrawlStatus,
+          primaryHex:
+            fresh.siteCrawlStatus === "ready" ? fresh.primaryHex : prev.primaryHex,
+          extractedOfferSummary:
+            fresh.extractedOfferSummary || prev.extractedOfferSummary,
+          crawledPagesCount: fresh.crawledPagesCount,
+          clonedStyles: fresh.clonedStyles,
+          starterPostsStatus: fresh.starterPostsStatus,
+          starterPosts:
+            fresh.starterPosts.length > 0
+              ? fresh.starterPosts
+              : prev.starterPosts,
+        }));
+      } catch {
+        // Ignore transient network errors while polling
+      }
+    };
+
+    const intervalId = setInterval(() => {
+      void poll();
+    }, 2500);
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+    };
+  }, [hasRunningBackgroundJob]);
+
   // Smooth background progress bar when user is on Steps 5-6
   useEffect(() => {
     if (state.onboardingStep < 5 || state.onboardingStep > 6) return;
-    if (
+    const activeCrawlDone =
+      !state.hasCompanyBrand ||
       state.siteCrawlStatus === "ready" ||
-      state.linkedinScanStatus === "ready"
-    ) {
+      state.siteCrawlStatus === "skipped";
+    const activeLiDone =
+      !state.linkedinAccount ||
+      state.linkedinScanStatus === "ready" ||
+      state.linkedinScanStatus === "skipped";
+
+    if (activeCrawlDone && activeLiDone) {
       setTickerPct(100);
       return;
     }
+    if (
+      state.siteCrawlStatus === "failed" &&
+      state.linkedinScanStatus !== "running"
+    ) {
+      return;
+    }
     const timer = setInterval(() => {
-      setTickerPct((prev) => (prev < 92 ? prev + 14 : 100));
-    }, 1200);
+      setTickerPct((prev) => (prev < 92 ? Math.min(92, prev + 10) : 92));
+    }, 1500);
     return () => clearInterval(timer);
   }, [
     state.onboardingStep,
+    state.hasCompanyBrand,
+    state.linkedinAccount,
     state.siteCrawlStatus,
     state.linkedinScanStatus,
   ]);
@@ -202,15 +263,19 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
               <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface/90 border border-rule/80 text-[11px] text-ink-soft">
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
-                    tickerPct >= 100
-                      ? "bg-emerald-600"
-                      : "bg-cobalt animate-pulse"
+                    state.siteCrawlStatus === "failed"
+                      ? "bg-amber-500"
+                      : tickerPct >= 100
+                        ? "bg-emerald-600"
+                        : "bg-cobalt animate-pulse"
                   }`}
                 />
                 <span>
-                  {tickerPct >= 100
-                    ? "Brand synced"
-                    : `Syncing ${state.hasCompanyBrand ? domain : "profile"} · ${tickerPct}%`}
+                  {state.siteCrawlStatus === "failed"
+                    ? "Site sync skipped · editable in Brain"
+                    : tickerPct >= 100
+                      ? "Brand synced"
+                      : `Syncing ${state.hasCompanyBrand ? domain : "profile"} · ${tickerPct}%`}
                 </span>
               </span>
             ) : null}

@@ -12,17 +12,28 @@ export interface InngestQueueDescriptor {
   readonly concurrency: InngestQueueConcurrency;
 }
 
+const parsedPlanCap = Number.parseInt(
+  process.env.INNGEST_MAX_CONCURRENCY ?? "",
+  10
+);
+const INNGEST_PLAN_CONCURRENCY_CAP =
+  Number.isFinite(parsedPlanCap) && parsedPlanCap >= 1 ? parsedPlanCap : 5;
+
 function defineInngestQueue(config: {
   name: string;
   concurrencyLimit: number;
 }): InngestQueueDescriptor {
+  const effectiveLimit = Math.min(
+    config.concurrencyLimit,
+    INNGEST_PLAN_CONCURRENCY_CAP
+  );
   return {
     name: config.name,
-    concurrencyLimit: config.concurrencyLimit,
+    concurrencyLimit: effectiveLimit,
     concurrency: {
       scope: "env",
       key: JSON.stringify(config.name),
-      limit: config.concurrencyLimit,
+      limit: effectiveLimit,
     },
   };
 }

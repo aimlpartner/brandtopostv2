@@ -190,8 +190,13 @@ export async function saveBrandScopeAction(
         : "https://brandtopost.com";
 
       const nextState = updateOnboardingState(user.workspaceId, (draft) => {
+        const urlChanged =
+          draft.websiteUrl.trim().toLowerCase() !== normalizedUrl.toLowerCase();
         draft.hasCompanyBrand = input.hasCompanyBrand;
         draft.websiteUrl = normalizedUrl;
+        if (input.hasCompanyBrand && (urlChanged || draft.siteCrawlStatus !== "ready")) {
+          draft.extractedOfferSummary = "";
+        }
         draft.siteCrawlStatus = input.hasCompanyBrand ? "running" : "skipped";
         draft.onboardingStep = 5;
       });
@@ -206,7 +211,7 @@ export async function saveBrandScopeAction(
             correlationId: getCorrelationId(),
           },
           {
-            idempotencyKey: `onboarding_crawl:${user.workspaceId}:${normalizedUrl}`,
+            idempotencyKey: `onboarding_crawl:${user.workspaceId}:${normalizedUrl}:v${nextState.version}`,
           }
         );
       }
@@ -462,26 +467,39 @@ const UpdateBrainSynthesisSchema = z.object({
   voiceTakeOverride: z.string().max(600).optional(),
 });
 
+export async function getOnboardingStatusAction(): Promise<OnboardingWorkspaceState> {
+  const user = await requireAuthenticatedUser();
+  return getOrCreateOnboardingState({
+    workspaceId: user.workspaceId,
+    ownerUserId: user.userId,
+    fullName: user.fullName,
+  });
+}
+
 export async function updateBrainSynthesisAction(
   rawInput: z.input<typeof UpdateBrainSynthesisSchema>
 ): Promise<OnboardingWorkspaceState> {
   const input = UpdateBrainSynthesisSchema.parse(rawInput);
   const user = await requireAuthenticatedUser();
 
-  return updateOnboardingState(user.workspaceId, (draft) => {
-    if (input.primaryHex) draft.primaryHex = input.primaryHex;
-    if (input.visualTheme) draft.visualTheme = input.visualTheme;
-    if (input.selectedVoiceId) draft.selectedVoiceId = input.selectedVoiceId;
-    if (input.extractedOfferSummary !== undefined) {
-      draft.extractedOfferSummary = input.extractedOfferSummary;
-    }
-    if (input.roleVibeOverride !== undefined) {
-      draft.roleVibeOverride = input.roleVibeOverride;
-    }
-    if (input.voiceTakeOverride !== undefined) {
-      draft.voiceTakeOverride = input.voiceTakeOverride;
-    }
-  });
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () =>
+      updateOnboardingState(user.workspaceId, (draft) => {
+        if (input.primaryHex) draft.primaryHex = input.primaryHex;
+        if (input.visualTheme) draft.visualTheme = input.visualTheme;
+        if (input.selectedVoiceId) draft.selectedVoiceId = input.selectedVoiceId;
+        if (input.extractedOfferSummary !== undefined) {
+          draft.extractedOfferSummary = input.extractedOfferSummary;
+        }
+        if (input.roleVibeOverride !== undefined) {
+          draft.roleVibeOverride = input.roleVibeOverride;
+        }
+        if (input.voiceTakeOverride !== undefined) {
+          draft.voiceTakeOverride = input.voiceTakeOverride;
+        }
+      })
+  );
 }
 
 export async function finalizeBrainAndGenerateStarterAction(
