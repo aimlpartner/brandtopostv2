@@ -1,3 +1,4 @@
+import { getEnv } from "@brandtopost/config";
 import { getOrCreateOnboardingState } from "@brandtopost/db";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
@@ -15,8 +16,9 @@ async function OnboardingLoader() {
     ownerUserId: user.userId,
     fullName: user.fullName,
   });
+  const isLiveMode = getEnv().PROVIDERS_MODE === "live";
 
-  return <OnboardingFlow initialState={initialState} />;
+  return <OnboardingFlow initialState={initialState} isLiveMode={isLiveMode} />;
 }
 
 export default function OnboardingPage() {

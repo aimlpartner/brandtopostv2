@@ -13,17 +13,6 @@ import {
 import type { OnboardingWorkspaceState } from "@brandtopost/db";
 import { useEffect, useMemo, useState, useTransition } from "react";
 
-const HEX_SWATCHES = ["#134E8E", "#1B4332", "#9A3412", "#18181B"] as const;
-
-const THEME_OPTIONS: ReadonlyArray<{
-  value: VisualThemeMood;
-  shortLabel: string;
-}> = [
-  { value: "Bold Brand Color", shortLabel: "Brand Color" },
-  { value: "Light Editorial Paper", shortLabel: "Light Paper" },
-  { value: "Dark Minimal Obsidian", shortLabel: "Dark Obsidian" },
-];
-
 type ExpandedRow = "tone" | "brand" | "story" | null;
 
 function CreatorVoiceAvatar({
@@ -58,8 +47,16 @@ function CreatorVoiceAvatar({
 
 export interface Step7BrandBrainProps {
   state: OnboardingWorkspaceState;
+  isLiveMode?: boolean;
   onPatchSynthesis: (patch: {
+    brandName?: string;
+    logoUrl?: string;
     primaryHex?: string;
+    secondaryHex?: string;
+    paperHex?: string;
+    inkHex?: string;
+    displayFont?: string;
+    bodyFont?: string;
     visualTheme?: VisualThemeMood;
     selectedVoiceId?: string;
     extractedOfferSummary?: string;
@@ -73,6 +70,7 @@ export interface Step7BrandBrainProps {
 
 export function Step7BrandBrain({
   state,
+  isLiveMode = false,
   onPatchSynthesis,
   onCloneCreatorUrl,
   onBack,
@@ -84,6 +82,17 @@ export function Step7BrandBrain({
       ? state.customRoleLabel || "Independent Creator"
       : cfg.label;
   const domain = cleanDomainFromUrl(state.websiteUrl, cfg.sitePlaceholder);
+  const strippedHost = domain.replace(
+    /^(?:www|uat|staging|stage|dev|app|beta)\./i,
+    ""
+  );
+  const derivedBrandName =
+    state.brandName?.trim() ||
+    (strippedHost
+      ? (strippedHost.split(".")[0] ?? "Brand").replace(/^./, (c) =>
+          c.toUpperCase()
+        )
+      : "Brand");
 
   const defaultRoleVibe = `${displayRole} · ${
     state.selectedVibes.length > 0
@@ -93,17 +102,28 @@ export function Step7BrandBrain({
 
   const defaultOffer = state.hasCompanyBrand
     ? state.extractedOfferSummary ||
-      `Pulled from ${domain}: helping ${cfg.label.toLowerCase()} buyers get results with authentic operator voice.`
+      (isLiveMode
+        ? ""
+        : `Pulled from ${domain}: helping ${cfg.label.toLowerCase()} buyers get results with authentic operator voice.`)
     : state.selectedGoals.join(" · ") || (cfg.goalsPersonal[0] ?? "");
 
-  const defaultVoiceTake = `${state.spokenAnswer1 || cfg.interview.a1} → ${
-    state.spokenAnswer2 || cfg.interview.a2
-  }`;
+  const defaultVoiceTake = [state.spokenAnswer1, state.spokenAnswer2]
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join(" → ");
 
   const [expandedRow, setExpandedRow] = useState<ExpandedRow>(null);
   const [voicePanelMode, setVoicePanelMode] = useState<"own" | "creator">(
     state.selectedVoiceId === "own" ? "own" : "creator"
   );
+  const [brandNameDraft, setBrandNameDraft] = useState(derivedBrandName);
+  const [displayFontDraft, setDisplayFontDraft] = useState(
+    state.displayFont || "Instrument Serif"
+  );
+  const [bodyFontDraft, setBodyFontDraft] = useState(
+    state.bodyFont || "Inter"
+  );
+  const [logoImgFailed, setLogoImgFailed] = useState(false);
   const [roleVibeDraft, setRoleVibeDraft] = useState(
     state.roleVibeOverride || defaultRoleVibe
   );
@@ -113,12 +133,29 @@ export function Step7BrandBrain({
     state.voiceTakeOverride || defaultVoiceTake
   );
 
-  // Sync newly extracted crawl offer summary into the Brand Brain card when the background job completes
+  // Sync newly extracted crawl offer summary & brand kit into the Brand Brain card when the background job completes
   useEffect(() => {
     if (!offerEditedByUser && state.extractedOfferSummary) {
       setOfferDraft(state.extractedOfferSummary);
     }
-  }, [offerEditedByUser, state.extractedOfferSummary]);
+    if (state.brandName) {
+      setBrandNameDraft(state.brandName);
+    }
+    if (state.displayFont) {
+      setDisplayFontDraft(state.displayFont);
+    }
+    if (state.bodyFont) {
+      setBodyFontDraft(state.bodyFont);
+    }
+    setLogoImgFailed(false);
+  }, [
+    offerEditedByUser,
+    state.extractedOfferSummary,
+    state.brandName,
+    state.displayFont,
+    state.bodyFont,
+    state.logoUrl,
+  ]);
 
   const [voiceTab, setVoiceTab] = useState<
     "icp_creators" | "all_creators" | "archetypes"
@@ -240,9 +277,39 @@ export function Step7BrandBrain({
     });
   }
 
-  const activeThemeShort =
-    THEME_OPTIONS.find((t) => t.value === state.visualTheme)?.shortLabel ??
-    "Brand Color";
+  function handleLogoUpload(file: File | null) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setLogoImgFailed(false);
+        void onPatchSynthesis({ logoUrl: reader.result });
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
+  const brandPaletteDots = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          [
+            state.primaryHex,
+            state.secondaryHex,
+            state.paperHex,
+            state.inkHex,
+            ...(state.paletteHexes ?? []),
+          ].filter((x): x is string => Boolean(x))
+        )
+      ).slice(0, 5),
+    [
+      state.primaryHex,
+      state.secondaryHex,
+      state.paperHex,
+      state.inkHex,
+      state.paletteHexes,
+    ]
+  );
 
   const quickPreviewCreators = icpCreators.slice(0, 3);
 
@@ -337,44 +404,66 @@ export function Step7BrandBrain({
             <div className="flex items-start justify-between gap-4">
               <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4 min-w-0 flex-1">
                 <span className="text-xs font-medium text-muted sm:w-28 shrink-0">
-                  Brand &amp; Visuals
+                  Brand Kit
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="w-5 h-5 rounded-md text-paper font-serif text-[11px] font-semibold inline-flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: state.primaryHex }}
-                    >
-                      {state.hasCompanyBrand
-                        ? domain.charAt(0).toUpperCase()
-                        : "M"}
-                    </span>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {state.logoUrl && !logoImgFailed ? (
+                      <img
+                        src={state.logoUrl}
+                        alt={derivedBrandName}
+                        onError={() => setLogoImgFailed(true)}
+                        className="w-6 h-6 rounded-md object-contain bg-surface border border-rule shrink-0"
+                      />
+                    ) : (
+                      <span
+                        className="w-6 h-6 rounded-md text-paper font-serif text-[11px] font-semibold inline-flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: state.primaryHex }}
+                      >
+                        {derivedBrandName.slice(0, 2).toUpperCase()}
+                      </span>
+                    )}
                     <span className="text-xs sm:text-[13px] font-semibold text-ink truncate">
-                      {state.hasCompanyBrand ? domain : "Personal Brand"}
+                      {state.hasCompanyBrand ? derivedBrandName : "Personal Brand"}
                     </span>
-                    <span className="text-muted text-xs">·</span>
-                    <span className="text-xs text-ink-soft shrink-0">
-                      {activeThemeShort}
-                    </span>
+                    {state.hasCompanyBrand && domain ? (
+                      <span className="text-[11px] text-muted truncate">
+                        {domain}
+                      </span>
+                    ) : null}
+                    {displayFontDraft ? (
+                      <span className="text-[11px] text-ink-soft hidden sm:inline shrink-0">
+                        · {displayFontDraft} / {bodyFontDraft}
+                      </span>
+                    ) : null}
                     {state.hasCompanyBrand &&
                     state.siteCrawlStatus === "running" ? (
                       <span className="inline-flex items-center gap-1 text-[10px] font-medium text-cobalt bg-cobalt/10 px-2 py-0.5 rounded-full shrink-0">
                         <span className="w-1.5 h-1.5 rounded-full bg-cobalt animate-pulse" />
-                        Crawling…
+                        Scanning site…
                       </span>
                     ) : null}
                   </div>
-                  <div className="text-xs text-muted line-clamp-2 leading-relaxed mt-0.5">
-                    {offerDraft}
+                  <div className="text-xs text-muted line-clamp-2 leading-relaxed mt-1">
+                    {offerDraft ||
+                      (state.siteCrawlStatus === "running"
+                        ? "Scanning your website for positioning, colors, fonts & logo…"
+                        : "Click Edit to add your positioning summary & brand kit.")}
                   </div>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2.5 shrink-0">
-                <span
-                  className="w-3.5 h-3.5 rounded-full border border-black/10"
-                  style={{ backgroundColor: state.primaryHex }}
-                />
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="hidden sm:flex items-center gap-1">
+                  {brandPaletteDots.slice(0, 4).map((hex) => (
+                    <span
+                      key={hex}
+                      title={hex}
+                      className="w-3 h-3 rounded-full border border-black/15"
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
                 <button
                   type="button"
                   onClick={() => toggleRow("brand")}
@@ -387,56 +476,133 @@ export function Step7BrandBrain({
 
             {expandedRow === "brand" ? (
               <div className="mt-3 pt-3 border-t border-rule/60 sm:pl-32 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="text-[11px] font-medium text-muted mb-1">
-                      Accent Color ({state.primaryHex})
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {HEX_SWATCHES.map((hex) => (
-                        <button
-                          key={hex}
-                          type="button"
-                          aria-label={`Select color ${hex}`}
-                          onClick={() =>
-                            void onPatchSynthesis({ primaryHex: hex })
-                          }
-                          className={`w-5 h-5 rounded-full cursor-pointer transition-transform ${
-                            state.primaryHex.toUpperCase() === hex.toUpperCase()
-                              ? "ring-2 ring-offset-2 ring-ink scale-105"
-                              : "opacity-80 hover:opacity-100"
-                          }`}
-                          style={{ backgroundColor: hex }}
-                        />
-                      ))}
-                    </div>
+                {/* Brand Name + Logo Upload */}
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-2.5">
+                    {state.logoUrl && !logoImgFailed ? (
+                      <img
+                        src={state.logoUrl}
+                        alt={brandNameDraft}
+                        onError={() => setLogoImgFailed(true)}
+                        className="w-9 h-9 rounded-lg object-contain bg-surface border border-rule"
+                      />
+                    ) : (
+                      <span
+                        className="w-9 h-9 rounded-lg text-paper font-serif text-sm font-semibold inline-flex items-center justify-center"
+                        style={{ backgroundColor: state.primaryHex }}
+                      >
+                        {brandNameDraft.slice(0, 2).toUpperCase()}
+                      </span>
+                    )}
+                    <label className="px-2.5 py-1.5 rounded-lg border border-rule bg-paper hover:border-ink text-[11px] font-medium text-ink cursor-pointer transition-colors">
+                      Upload logo
+                      <input
+                        type="file"
+                        accept="image/svg+xml,image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        onChange={(e) =>
+                          handleLogoUpload(e.target.files?.[0] ?? null)
+                        }
+                      />
+                    </label>
                   </div>
 
+                  <div className="flex-1 min-w-[160px]">
+                    <label className="block text-[10px] font-medium text-muted mb-0.5">
+                      Brand Name
+                    </label>
+                    <input
+                      type="text"
+                      value={brandNameDraft}
+                      onChange={(e) => setBrandNameDraft(e.target.value)}
+                      onBlur={(e) =>
+                        void onPatchSynthesis({ brandName: e.target.value })
+                      }
+                      className="clean-input w-full rounded-lg px-2.5 py-1 text-xs text-ink"
+                    />
+                  </div>
+                </div>
+
+                {/* Extracted Palette */}
+                <div>
+                  <div className="text-[11px] font-medium text-muted mb-1.5">
+                    Brand Color Palette
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {[
+                      {
+                        label: "Primary",
+                        val: state.primaryHex,
+                        key: "primaryHex" as const,
+                      },
+                      {
+                        label: "Accent",
+                        val: state.secondaryHex || state.primaryHex,
+                        key: "secondaryHex" as const,
+                      },
+                      {
+                        label: "Surface",
+                        val: state.paperHex || "#F7F6F2",
+                        key: "paperHex" as const,
+                      },
+                      {
+                        label: "Ink",
+                        val: state.inkHex || "#121210",
+                        key: "inkHex" as const,
+                      },
+                    ].map((swatch) => (
+                      <label
+                        key={swatch.key}
+                        className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-rule bg-paper text-[11px] cursor-pointer hover:border-ink/50"
+                      >
+                        <input
+                          type="color"
+                          value={swatch.val}
+                          onChange={(e) =>
+                            void onPatchSynthesis({
+                              [swatch.key]: e.target.value.toUpperCase(),
+                            })
+                          }
+                          className="w-4 h-4 rounded border-0 p-0 bg-transparent cursor-pointer"
+                        />
+                        <span className="text-muted">{swatch.label}</span>
+                        <span className="font-mono text-[10px] text-ink">
+                          {swatch.val}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Extracted Typography */}
+                <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <div className="text-[11px] font-medium text-muted mb-1">
-                      Default Backdrop
-                    </div>
-                    <div className="inline-flex flex-wrap gap-1 bg-paper p-1 rounded-xl border border-rule">
-                      {THEME_OPTIONS.map((opt) => {
-                        const active = state.visualTheme === opt.value;
-                        return (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            onClick={() =>
-                              void onPatchSynthesis({ visualTheme: opt.value })
-                            }
-                            className={`px-2.5 py-1 text-[11px] font-medium rounded-lg transition-colors cursor-pointer ${
-                              active
-                                ? "bg-white text-ink shadow-xs"
-                                : "text-muted hover:text-ink"
-                            }`}
-                          >
-                            {opt.shortLabel}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <label className="block text-[10px] font-medium text-muted mb-0.5">
+                      Display Font
+                    </label>
+                    <input
+                      type="text"
+                      value={displayFontDraft}
+                      onChange={(e) => setDisplayFontDraft(e.target.value)}
+                      onBlur={(e) =>
+                        void onPatchSynthesis({ displayFont: e.target.value })
+                      }
+                      className="clean-input w-full rounded-lg px-2.5 py-1 text-xs text-ink"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-medium text-muted mb-0.5">
+                      Body Font
+                    </label>
+                    <input
+                      type="text"
+                      value={bodyFontDraft}
+                      onChange={(e) => setBodyFontDraft(e.target.value)}
+                      onBlur={(e) =>
+                        void onPatchSynthesis({ bodyFont: e.target.value })
+                      }
+                      className="clean-input w-full rounded-lg px-2.5 py-1 text-xs text-ink"
+                    />
                   </div>
                 </div>
 
@@ -446,8 +612,8 @@ export function Step7BrandBrain({
                       ? "Offer & Positioning"
                       : "Primary Brand Focus"}
                   </label>
-                  <input
-                    type="text"
+                  <textarea
+                    rows={3}
                     value={offerDraft}
                     onChange={(e) => {
                       setOfferEditedByUser(true);
@@ -458,7 +624,8 @@ export function Step7BrandBrain({
                         extractedOfferSummary: e.target.value,
                       })
                     }
-                    className="clean-input w-full rounded-xl px-3 py-1.5 text-xs text-ink"
+                    placeholder="What your company builds, who it serves, and why buyers trust it…"
+                    className="clean-input w-full rounded-xl px-3 py-2 text-xs text-ink leading-relaxed resize-none"
                   />
                 </div>
               </div>
@@ -472,9 +639,17 @@ export function Step7BrandBrain({
                 <span className="text-xs font-medium text-muted sm:w-28 shrink-0">
                   Core Story
                 </span>
-                <p className="text-xs text-ink-soft leading-relaxed line-clamp-2 italic min-w-0 flex-1">
-                  {storyDraft}
-                </p>
+                {storyDraft.trim() ? (
+                  <p className="text-xs text-ink-soft leading-relaxed line-clamp-2 italic min-w-0 flex-1">
+                    {storyDraft}
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted leading-relaxed min-w-0 flex-1">
+                    No personal story added yet — click Edit to add a contrarian
+                    take or proof point, or we’ll write posts directly from your
+                    site &amp; positioning.
+                  </p>
+                )}
               </div>
 
               <button
@@ -495,6 +670,7 @@ export function Step7BrandBrain({
                   onBlur={(e) =>
                     void onPatchSynthesis({ voiceTakeOverride: e.target.value })
                   }
+                  placeholder="Optional: paste a real conviction, customer story, or proof point…"
                   className="clean-input w-full rounded-xl px-3 py-2 text-xs text-ink leading-relaxed resize-none"
                 />
               </div>

@@ -82,12 +82,13 @@ export class BundleSocialPublisherAdapter implements SocialPublisherPort {
           teamId = createdTeam.id;
         }
 
-        // 2. Append teamId to redirectUri so our callback knows which team completed OAuth
+        // 2. Append teamId to redirectUri and call POST /api/v1/social-account/connect
+        //    for direct LinkedIn OAuth (skipping the hosted bundle.social portal intermediate page).
         const sep = input.redirectUri.includes("?") ? "&" : "?";
         const redirectWithTeam = `${input.redirectUri}${sep}teamId=${encodeURIComponent(teamId)}`;
 
-        const portalRes = await fetch(
-          "https://api.bundle.social/api/v1/social-account/create-portal-link",
+        const connectRes = await fetch(
+          "https://api.bundle.social/api/v1/social-account/connect",
           {
             method: "POST",
             headers: {
@@ -95,32 +96,28 @@ export class BundleSocialPublisherAdapter implements SocialPublisherPort {
               "x-api-key": apiKey,
             },
             body: JSON.stringify({
+              type: "LINKEDIN",
               teamId,
-              socialAccountTypes: ["LINKEDIN"],
               redirectUrl: redirectWithTeam,
-              userName: "BrandToPost",
-              language: "en",
-              hidePoweredBy: true,
-              expiresIn: 30,
             }),
             signal,
           }
         );
-        if (!portalRes.ok) {
-          const errBody = await portalRes.text().catch(() => "");
+        if (!connectRes.ok) {
+          const errBody = await connectRes.text().catch(() => "");
           throw new ProviderError({
-            category: portalRes.status === 401 || portalRes.status === 403 ? "USER_ACTION_REQUIRED" : "PERMANENT",
-            code: "BUNDLE_SOCIAL_PORTAL_LINK_FAILED",
-            message: `bundle.social create-portal-link failed (${portalRes.status}): ${errBody.slice(0, 200)}`,
-            retryable: portalRes.status >= 500,
+            category: connectRes.status === 401 || connectRes.status === 403 ? "USER_ACTION_REQUIRED" : "PERMANENT",
+            code: "BUNDLE_SOCIAL_CONNECT_URL_FAILED",
+            message: `bundle.social POST /social-account/connect failed (${connectRes.status}): ${errBody.slice(0, 200)}`,
+            retryable: connectRes.status >= 500,
           });
         }
-        const json = (await portalRes.json()) as { url?: string };
+        const json = (await connectRes.json()) as { url?: string };
         if (!json.url) {
           throw new ProviderError({
             category: "PERMANENT",
             code: "BUNDLE_SOCIAL_INVALID_AUTH_RESPONSE",
-            message: "bundle.social create-portal-link did not return url",
+            message: "bundle.social social-account/connect did not return url",
             retryable: false,
           });
         }
@@ -158,6 +155,13 @@ export class BundleSocialPublisherAdapter implements SocialPublisherPort {
             displayName?: string;
             avatarUrl?: string;
             bio?: string;
+            channels?: Array<{
+              id?: string;
+              name?: string;
+              username?: string;
+              avatarUrl?: string;
+              type?: string;
+            }>;
           }>;
         };
         const li = raw.socialAccounts?.find(
@@ -171,18 +175,67 @@ export class BundleSocialPublisherAdapter implements SocialPublisherPort {
             retryable: false,
           });
         }
+
+        let resolvedChannelId = li.channelId;
+        let preferredChannel:
+          | {
+              id?: string;
+              name?: string;
+              username?: string;
+              avatarUrl?: string;
+              type?: string;
+            }
+          | undefined;
+
+        if (!resolvedChannelId && Array.isArray(li.channels) && li.channels.length > 0) {
+          preferredChannel =
+            li.channels.find(
+              (c) =>
+                Boolean(c.id) &&
+                !/org|company|organization|page/i.test(
+                  `${c.type ?? ""} ${c.id ?? ""}`
+                )
+            ) ?? li.channels[0];
+          if (preferredChannel?.id) {
+            resolvedChannelId = preferredChannel.id;
+            await fetch(
+              "https://api.bundle.social/api/v1/social-account/set-channel",
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  "x-api-key": this.credentials.apiKey,
+                },
+                body: JSON.stringify({
+                  type: "LINKEDIN",
+                  teamId: input.externalTeamId,
+                  channelId: preferredChannel.id,
+                }),
+                signal,
+              }
+            ).catch(() => undefined);
+          }
+        }
+
+        const rawAvatar =
+          li.avatarUrl?.trim() || preferredChannel?.avatarUrl?.trim() || "";
         const validAvatar =
-          li.avatarUrl && /^https?:\/\//i.test(li.avatarUrl)
-            ? li.avatarUrl
-            : undefined;
-        const rawUsername = (li.username ?? "").trim();
+          rawAvatar && /^https?:\/\//i.test(rawAvatar) ? rawAvatar : undefined;
+        const rawUsername = (
+          li.username ??
+          preferredChannel?.username ??
+          ""
+        ).trim();
         const derivedSlug = rawUsername.replace(/^@/, "");
+        const resolvedDisplayName =
+          (li.displayName ?? preferredChannel?.name ?? "").trim() ||
+          "LinkedIn Member";
         return ConnectedLinkedInAccountSchema.parse({
           externalTeamId: input.externalTeamId,
           externalAccountId: li.id,
-          linkedinUrn: li.externalId ?? li.channelId,
+          linkedinUrn: li.externalId ?? resolvedChannelId,
           linkedinSlug: derivedSlug,
-          displayName: (li.displayName ?? "").trim() || "LinkedIn Member",
+          displayName: resolvedDisplayName,
           headline: li.bio?.trim() || undefined,
           avatarUrl: validAvatar,
         });
@@ -347,10 +400,24 @@ function extractMetaContent(html: string, names: string[]): string | undefined {
   return undefined;
 }
 
+function extractGoogleFontFamilies(href: string): string[] {
+  const decoded = href.replace(/&amp;/gi, "&");
+  try {
+    const parsed = new URL(decoded, "https://fonts.googleapis.com");
+    const families = parsed.searchParams.getAll("family");
+    return families
+      .map((raw) => raw.split(":")[0]?.replace(/\+/g, " ").trim() ?? "")
+      .filter((name) => name.length > 0 && name.length < 60);
+  } catch {
+    return [];
+  }
+}
+
 function extractHtmlDomSummary(html: string, pageUrl: string): {
   title: string;
   description?: string;
   readableText: string;
+  detectedFonts: string[];
   detectedHexColors: string[];
   logoCandidates: Array<{
     url: string;
@@ -377,6 +444,26 @@ function extractHtmlDomSummary(html: string, pageUrl: string): {
     "twitter:description",
   ]);
 
+  const fontSet = new Set<string>();
+  const fontLinks =
+    html.match(/<link\b[^>]*fonts\.googleapis\.com[^>]*>/gi) ?? [];
+  for (const tag of fontLinks) {
+    const hrefMatch = tag.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+    if (!hrefMatch?.[1]) continue;
+    for (const fam of extractGoogleFontFamilies(hrefMatch[1])) {
+      fontSet.add(fam);
+    }
+  }
+  const fontFaceMatches =
+    html.matchAll(/@font-face\s*\{[^}]*font-family\s*:\s*["']?([^;"'\n}]+)/gi) ?? [];
+  for (const m of fontFaceMatches) {
+    const fam = m[1]?.trim();
+    if (fam && fam.length < 60) {
+      fontSet.add(fam);
+    }
+  }
+  const detectedFonts = Array.from(fontSet).slice(0, 6);
+
   const themeColor = extractMetaContent(html, ["theme-color"]);
   const hexSet = new Set<string>();
   if (themeColor && /^#[0-9a-f]{6}$/i.test(themeColor)) {
@@ -387,7 +474,7 @@ function extractHtmlDomSummary(html: string, pageUrl: string): {
     const up = hex.toUpperCase();
     if (up !== "#FFFFFF" && up !== "#000000") {
       hexSet.add(up);
-      if (hexSet.size >= 6) break;
+      if (hexSet.size >= 8) break;
     }
   }
   const detectedHexColors =
@@ -407,8 +494,12 @@ function extractHtmlDomSummary(html: string, pageUrl: string): {
     try {
       const resolved = new URL(rawSrc, pageUrl).toString();
       if (!/^https?:\/\//i.test(resolved) || seenLogoUrls.has(resolved)) return;
-      seenLogoUrls.add(resolved);
       const lower = resolved.toLowerCase();
+      // Skip known partner/client logo showcase strips
+      if (/\/(templates|clients|partners|press|customers)\//i.test(lower)) {
+        return;
+      }
+      seenLogoUrls.add(resolved);
       const format: "svg" | "png" | "webp" | "unknown" = lower.includes(".svg")
         ? "svg"
         : lower.includes(".png")
@@ -426,9 +517,63 @@ function extractHtmlDomSummary(html: string, pageUrl: string): {
     }
   };
 
+  const linkTags = html.match(/<link\b[^>]*>/gi) ?? [];
+  // 1. Prefer SVG favicons (e.g. /favicon.svg)
+  for (const tag of linkTags) {
+    if (logoCandidates.length >= 6) break;
+    if (!/\brel\s*=\s*["'][^"']*icon[^"']*["']/i.test(tag)) continue;
+    const hrefMatch = tag.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+    if (
+      /image\/svg\+xml/i.test(tag) ||
+      (hrefMatch?.[1] && /\.svg(\?|$)/i.test(hrefMatch[1]))
+    ) {
+      pushCandidate(hrefMatch?.[1], `${title} SVG icon`);
+    }
+  }
+
+  // 2. Next prefer apple-touch-icon high-res PNG brand mark
+  for (const tag of linkTags) {
+    if (logoCandidates.length >= 6) break;
+    if (!/\brel\s*=\s*["'][^"']*apple-touch-icon[^"']*["']/i.test(tag)) continue;
+    const hrefMatch = tag.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+    pushCandidate(hrefMatch?.[1], `${title} app icon`);
+  }
+
+  // 3. Header/Nav brand logo <img> tags (non-lazy)
+  const headerNavHtml = (
+    html.match(/<(?:header|nav)\b[\s\S]*?<\/(?:header|nav)>/gi) ?? []
+  ).join(" ");
+  const headerImgs = headerNavHtml.match(/<img\b[^>]*>/gi) ?? [];
+  for (const tag of headerImgs) {
+    if (logoCandidates.length >= 6) break;
+    if (/loading\s*=\s*["']lazy["']/i.test(tag)) continue;
+    const srcMatch = tag.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
+    const altMatch = tag.match(/\balt\s*=\s*["']([^"']*)["']/i);
+    if (
+      /logo|brand|mark/i.test(tag) ||
+      /logo|brand/i.test(srcMatch?.[1] ?? "") ||
+      headerImgs.length <= 2
+    ) {
+      pushCandidate(
+        srcMatch?.[1],
+        altMatch?.[1] ? decodeBasicHtmlEntities(altMatch[1]) : `${title} header logo`
+      );
+    }
+  }
+
+  // 4. Other <link rel="icon"> / shortcut icon
+  for (const tag of linkTags) {
+    if (logoCandidates.length >= 6) break;
+    if (!/\brel\s*=\s*["'][^"']*icon[^"']*["']/i.test(tag)) continue;
+    const hrefMatch = tag.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+    pushCandidate(hrefMatch?.[1], "Site icon");
+  }
+
+  // 5. Remaining non-lazy brand/logo <img> tags on the page
   const imgTags = html.match(/<img\b[^>]*>/gi) ?? [];
   for (const tag of imgTags) {
-    if (logoCandidates.length >= 4) break;
+    if (logoCandidates.length >= 6) break;
+    if (/loading\s*=\s*["']lazy["']/i.test(tag)) continue;
     if (!/logo|brand|mark/i.test(tag)) continue;
     const srcMatch = tag.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
     const altMatch = tag.match(/\balt\s*=\s*["']([^"']*)["']/i);
@@ -436,14 +581,6 @@ function extractHtmlDomSummary(html: string, pageUrl: string): {
       srcMatch?.[1],
       altMatch?.[1] ? decodeBasicHtmlEntities(altMatch[1]) : undefined
     );
-  }
-
-  const linkTags = html.match(/<link\b[^>]*>/gi) ?? [];
-  for (const tag of linkTags) {
-    if (logoCandidates.length >= 6) break;
-    if (!/\brel\s*=\s*["'][^"']*icon[^"']*["']/i.test(tag)) continue;
-    const hrefMatch = tag.match(/\bhref\s*=\s*["']([^"']+)["']/i);
-    pushCandidate(hrefMatch?.[1], "Site icon");
   }
 
   const stripped = html
@@ -464,9 +601,39 @@ function extractHtmlDomSummary(html: string, pageUrl: string): {
     title,
     description,
     readableText: readableParts.join("\n\n").slice(0, 6000),
+    detectedFonts,
     detectedHexColors,
     logoCandidates,
   };
+}
+
+async function fetchDirectHtmlSummary(url: string): Promise<{
+  title: string;
+  description?: string;
+  readableText: string;
+  detectedFonts: string[];
+  detectedHexColors: string[];
+  logoCandidates: Array<{
+    url: string;
+    format: "svg" | "png" | "webp" | "unknown";
+    altText?: string;
+  }>;
+} | null> {
+  try {
+    const res = await fetch(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (compatible; BrandToPostBot/1.0)",
+        Accept: "text/html,application/xhtml+xml",
+      },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    if (!html || html.length < 40) return null;
+    return extractHtmlDomSummary(html, url);
+  } catch {
+    return null;
+  }
 }
 
 export class CloudflareBrowserRunAdapter implements BrowserRunPort {
@@ -580,19 +747,22 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
       throw classifyHttpStatus(res.status, "firecrawl_fallback");
     }
 
-    const body = (await res.json()) as {
-      data?: { markdown?: string; metadata?: { title?: string; description?: string } };
-    };
+    const [body, directSummary] = await Promise.all([
+      res.json() as Promise<{
+        data?: { markdown?: string; metadata?: { title?: string; description?: string } };
+      }>,
+      fetchDirectHtmlSummary(url),
+    ]);
 
     return {
-      pages: [{ url, markdown: body.data?.markdown ?? "" }],
+      pages: [{ url, markdown: body.data?.markdown || directSummary?.readableText || "" }],
       screenshotPng,
       domAssets: {
-        title: body.data?.metadata?.title ?? url,
-        description: body.data?.metadata?.description,
-        detectedFonts: ["Instrument Serif", "Inter"],
-        detectedHexColors: ["#134E8E", "#F7F6F2", "#121210"],
-        logoCandidates: [],
+        title: directSummary?.title ?? body.data?.metadata?.title ?? url,
+        description: directSummary?.description ?? body.data?.metadata?.description,
+        detectedFonts: directSummary?.detectedFonts ?? [],
+        detectedHexColors: directSummary?.detectedHexColors ?? ["#134E8E", "#F7F6F2", "#121210"],
+        logoCandidates: directSummary?.logoCandidates ?? [],
       },
     };
   }
@@ -636,7 +806,7 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
             domAssets: {
               title: summary.title,
               description: summary.description,
-              detectedFonts: ["Instrument Serif", "Inter"],
+              detectedFonts: summary.detectedFonts,
               detectedHexColors: summary.detectedHexColors,
               logoCandidates: summary.logoCandidates,
             },
@@ -644,19 +814,22 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
         }
 
         // Fallback to single-call /markdown if /snapshot returned an error
-        const markdownRes = await fetch(`${this.cfBaseUrl}/markdown`, {
-          method: "POST",
-          headers: this.cfHeaders,
-          body: JSON.stringify({ url }),
-          signal,
-        });
+        const [markdownRes, directSummary] = await Promise.all([
+          fetch(`${this.cfBaseUrl}/markdown`, {
+            method: "POST",
+            headers: this.cfHeaders,
+            body: JSON.stringify({ url }),
+            signal,
+          }),
+          fetchDirectHtmlSummary(url),
+        ]);
 
         if (!markdownRes.ok) {
           throw classifyHttpStatus(markdownRes.status, "cloudflare_crawl");
         }
 
         const mdPayload = (await markdownRes.json()) as { result?: string };
-        const markdown = mdPayload.result ?? "";
+        const markdown = mdPayload.result || directSummary?.readableText || "";
         const titleFromMd = markdown.match(/title:\s*"([^"]+)"/i)?.[1];
         const descFromMd = markdown.match(/description:\s*"([^"]+)"/i)?.[1];
 
@@ -664,11 +837,12 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
           pages: [{ url, markdown }].slice(0, maxPages),
           screenshotPng: emptyPng,
           domAssets: {
-            title: titleFromMd ?? new URL(url).hostname,
-            description: descFromMd,
-            detectedFonts: ["Instrument Serif", "Inter"],
-            detectedHexColors: ["#134E8E", "#F7F6F2", "#121210"],
-            logoCandidates: [],
+            title: directSummary?.title ?? titleFromMd ?? new URL(url).hostname,
+            description: directSummary?.description ?? descFromMd,
+            detectedFonts: directSummary?.detectedFonts ?? [],
+            detectedHexColors:
+              directSummary?.detectedHexColors ?? ["#134E8E", "#F7F6F2", "#121210"],
+            logoCandidates: directSummary?.logoCandidates ?? [],
           },
         };
       },

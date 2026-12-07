@@ -9,7 +9,14 @@ export interface Step8StarterPostsProps {
   activeVoiceLabel: string;
   visualTheme: VisualThemeMood;
   primaryHex: string;
+  secondaryHex?: string;
+  paperHex?: string;
+  inkHex?: string;
+  brandName?: string;
+  logoUrl?: string;
+  displayFont?: string;
   onChangeVoice: () => void;
+  onRegenerate?: () => Promise<void>;
   onRetryVisual: (postId: string) => Promise<void>;
   onFinishOnboarding: (
     postId: string | undefined,
@@ -17,14 +24,59 @@ export interface Step8StarterPostsProps {
   ) => Promise<void>;
 }
 
-function resolveVisualPalette(theme: VisualThemeMood, primaryHex: string) {
+function BrandBadge({
+  logoUrl,
+  badgeLetter,
+  brandName,
+  accentBg,
+  accentFg,
+}: {
+  logoUrl?: string;
+  badgeLetter: string;
+  brandName?: string;
+  accentBg: string;
+  accentFg: string;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  if (logoUrl && !failed) {
+    return (
+      <img
+        src={logoUrl}
+        alt={brandName || badgeLetter}
+        onError={() => setFailed(true)}
+        className="w-5 h-5 rounded-md object-contain bg-white/95 p-0.5 shrink-0"
+      />
+    );
+  }
+
+  return (
+    <span
+      className="w-5 h-5 rounded-full text-[10px] font-serif font-bold flex items-center justify-center shrink-0"
+      style={{
+        background: accentBg,
+        color: accentFg,
+      }}
+    >
+      {badgeLetter}
+    </span>
+  );
+}
+
+function resolveVisualPalette(
+  theme: VisualThemeMood,
+  primaryHex: string,
+  paperHex?: string,
+  inkHex?: string,
+  secondaryHex?: string
+) {
   if (theme === "Light Editorial Paper") {
     return {
-      bg: "#F4F3EE",
-      fg: "#121210",
+      bg: paperHex || "#F4F3EE",
+      fg: inkHex || "#121210",
       sub: "#57564F",
       border: "1px solid #DEDCD2",
-      accentBg: primaryHex,
+      accentBg: secondaryHex || primaryHex,
       accentFg: "#FFFFFF",
     };
   }
@@ -34,14 +86,14 @@ function resolveVisualPalette(theme: VisualThemeMood, primaryHex: string) {
       fg: "#FBFBF8",
       sub: "#A1A09A",
       border: "1px solid #272723",
-      accentBg: primaryHex,
+      accentBg: secondaryHex || primaryHex,
       accentFg: "#FFFFFF",
     };
   }
   return {
     bg: primaryHex,
     fg: "#FFFFFF",
-    sub: "rgba(255,255,255,0.8)",
+    sub: "rgba(255,255,255,0.82)",
     border: "none",
     accentBg: "#FFFFFF",
     accentFg: "#121210",
@@ -53,15 +105,28 @@ export function Step8StarterPosts({
   activeVoiceLabel,
   visualTheme,
   primaryHex,
+  secondaryHex,
+  paperHex,
+  inkHex,
+  brandName,
+  logoUrl,
   onChangeVoice,
+  onRegenerate,
   onRetryVisual,
   onFinishOnboarding,
 }: Step8StarterPostsProps) {
   const [slideIdx, setSlideIdx] = useState(0);
   const [isCompleting, startComplete] = useTransition();
   const [isRetrying, startRetry] = useTransition();
+  const [isRegenerating, startRegenerate] = useTransition();
 
-  const vStyle = resolveVisualPalette(visualTheme, primaryHex);
+  const vStyle = resolveVisualPalette(
+    visualTheme,
+    primaryHex,
+    paperHex,
+    inkHex,
+    secondaryHex
+  );
 
   return (
     <section id="step-8" className="max-w-5xl mx-auto">
@@ -74,15 +139,26 @@ export function Step8StarterPosts({
         </h2>
         <p className="text-sm text-ink-soft">
           <span>
-            Written in {activeVoiceLabel} · {visualTheme} visuals.
+            Written in {activeVoiceLabel}
+            {brandName ? ` · Grounded in ${brandName}` : ""}.
           </span>
           <button
             type="button"
             onClick={onChangeVoice}
-            className="ml-1.5 text-xs text-cobalt hover:underline underline-offset-4 cursor-pointer"
+            className="ml-2 text-xs text-cobalt hover:underline underline-offset-4 cursor-pointer"
           >
             Change voice
           </button>
+          {onRegenerate ? (
+            <button
+              type="button"
+              disabled={isRegenerating}
+              onClick={() => startRegenerate(() => onRegenerate())}
+              className="ml-3 text-xs text-ink-soft hover:text-ink underline underline-offset-4 cursor-pointer disabled:opacity-50"
+            >
+              {isRegenerating ? "Regenerating…" : "↻ Regenerate"}
+            </button>
+          ) : null}
         </p>
       </div>
 
@@ -159,15 +235,13 @@ export function Step8StarterPosts({
                       <span className="font-semibold uppercase tracking-wider">
                         Editorial Graphic
                       </span>
-                      <span
-                        className="w-5 h-5 rounded-full text-[10px] font-serif font-bold flex items-center justify-center"
-                        style={{
-                          background: vStyle.accentBg,
-                          color: vStyle.accentFg,
-                        }}
-                      >
-                        {card.visualCard.badgeLetter}
-                      </span>
+                      <BrandBadge
+                        logoUrl={logoUrl}
+                        badgeLetter={card.visualCard.badgeLetter}
+                        brandName={brandName}
+                        accentBg={vStyle.accentBg}
+                        accentFg={vStyle.accentFg}
+                      />
                     </div>
                     <div className="serif-heading text-[17px] leading-snug my-2">
                       {card.visualCard.quoteHeadline}
@@ -253,15 +327,13 @@ export function Step8StarterPosts({
                         {(slideIdx % card.visualCard.slides.length) + 1} of{" "}
                         {card.visualCard.slides.length}
                       </span>
-                      <span
-                        className="w-5 h-5 rounded-full text-[10px] font-serif font-bold flex items-center justify-center"
-                        style={{
-                          background: vStyle.accentBg,
-                          color: vStyle.accentFg,
-                        }}
-                      >
-                        {card.visualCard.badgeLetter}
-                      </span>
+                      <BrandBadge
+                        logoUrl={logoUrl}
+                        badgeLetter={card.visualCard.badgeLetter}
+                        brandName={brandName}
+                        accentBg={vStyle.accentBg}
+                        accentFg={vStyle.accentFg}
+                      />
                     </div>
                     <div className="serif-heading text-[18px] leading-snug my-2">
                       {card.visualCard.slides[

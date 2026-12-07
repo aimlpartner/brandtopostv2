@@ -20,7 +20,8 @@ export type LlmTaskKind =
   | "style_cloner"
   | "art_director"
   | "team_rewriter"
-  | "brain_synthesizer";
+  | "brain_synthesizer"
+  | "starter_posts";
 
 export interface SocialPublisherPort {
   createAuthUrl(input: {
@@ -86,6 +87,8 @@ export interface VisionPort {
     pageTitle?: string;
     pageDescription?: string;
     pageTextSnippet?: string;
+    detectedFonts?: string[];
+    detectedHexColors?: string[];
   }): Promise<ExtractedBrandVisualsDto>;
 }
 

@@ -532,6 +532,50 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
           battlecards: "Zero generic AI slop; 100% vector typography.",
           lexicon: "Direct, numerical, zero corporate jargon.",
         };
+      case "starter_posts": {
+        const brand =
+          typeof variables.brandName === "string" && variables.brandName.trim()
+            ? variables.brandName.trim()
+            : "Our team";
+        const offer =
+          typeof variables.offerSummary === "string" && variables.offerSummary.trim()
+            ? variables.offerSummary.trim()
+            : `${brand} helps operators ship focused work faster.`;
+        return {
+          quotePost: {
+            lines: [
+              `What most buyers miss about ${brand}:`,
+              offer,
+              "Real proof beats polished pitch decks every single week.",
+            ],
+            quoteHeadline: `${brand}: proof from real work beats generic pitch decks.`,
+          },
+          comparisonPost: {
+            lines: [
+              `Here is the difference we see every week with ${brand}:`,
+              offer,
+              "Teams switch when speed meets verified trust.",
+            ],
+            compLeftTitle: "Status Quo",
+            compLeftStat: "Slow manual outreach & unverified referrals",
+            compRightTitle: brand,
+            compRightStat: "Direct, verified execution from day one",
+          },
+          carouselPost: {
+            lines: [
+              `How ${brand} approaches the workflow end to end:`,
+              "Save this 5-slide breakdown for your team.",
+            ],
+            slides: [
+              `01 · How ${brand} works in practice`,
+              "02 · Replace guesswork with verified proof",
+              "03 · Keep every handoff clear & measurable",
+              "04 · Ship repeatable outcomes weekly",
+              `05 · Learn more with ${brand}`,
+            ],
+          },
+        };
+      }
     }
   }
 

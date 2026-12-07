@@ -15,6 +15,7 @@ import {
   getAllIcpLibraryCreators,
   ICP_CATALOG,
   parseCreatorFromLinkedInInput,
+  runGenerateStarterPostsWorkflow,
   searchCuratedCreators,
   transitionPostStatus,
   type CuratedCreatorVoice,
@@ -119,7 +120,13 @@ export async function connectLinkedInOneClickAction(): Promise<OnboardingWorkspa
       const env = getEnv();
 
       if (providers.mode === "live") {
-        redirect("/api/linkedin/connect?returnTo=/onboarding");
+        // Live UI routes directly to /api/linkedin/connect via <a> navigation;
+        // never call Next.js Server Action redirect() to an external OAuth origin.
+        return getOrCreateOnboardingState({
+          workspaceId: user.workspaceId,
+          ownerUserId: user.userId,
+          fullName: user.fullName,
+        });
       }
 
       const authStart = await providers.socialPublisher.createAuthUrl({
@@ -450,7 +457,14 @@ export async function cloneCreatorStyleAction(
 }
 
 const UpdateBrainSynthesisSchema = z.object({
+  brandName: z.string().max(120).optional(),
+  logoUrl: z.string().max(1_600_000).optional(),
   primaryHex: HexColorSchema.optional(),
+  secondaryHex: HexColorSchema.optional(),
+  paperHex: HexColorSchema.optional(),
+  inkHex: HexColorSchema.optional(),
+  displayFont: z.string().max(80).optional(),
+  bodyFont: z.string().max(80).optional(),
   visualTheme: z
     .enum([
       "Bold Brand Color",
@@ -483,7 +497,14 @@ export async function updateBrainSynthesisAction(
     { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
     async () =>
       updateOnboardingState(user.workspaceId, (draft) => {
+        if (input.brandName !== undefined) draft.brandName = input.brandName.trim();
+        if (input.logoUrl !== undefined) draft.logoUrl = input.logoUrl.trim();
         if (input.primaryHex) draft.primaryHex = input.primaryHex;
+        if (input.secondaryHex) draft.secondaryHex = input.secondaryHex;
+        if (input.paperHex) draft.paperHex = input.paperHex;
+        if (input.inkHex) draft.inkHex = input.inkHex;
+        if (input.displayFont !== undefined) draft.displayFont = input.displayFont.trim();
+        if (input.bodyFont !== undefined) draft.bodyFont = input.bodyFont.trim();
         if (input.visualTheme) draft.visualTheme = input.visualTheme;
         if (input.selectedVoiceId) draft.selectedVoiceId = input.selectedVoiceId;
         if (input.extractedOfferSummary !== undefined) {
@@ -510,6 +531,17 @@ export async function finalizeBrainAndGenerateStarterAction(
   return withCorrelationContext(
     { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
     async () => {
+      const providers = getProviders();
+
+      if (providers.mode === "live") {
+        await runGenerateStarterPostsWorkflow({
+          workspaceId: user.workspaceId,
+        });
+        return updateOnboardingState(user.workspaceId, (draft) => {
+          draft.onboardingStep = 8;
+        });
+      }
+
       const initialCards = buildStarterPostCardsForState(user.workspaceId);
       const nextState = updateOnboardingState(user.workspaceId, (draft) => {
         draft.starterPosts = initialCards;
@@ -518,7 +550,7 @@ export async function finalizeBrainAndGenerateStarterAction(
       });
 
       ensureFakeOnboardingJobRunnerRegistered();
-      await getProviders().jobQueue.enqueue(
+      await providers.jobQueue.enqueue(
         TASK_IDS.onboardingGenerateStarterPosts,
         {
           workspaceId: user.workspaceId,
@@ -730,11 +762,23 @@ export async function completeOnboardingAction(
           ws.brain.activeGoals = [...updatedState.selectedGoals];
         }
         ws.brand.companyBrandEnabled = updatedState.hasCompanyBrand;
+        if (updatedState.brandName?.trim()) {
+          ws.brand.brandName = updatedState.brandName.trim();
+        }
+        if (updatedState.logoUrl?.trim() && !ws.brand.logoSvgR2Key) {
+          ws.brand.logoDataUrl = updatedState.logoUrl.trim();
+        }
+        if (updatedState.displayFont?.trim()) {
+          ws.brand.extractedDisplayFont = updatedState.displayFont.trim();
+        }
+        if (updatedState.bodyFont?.trim()) {
+          ws.brand.extractedBodyFont = updatedState.bodyFont.trim();
+        }
         if (updatedState.websiteUrl) {
           ws.brand.websiteUrl = updatedState.websiteUrl;
           const cleanDom = updatedState.websiteUrl
             .replace(/^https?:\/\//i, "")
-            .replace(/^www\./i, "")
+            .replace(/^(?:www|uat|staging|stage|dev|app|beta)\./i, "")
             .replace(/\/.*$/, "");
           const root = cleanDom.split(".")[0] ?? "";
           if (root.length > 1 && !ws.brand.brandName) {

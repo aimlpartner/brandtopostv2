@@ -85,7 +85,15 @@ export interface OnboardingWorkspaceState {
   customRoleLabel: string;
   hasCompanyBrand: boolean;
   websiteUrl: string;
+  brandName?: string;
+  logoUrl?: string;
   primaryHex: string;
+  secondaryHex?: string;
+  paperHex?: string;
+  inkHex?: string;
+  paletteHexes?: string[];
+  displayFont?: string;
+  bodyFont?: string;
   extractedOfferSummary: string;
   crawledPagesCount: number;
   selectedGoals: string[];

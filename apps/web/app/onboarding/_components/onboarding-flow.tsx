@@ -39,9 +39,13 @@ import { Step8StarterPosts } from "./step-8-starter-posts";
 
 export interface OnboardingFlowProps {
   initialState: OnboardingWorkspaceState;
+  isLiveMode?: boolean;
 }
 
-export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
+export function OnboardingFlow({
+  initialState,
+  isLiveMode = false,
+}: OnboardingFlowProps) {
   const [state, setState] = useState<OnboardingWorkspaceState>(initialState);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [tickerPct, setTickerPct] = useState<number>(30);
@@ -80,10 +84,41 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
               typeof parsed.payload?.siteCrawlStatus === "string"
                 ? (parsed.payload.siteCrawlStatus as OnboardingWorkspaceState["siteCrawlStatus"])
                 : prev.siteCrawlStatus,
+            brandName:
+              typeof parsed.payload?.brandName === "string"
+                ? parsed.payload.brandName
+                : prev.brandName,
+            logoUrl:
+              typeof parsed.payload?.logoUrl === "string"
+                ? parsed.payload.logoUrl
+                : prev.logoUrl,
             primaryHex:
               typeof parsed.payload?.primaryHex === "string"
                 ? parsed.payload.primaryHex
                 : prev.primaryHex,
+            secondaryHex:
+              typeof parsed.payload?.secondaryHex === "string"
+                ? parsed.payload.secondaryHex
+                : prev.secondaryHex,
+            paperHex:
+              typeof parsed.payload?.paperHex === "string"
+                ? parsed.payload.paperHex
+                : prev.paperHex,
+            inkHex:
+              typeof parsed.payload?.inkHex === "string"
+                ? parsed.payload.inkHex
+                : prev.inkHex,
+            paletteHexes: Array.isArray(parsed.payload?.paletteHexes)
+              ? (parsed.payload?.paletteHexes as string[])
+              : prev.paletteHexes,
+            displayFont:
+              typeof parsed.payload?.displayFont === "string"
+                ? parsed.payload.displayFont
+                : prev.displayFont,
+            bodyFont:
+              typeof parsed.payload?.bodyFont === "string"
+                ? parsed.payload.bodyFont
+                : prev.bodyFont,
             extractedOfferSummary:
               typeof parsed.payload?.extractedOfferSummary === "string"
                 ? parsed.payload.extractedOfferSummary
@@ -150,8 +185,16 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
           linkedinScanStatus: fresh.linkedinScanStatus,
           analyzedPostsCount: fresh.analyzedPostsCount,
           siteCrawlStatus: fresh.siteCrawlStatus,
+          brandName: fresh.brandName ?? prev.brandName,
+          logoUrl: fresh.logoUrl ?? prev.logoUrl,
           primaryHex:
             fresh.siteCrawlStatus === "ready" ? fresh.primaryHex : prev.primaryHex,
+          secondaryHex: fresh.secondaryHex ?? prev.secondaryHex,
+          paperHex: fresh.paperHex ?? prev.paperHex,
+          inkHex: fresh.inkHex ?? prev.inkHex,
+          paletteHexes: fresh.paletteHexes ?? prev.paletteHexes,
+          displayFont: fresh.displayFont ?? prev.displayFont,
+          bodyFont: fresh.bodyFont ?? prev.bodyFont,
           extractedOfferSummary:
             fresh.extractedOfferSummary || prev.extractedOfferSummary,
           crawledPagesCount: fresh.crawledPagesCount,
@@ -337,6 +380,7 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
               linkedinAccount={state.linkedinAccount}
               analyzedPostsCount={state.analyzedPostsCount}
               scanStatus={state.linkedinScanStatus}
+              isLiveMode={isLiveMode}
               onConnectOneClick={async () => {
                 const updated = await connectLinkedInOneClickAction();
                 setState(updated);
@@ -414,8 +458,16 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
           {state.onboardingStep === 7 ? (
             <Step7BrandBrain
               state={state}
+              isLiveMode={isLiveMode}
               onPatchSynthesis={async (patch: {
+                brandName?: string;
+                logoUrl?: string;
                 primaryHex?: string;
+                secondaryHex?: string;
+                paperHex?: string;
+                inkHex?: string;
+                displayFont?: string;
+                bodyFont?: string;
                 visualTheme?: VisualThemeMood;
                 selectedVoiceId?: string;
                 extractedOfferSummary?: string;
@@ -451,7 +503,18 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
               activeVoiceLabel={activeVoiceLabel}
               visualTheme={state.visualTheme}
               primaryHex={state.primaryHex}
+              secondaryHex={state.secondaryHex}
+              paperHex={state.paperHex}
+              inkHex={state.inkHex}
+              brandName={state.brandName}
+              logoUrl={state.logoUrl}
+              displayFont={state.displayFont}
               onChangeVoice={() => void goToStep(7)}
+              onRegenerate={async () => {
+                const updated = await finalizeBrainAndGenerateStarterAction();
+                setState(updated);
+                showToast("✓ Generated fresh starter posts");
+              }}
               onRetryVisual={async (postId) => {
                 const updated = await retryStarterVisualAction({ postId });
                 setState(updated);
@@ -467,7 +530,7 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
 
       {/* Footer + Quick Step Jump Bar */}
       <footer className="w-full py-3 px-6 border-t border-rule/60 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted max-w-5xl mx-auto">
-        <span>BrandToPost · Zero-Step-Number Onboarding</span>
+        <span>BrandToPost</span>
         <div className="flex items-center gap-1.5 text-[10px]">
           <span className="text-muted/70">Jump:</span>
           {[

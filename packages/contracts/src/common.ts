@@ -46,3 +46,22 @@ export const BrandSynthesisSchema = z.object({
   lexicon: z.string().optional(),
 });
 export type BrandSynthesis = z.infer<typeof BrandSynthesisSchema>;
+
+export const StarterPostsBatchSchema = z.object({
+  quotePost: z.object({
+    lines: z.array(z.string().min(1)).min(2).max(10),
+    quoteHeadline: z.string().min(5).max(180),
+  }),
+  comparisonPost: z.object({
+    lines: z.array(z.string().min(1)).min(2).max(10),
+    compLeftTitle: z.string().min(2).max(60),
+    compLeftStat: z.string().min(2).max(90),
+    compRightTitle: z.string().min(2).max(60),
+    compRightStat: z.string().min(2).max(90),
+  }),
+  carouselPost: z.object({
+    lines: z.array(z.string().min(1)).min(1).max(6),
+    slides: z.array(z.string().min(3).max(160)).min(3).max(6),
+  }),
+});
+export type StarterPostsBatch = z.infer<typeof StarterPostsBatchSchema>;

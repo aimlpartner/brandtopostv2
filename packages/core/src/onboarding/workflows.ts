@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { R2_KEYS } from "@brandtopost/config";
 import {
   BrandSynthesisSchema,
+  StarterPostsBatchSchema,
   TASK_IDS,
   VoiceProfileV6Schema,
   type BrandSynthesis,
@@ -296,11 +297,18 @@ function deriveCleanBrandName(pageTitle: string | undefined, websiteUrl: string)
   const firstSegment = (pageTitle ?? "")
     .split(/[|\u2014\u2013]| - /)
     .map((s) => s.trim())
-    .find((s) => s.length >= 2 && s.length <= 40);
+    .find(
+      (s) =>
+        s.length >= 2 &&
+        s.length <= 40 &&
+        s.toLowerCase() !== domain.toLowerCase() &&
+        !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(s)
+    );
   if (firstSegment) {
     return firstSegment;
   }
-  const firstPart = domain.split(".")[0] ?? "Brand";
+  const strippedHost = domain.replace(/^(?:www|uat|staging|stage|dev|app|beta)\./i, "");
+  const firstPart = strippedHost.split(".")[0] ?? "Brand";
   return firstPart.length > 1
     ? firstPart.charAt(0).toUpperCase() + firstPart.slice(1)
     : firstPart;
@@ -321,6 +329,8 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
       pageTitle: crawled.domAssets.title,
       pageDescription: crawled.domAssets.description,
       pageTextSnippet: primaryPageMarkdown.slice(0, 3500),
+      detectedFonts: crawled.domAssets.detectedFonts,
+      detectedHexColors: crawled.domAssets.detectedHexColors,
     });
 
     let synthesized: BrandSynthesis | null = null;
@@ -351,14 +361,33 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
     const extractedSummary = extracted.coreOfferSummary?.trim() ?? "";
     const cleanBrandName = deriveCleanBrandName(crawled.domAssets.title, input.websiteUrl);
     const cleanDomain = cleanDomainFromUrl(input.websiteUrl, "brand.com");
+    const paletteHexes = Array.from(
+      new Set([
+        extracted.primaryHex.toUpperCase(),
+        extracted.accentHex.toUpperCase(),
+        extracted.paperHex.toUpperCase(),
+        extracted.inkHex.toUpperCase(),
+        ...crawled.domAssets.detectedHexColors.map((h) => h.toUpperCase()),
+      ])
+    ).slice(0, 6);
 
     const updated = updateOnboardingState(input.workspaceId, (draft) => {
       draft.siteCrawlStatus = "ready";
+      draft.brandName = cleanBrandName;
+      if (extracted.selectedLogoUrl) {
+        draft.logoUrl = extracted.selectedLogoUrl;
+      }
       draft.primaryHex = extracted.primaryHex;
+      draft.secondaryHex = extracted.accentHex;
+      draft.paperHex = extracted.paperHex;
+      draft.inkHex = extracted.inkHex;
+      draft.paletteHexes = paletteHexes;
+      draft.displayFont = extracted.displayFont;
+      draft.bodyFont = extracted.bodyFont;
       draft.crawledPagesCount = Math.max(crawled.pages.length, 1);
       if (extractedSummary.length > 0) {
         draft.extractedOfferSummary = extractedSummary.slice(0, 380);
-      } else if (!draft.extractedOfferSummary) {
+      } else if (!draft.extractedOfferSummary && providers.mode !== "live") {
         const cfg = ICP_CATALOG[draft.icpRole];
         draft.extractedOfferSummary = `Pulled from ${cleanDomain}: helping ${cfg.label.toLowerCase()} buyers get results with authentic operator voice.`;
       }
@@ -434,7 +463,15 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
       table: "onboarding_runs",
       payload: {
         siteCrawlStatus: updated.siteCrawlStatus,
+        brandName: updated.brandName,
+        logoUrl: updated.logoUrl,
         primaryHex: updated.primaryHex,
+        secondaryHex: updated.secondaryHex,
+        paperHex: updated.paperHex,
+        inkHex: updated.inkHex,
+        paletteHexes: updated.paletteHexes,
+        displayFont: updated.displayFont,
+        bodyFont: updated.bodyFont,
         extractedOfferSummary: updated.extractedOfferSummary,
         crawledPagesCount: updated.crawledPagesCount,
       },
@@ -729,6 +766,161 @@ export async function runGenerateStarterPostsWorkflow(input: {
   workspaceId: string;
 }): Promise<StarterPostCardRecord[]> {
   const providers = getProviders();
+
+  if (providers.mode === "live") {
+    await hydrateWorkspaceFromPostgres(input.workspaceId);
+    const state = getOrCreateOnboardingState({
+      workspaceId: input.workspaceId,
+      ownerUserId: input.workspaceId,
+      fullName: "Founder",
+    });
+    const core = getExistingWorkspaceCoreState(input.workspaceId);
+    const cfg = ICP_CATALOG[state.icpRole];
+    const cleanDomain = state.websiteUrl
+      ? cleanDomainFromUrl(state.websiteUrl, "")
+      : "";
+    const strippedHost = cleanDomain.replace(
+      /^(?:www|uat|staging|stage|dev|app|beta)\./i,
+      ""
+    );
+    const brandName =
+      state.brandName?.trim() ||
+      core?.brand.brandName?.trim() ||
+      (strippedHost
+        ? (strippedHost.split(".")[0] ?? "Founder").replace(/^./, (c) =>
+            c.toUpperCase()
+          )
+        : "Personal Brand");
+    const offerSummary =
+      state.extractedOfferSummary?.trim() ||
+      core?.brand.categoryOneLiner?.trim() ||
+      "";
+    const personalStory =
+      state.voiceTakeOverride?.trim() ||
+      [state.spokenAnswer1, state.spokenAnswer2]
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(" -> ");
+    const activeVoice = resolveActiveStyleMode(input.workspaceId);
+    const brandDocsSnippet = core?.brand.brandDocs
+      ? Object.entries(core.brand.brandDocs)
+          .map(([k, v]) => `[${k}]\n${v}`)
+          .join("\n\n")
+          .slice(0, 4000)
+      : "";
+
+    const res = await providers.llmGateway.generateStructured({
+      task: "starter_posts",
+      promptId: "onboarding-starter-posts",
+      schema: StarterPostsBatchSchema,
+      variables: {
+        role:
+          state.icpRole === "custom"
+            ? state.customRoleLabel || "Operator"
+            : cfg.label,
+        hasCompanyBrand: state.hasCompanyBrand,
+        brandName,
+        websiteUrl: state.websiteUrl,
+        offerSummary,
+        brandDocsSnippet,
+        selectedGoals: state.selectedGoals,
+        selectedVibes: state.selectedVibes,
+        roleVibeOverride: state.roleVibeOverride,
+        blockedPeeves: state.selectedPeeves,
+        personalStory,
+        activeVoiceName: activeVoice.name,
+        activeVoiceStyleMode: activeVoice.styleMode,
+      },
+      workspaceId: input.workspaceId,
+      correlationId: getCorrelationId(),
+    });
+
+    const footerLabel = state.hasCompanyBrand
+      ? brandName
+      : cfg.label;
+    const badgeLetter = brandName.charAt(0).toUpperCase() || "B";
+
+    const cleanLines = (lines: string[]) =>
+      lines.map((l) => inspectAndCleanCaption(l).cleanedBody).filter(Boolean);
+
+    const qLines = cleanLines(res.data.quotePost.lines);
+    const cLines = cleanLines(res.data.comparisonPost.lines);
+    const carLines = cleanLines(res.data.carouselPost.lines);
+
+    const cards: StarterPostCardRecord[] = [
+      {
+        id: randomUUID(),
+        workspaceId: input.workspaceId,
+        tag: "01 · Contrarian Take + Quote Card",
+        status: "draft",
+        visualFormat: "single",
+        visualStatus: "ready",
+        lines: qLines,
+        bodyText: inspectAndCleanCaption(qLines.join("\n\n")).cleanedBody,
+        version: 1,
+        visualCard: {
+          kind: "quote_card",
+          quoteHeadline: res.data.quotePost.quoteHeadline,
+          badgeLetter,
+          footerLabel,
+        },
+      },
+      {
+        id: randomUUID(),
+        workspaceId: input.workspaceId,
+        tag: "02 · Product Story + Comparison Graphic",
+        status: "draft",
+        visualFormat: "single",
+        visualStatus: "ready",
+        lines: cLines,
+        bodyText: inspectAndCleanCaption(cLines.join("\n\n")).cleanedBody,
+        version: 1,
+        visualCard: {
+          kind: "comparison_card",
+          compLeftTitle: res.data.comparisonPost.compLeftTitle,
+          compLeftStat: res.data.comparisonPost.compLeftStat,
+          compRightTitle: res.data.comparisonPost.compRightTitle,
+          compRightStat: res.data.comparisonPost.compRightStat,
+          badgeLetter,
+          footerLabel,
+        },
+      },
+      {
+        id: randomUUID(),
+        workspaceId: input.workspaceId,
+        tag: "03 · Post + 5-Slide PDF Carousel",
+        status: "draft",
+        visualFormat: "pdf_deck",
+        visualStatus: "ready",
+        lines: carLines,
+        bodyText: inspectAndCleanCaption(carLines.join("\n\n")).cleanedBody,
+        version: 1,
+        visualCard: {
+          kind: "pdf_carousel",
+          slides: res.data.carouselPost.slides,
+          badgeLetter,
+          footerLabel,
+        },
+      },
+    ];
+
+    const updated = updateOnboardingState(input.workspaceId, (draft) => {
+      draft.starterPosts = cards;
+      draft.starterPostsStatus = "ready";
+    });
+
+    broadcastWorkspaceRealtimeEvent({
+      workspaceId: input.workspaceId,
+      table: "posts",
+      payload: {
+        starterPostsStatus: updated.starterPostsStatus,
+        starterPosts: updated.starterPosts,
+      },
+    });
+
+    return cards;
+  }
+
   const cards = buildStarterPostCardsForState(input.workspaceId);
 
   // Render clean plates / PDF via BrowserRunPort and store in ObjectStoragePort.

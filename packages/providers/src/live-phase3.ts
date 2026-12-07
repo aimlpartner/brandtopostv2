@@ -111,6 +111,7 @@ const TASK_JSON_CONTRACT_SPECS: Record<LlmTaskKind, string> = {
   style_cloner: `Return JSON matching: {"version": 6, "vibeLabel": string, "mobileFormatting": {"targetCharsPerLine": number (30..70), "maxLinesPerParagraph": number (1..4), "hookMaxChars": number (60..210), "usesNumberedLists": boolean}, "signatureMoves": string[] (2..6 items), "hardRules": string[] (2..8 items), "antiSlopClean": true}.`,
   art_director: `Return JSON matching: {"version": 1, "aspectRatio": "4:5", "visualFamily": "editorial_still_life" | "ink_sketch" | "matte_text_plate" | "vector_svg_data", "brandBlendUsed": boolean, "palette": {"paperHex": "#F7F6F2", "inkHex": "#121210", "accentHex": "#RRGGBB"}, "fonts": {"displayFont": "Instrument Serif", "bodyFont": "Inter"}, "authorSignature": string, "slides": Array<{"slideIndex": number (0-based), "kind": "single" | "cover" | "body" | "closer", "eyebrow"?: string (<=40 chars), "headline": string (2..85 chars), "supportingText"?: string (<=380 chars), "layoutMode": "continuous_overlay" | "bottom_paper_band" | "matte_editorial" | "svg_data", "cleanPlatePrompt"?: string, "solvedBox": {"origin_x": number (0..0.3), "origin_y": number (0.1..0.7), "width": number (0.5..0.88), "height": number (0.2..0.65)}, "measuredLuminance": number (0..255), "textInkHex": "#121210" | "#FAF7F2", "logoCorner": "top_left" | "top_right" | "bottom_left" | "bottom_right", "logoVariant": "none" | "monogram" | "dark_svg" | "light_svg"}>}. Use 1 slide ("single") when visualFormat="single", or 5 slides ("cover", 3x "body", "closer") when visualFormat="pdf_deck".`,
   brain_synthesizer: `Return JSON matching: {"overview": string, "visualKitNotes": string, "offers": string, "icp": string, "proofStats": string, "battlecards": string, "lexicon": string}.`,
+  starter_posts: `Write 3 original LinkedIn starter posts strictly grounded in the user's real brand, website positioning, product/service, role, voice vibe, goals, and optional personal story. NEVER mention "BrandToPost", "2-Minute Voice Rant", or generic "daily AI templates" filler unless the user's company literally builds that. Obey blockedPeeves strictly (no banned words, no excessive emojis, no em-dashes). Return strictly valid JSON matching: {"quotePost": {"lines": string[] (2..8 concise scannable LinkedIn lines/paragraphs), "quoteHeadline": string (punchy 6..22 word visual quote grounded in their real domain/product)}, "comparisonPost": {"lines": string[] (2..8 concise LinkedIn lines/paragraphs), "compLeftTitle": string (2..4 word old way label), "compLeftStat": string (short contrast metric/reality), "compRightTitle": string (2..4 word new way label), "compRightStat": string (short brand outcome)}, "carouselPost": {"lines": string[] (1..5 intro LinkedIn caption lines), "slides": string[] (4..5 punchy slide headlines for a 5-slide LinkedIn carousel)}}.`,
 };
 
 export class GeminiLlmGatewayAdapter implements LlmGatewayPort {
@@ -290,6 +291,8 @@ export class GeminiVisionAdapter implements VisionPort {
     pageTitle?: string;
     pageDescription?: string;
     pageTextSnippet?: string;
+    detectedFonts?: string[];
+    detectedHexColors?: string[];
   }): Promise<ExtractedBrandVisualsDto> {
     const env = getEnv();
     const RawBrandKitSchema = z.object({
@@ -336,6 +339,8 @@ export class GeminiVisionAdapter implements VisionPort {
           pageDescription: input.pageDescription,
           pageTextSnippet: input.pageTextSnippet?.slice(0, 3500),
           candidateLogos: input.candidateLogos,
+          detectedFonts: input.detectedFonts ?? [],
+          detectedHexColors: input.detectedHexColors ?? [],
         }),
       },
     ];
@@ -354,14 +359,28 @@ export class GeminiVisionAdapter implements VisionPort {
       apiKey: env.GEMINI_API_KEY ?? "",
       model: GEMINI_MODELS.visionQc,
       systemInstruction:
-        'Extract brand visuals and positioning from this website screenshot and crawled page copy. Return strictly valid JSON: {"primaryHex": "#RRGGBB" (distinctive brand accent color, avoid pure #FFFFFF), "paperHex": "#F7F6F2", "inkHex": "#121210", "accentHex": "#RRGGBB", "displayFont": string, "bodyFont": string, "selectedLogoUrl": "https://..." | null, "coreOfferSummary": string (1-2 sharp sentences summarizing what the company actually builds/offers and for whom based strictly on the site copy)}.',
+        'Extract the full Brand Kit and company positioning from this website screenshot, CSS/DOM fonts, colors, logo candidates, and copy. Return strictly valid JSON: {"primaryHex": "#RRGGBB" (primary brand accent or action color, avoid pure #FFFFFF/#000000), "accentHex": "#RRGGBB" (secondary highlight hex), "paperHex": "#RRGGBB" (dominant background/surface hex), "inkHex": "#RRGGBB" (dominant body/heading ink hex), "displayFont": string (exact heading/display font name from detectedFonts or visible typography), "bodyFont": string (exact body font name from detectedFonts or visible typography), "selectedLogoUrl": "https://..." | null (pick the brand own logo/icon from candidateLogos; strongly prefer SVG icon/favicon or header brand mark; NEVER pick third-party client/customer logos), "coreOfferSummary": string (1-2 sharp sentences explaining what this product/company actually builds and for whom based strictly on the site copy)}.',
       parts,
       schema: RawBrandKitSchema,
       timeoutMs: 20000,
       operationName: "gemini_vision_brand_kit",
     });
 
-    const primaryHex = normalizeHex(res.data.primaryHex, "#134E8E");
+    const primaryHex = normalizeHex(
+      res.data.primaryHex,
+      input.detectedHexColors?.[0] ?? "#134E8E"
+    );
+    const preferredFallbackLogo =
+      input.candidateLogos.find((c) => c.format === "svg")?.url ??
+      input.candidateLogos.find((c) => c.format === "png" || c.format === "webp")?.url ??
+      input.candidateLogos[0]?.url ??
+      null;
+    const selectedLogoUrl =
+      normalizeLogoUrl(res.data.selectedLogoUrl) ?? preferredFallbackLogo;
+
+    const detectedDisplay = input.detectedFonts?.[0];
+    const detectedBody = input.detectedFonts?.[1] ?? input.detectedFonts?.[0];
+
     const fallbackSummary =
       input.pageDescription?.trim() ||
       (input.pageTitle
@@ -372,10 +391,14 @@ export class GeminiVisionAdapter implements VisionPort {
       primaryHex,
       paperHex: normalizeHex(res.data.paperHex, "#F7F6F2"),
       inkHex: normalizeHex(res.data.inkHex, "#121210"),
-      accentHex: normalizeHex(res.data.accentHex, primaryHex),
-      displayFont: res.data.displayFont?.trim() || "Instrument Serif",
-      bodyFont: res.data.bodyFont?.trim() || "Inter",
-      selectedLogoUrl: normalizeLogoUrl(res.data.selectedLogoUrl),
+      accentHex: normalizeHex(
+        res.data.accentHex,
+        input.detectedHexColors?.[1] ?? primaryHex
+      ),
+      displayFont:
+        res.data.displayFont?.trim() || detectedDisplay || "Instrument Serif",
+      bodyFont: res.data.bodyFont?.trim() || detectedBody || "Inter",
+      selectedLogoUrl,
       coreOfferSummary:
         res.data.coreOfferSummary?.trim().slice(0, 380) || fallbackSummary,
     });
