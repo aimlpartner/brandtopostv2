@@ -9,6 +9,7 @@ const PUBLIC_PREFIXES = [
   "/p/",
   "/api/public",
   "/api/fake-r2",
+  "/api/inngest",
   "/api/webhooks",
   "/api/mcp",
   "/mcp",

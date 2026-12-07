@@ -12,6 +12,9 @@ describe("@brandtopost/web route gate (Section 2.1)", () => {
     expect(
       evaluateRouteGate({ pathname: "/api/webhooks/bundle-social", user: null })
     ).toEqual({ action: "allow" });
+    expect(
+      evaluateRouteGate({ pathname: "/api/inngest", user: null })
+    ).toEqual({ action: "allow" });
   });
 
   it("redirects unauthenticated protected requests to /login", () => {

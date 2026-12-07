@@ -11,6 +11,8 @@ import {
   buildStarterPostCardsForState,
   ensureFakeOnboardingJobRunnerRegistered,
   extractCanonicalLinkedInSlug,
+  getAllCuratedCreators,
+  getAllIcpLibraryCreators,
   ICP_CATALOG,
   parseCreatorFromLinkedInInput,
   searchCuratedCreators,
@@ -18,6 +20,7 @@ import {
   type CuratedCreatorVoice,
 } from "@brandtopost/core";
 import {
+  buildCompiledVoiceFromSpec,
   findGlobalCachedCreatorVoice,
   getOrCreateOnboardingState,
   getOrCreateWorkspacePosts,
@@ -610,8 +613,79 @@ export async function completeOnboardingAction(
         draft.onboardingStep = 8;
       });
 
-      // Sync onboarding answers + starter posts into workspace core & posts store
+      // Sync onboarding answers + starter posts + chosen creator voice into workspace core & posts store
+      const selectedIcpCreator = getAllIcpLibraryCreators().find(
+        (c) => c.id === updatedState.selectedVoiceId
+      );
+      const selectedArchetype = getAllCuratedCreators().find(
+        (c) => c.id === updatedState.selectedVoiceId
+      );
+      const selectedCustomClone = updatedState.clonedStyles.find(
+        (c) => c.id === updatedState.selectedVoiceId
+      );
+      const resolvedVoiceName =
+        selectedIcpCreator?.name ??
+        selectedCustomClone?.name ??
+        selectedArchetype?.name ??
+        "My own voice";
+
       updateWorkspaceCoreState(user.workspaceId, (ws) => {
+        // Materialize any custom cloned voices from onboarding
+        for (const cloned of updatedState.clonedStyles) {
+          if (!ws.styles.some((s) => s.id === cloned.id) && cloned.compiledVoice) {
+            ws.styles.push({
+              id: cloned.id,
+              name: cloned.name,
+              initials: cloned.initials,
+              avatarBg: cloned.avatarBg,
+              avatarUrl: cloned.avatarUrl,
+              tag: cloned.shortTag || "Cloned creator ✓",
+              type: "Custom",
+              status: cloned.status,
+              sourceMeta: cloned.compiledVoice.sourceMeta,
+              stats: cloned.compiledVoice.stats,
+              hooks: cloned.compiledVoice.hooks,
+              rhythm: cloned.compiledVoice.rhythm,
+              banned: cloned.compiledVoice.banned,
+              moves: cloned.compiledVoice.moves,
+              samplePost: cloned.compiledVoice.samplePost,
+            });
+          }
+        }
+
+        // Materialize chosen ICP library creator into workspace styles
+        if (
+          selectedIcpCreator &&
+          selectedIcpCreator.voiceProfileV6 &&
+          !ws.styles.some((s) => s.id === selectedIcpCreator.id)
+        ) {
+          const compiled = buildCompiledVoiceFromSpec({
+            creatorName: selectedIcpCreator.name,
+            postsCount: selectedIcpCreator.postsAnalyzedCount,
+            avgChars: selectedIcpCreator.avgChars,
+            oneLinePct: selectedIcpCreator.oneLinePct,
+            voiceProfileV6: selectedIcpCreator.voiceProfileV6,
+            topPostSample: selectedIcpCreator.samplePost,
+          });
+          ws.styles.push({
+            id: selectedIcpCreator.id,
+            name: selectedIcpCreator.name,
+            initials: selectedIcpCreator.initials,
+            avatarBg: selectedIcpCreator.avatarBg,
+            avatarUrl: selectedIcpCreator.avatarUrl,
+            tag: selectedIcpCreator.shortTag,
+            type: "Custom",
+            status: "ready",
+            sourceMeta: compiled.sourceMeta,
+            stats: compiled.stats,
+            hooks: compiled.hooks,
+            rhythm: compiled.rhythm,
+            banned: compiled.banned,
+            moves: compiled.moves,
+            samplePost: compiled.samplePost,
+          });
+        }
+
         ws.activeStyleId = updatedState.selectedVoiceId || "own";
         ws.brain.displayName =
           updatedState.linkedinAccount?.displayName ?? updatedState.fullName;
@@ -648,7 +722,7 @@ export async function completeOnboardingAction(
             topic: sp.lines[0] ?? sp.tag,
             proof: updatedState.spokenAnswer1 || sp.tag,
             voiceStyleId: updatedState.selectedVoiceId || "own",
-            voiceName: "My own voice",
+            voiceName: resolvedVoiceName,
             brandBlendUsed: updatedState.hasCompanyBrand,
             bodyText: sp.bodyText,
             firstCommentText:

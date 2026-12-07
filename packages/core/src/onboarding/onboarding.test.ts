@@ -9,7 +9,10 @@ import {
   CREATOR_STYLE_BY_ICP,
   extractCanonicalLinkedInSlug,
   getAllCuratedCreators,
+  getAllIcpLibraryCreators,
+  getIcpCreatorsForRole,
   ICP_CATALOG,
+  ICP_CREATORS_BY_ROLE,
   parseCreatorFromLinkedInInput,
   runCloneCreatorStyleWorkflow,
   runGenerateStarterPostsWorkflow,
@@ -120,5 +123,30 @@ describe("@brandtopost/core onboarding catalog & workflows", () => {
     const rendered = await runGenerateStarterPostsWorkflow({ workspaceId: wsId });
     expect(rendered).toHaveLength(3);
     expect(rendered.every((c) => c.visualStatus === "ready")).toBe(true);
+  });
+
+  it("provides 30 pre-compiled real LinkedIn creators per ICP (180 unique creators total)", () => {
+    const coreIcps = [
+      "founder",
+      "freelancer",
+      "ghostwriter",
+      "job_aspirant",
+      "influencer",
+      "executive",
+    ] as const;
+
+    for (const icp of coreIcps) {
+      expect(ICP_CREATORS_BY_ROLE[icp]).toHaveLength(30);
+      expect(getIcpCreatorsForRole(icp)).toHaveLength(30);
+      expect(
+        ICP_CREATORS_BY_ROLE[icp].every(
+          (c) => c.voiceProfileV6?.version === 6 && c.postsAnalyzedCount >= 1
+        )
+      ).toBe(true);
+    }
+
+    const all180 = getAllIcpLibraryCreators();
+    expect(all180).toHaveLength(180);
+    expect(getIcpCreatorsForRole("custom")).toHaveLength(180);
   });
 });

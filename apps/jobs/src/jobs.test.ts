@@ -14,13 +14,22 @@ import {
   executeTeamFanOutDraftsHandler,
   executeVoiceFanOutPostsHandler,
   executeVoiceTranscribeExecLinkHandler,
+  inngest,
   REGISTERED_TASKS,
 } from "./index";
 
-describe("@brandtopost/jobs (Trigger.dev v3 catalog)", () => {
-  it("registers all 7 queues and all 20 tasks/crons across Phase 1–6", () => {
+describe("@brandtopost/jobs (Inngest v4 catalog)", () => {
+  it("registers all 7 shared concurrency queues and all 20 Inngest functions/crons across Phase 1–6", () => {
+    expect(inngest.id).toBe("brandtopost");
     expect(Object.keys(ALL_JOB_QUEUES)).toHaveLength(7);
+    expect(ALL_JOB_QUEUES.apifyQueue.concurrency).toEqual({
+      scope: "env",
+      key: '"apify"',
+      limit: 3,
+    });
     expect(REGISTERED_TASKS).toHaveLength(20);
+    const ids = REGISTERED_TASKS.map((fn) => fn.id());
+    expect(new Set(ids).size).toBe(20);
   });
 
   it("executes post.generate and voice.dispatch-call handlers deterministically in fake mode", async () => {

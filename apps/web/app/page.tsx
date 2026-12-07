@@ -48,7 +48,7 @@ export default function Home() {
             posts.
           </h1>
           <p className="text-sm text-ink-soft max-w-2xl mx-auto leading-relaxed">
-            Strict Ports &amp; Adapters monorepo powered by Next.js, Trigger.dev,
+            Strict Ports &amp; Adapters monorepo powered by Next.js, Inngest,
             LiveKit US Voice, Drizzle + pgvector, and Cloudflare Browser
             Rendering.
           </p>

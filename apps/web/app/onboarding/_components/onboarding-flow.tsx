@@ -178,7 +178,7 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
     >
       {/* Clean Unnumbered Top Bar */}
       <header className="w-full border-b border-rule/80 bg-paper/95 sticky top-0 z-30">
-        <div className="max-w-5xl mx-auto px-6 h-14 flex items-center justify-between gap-4">
+        <div className="max-w-5xl mx-auto px-6 h-12 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <span className="text-xs font-semibold tracking-[0.2em] uppercase text-ink">
               BrandToPost
@@ -189,7 +189,7 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
           </div>
 
           <div className="flex items-center gap-3 flex-1 max-w-xs mx-4">
-            <div className="w-full h-1.5 bg-rule/70 rounded-full overflow-hidden">
+            <div className="w-full h-1 bg-rule/80 rounded-full overflow-hidden">
               <div
                 className="h-full bg-ink rounded-full transition-all duration-300"
                 style={{ width: `${progressWidthPct}%` }}
@@ -197,80 +197,37 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void goToStep(8)}
-            className="text-xs text-muted hover:text-ink transition-colors shrink-0 cursor-pointer"
-          >
-            Skip
-          </button>
-        </div>
-
-        {/* Persistent Live Background Fetch Ticker on Steps 5 & 6 */}
-        {state.onboardingStep >= 5 && state.onboardingStep <= 6 ? (
-          <div className="border-t border-rule/80 bg-surface/90">
-            <div className="max-w-5xl mx-auto px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3 shrink-0">
+            {state.onboardingStep >= 5 && state.onboardingStep <= 6 ? (
+              <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface/90 border border-rule/80 text-[11px] text-ink-soft">
                 <span
-                  className={`w-2 h-2 rounded-full ${
+                  className={`w-1.5 h-1.5 rounded-full ${
                     tickerPct >= 100
                       ? "bg-emerald-600"
                       : "bg-cobalt animate-pulse"
                   }`}
                 />
-                <span className="font-medium text-ink">
+                <span>
                   {tickerPct >= 100
-                    ? state.hasCompanyBrand
-                      ? `✓ ${domain} Brand Kit + Creator Voices Ready!`
-                      : "✓ Personal Voice + Creator Library Ready!"
-                    : state.hasCompanyBrand
-                      ? `Scanning ${domain} & LinkedIn in background...`
-                      : "Calibrating your LinkedIn voice & matching creators..."}
+                    ? "Brand synced"
+                    : `Syncing ${state.hasCompanyBrand ? domain : "profile"} · ${tickerPct}%`}
                 </span>
-                <span className="text-[11px] font-mono text-cobalt font-semibold">
-                  {tickerPct}%
-                </span>
-              </div>
+              </span>
+            ) : null}
 
-              <div className="flex items-center gap-3.5 text-[11px] text-muted">
-                <span
-                  className={
-                    tickerPct >= 55 ? "text-emerald-700 font-medium" : ""
-                  }
-                >
-                  {tickerPct >= 55 ? "✓" : "○"}{" "}
-                  {state.hasCompanyBrand ? "Website" : "Profile"}
-                </span>
-                <span
-                  className={
-                    tickerPct >= 75 ? "text-emerald-700 font-medium" : ""
-                  }
-                >
-                  {tickerPct >= 75 ? "✓" : "○"}{" "}
-                  {state.hasCompanyBrand ? "Colors & Logo" : "Past Posts"}
-                </span>
-                <span
-                  className={
-                    tickerPct >= 90 ? "text-emerald-700 font-medium" : ""
-                  }
-                >
-                  {tickerPct >= 90 ? "✓" : "○"} LinkedIn Voice
-                </span>
-                <span
-                  className={
-                    tickerPct >= 100 ? "text-emerald-700 font-medium" : ""
-                  }
-                >
-                  {tickerPct >= 100 ? "✓" : "○"} Creator Library
-                </span>
-              </div>
-            </div>
+            <button
+              type="button"
+              onClick={() => void goToStep(8)}
+              className="text-xs text-muted hover:text-ink transition-colors cursor-pointer"
+            >
+              Skip
+            </button>
           </div>
-        ) : null}
+        </div>
       </header>
 
       {/* Main Stage */}
-      <main className="flex-1 flex items-center justify-center px-6 py-6">
+      <main className="flex-1 flex items-center justify-center px-6 py-4">
         <div className="w-full max-w-5xl">
           {state.onboardingStep === 1 ? (
             <Step1Icp

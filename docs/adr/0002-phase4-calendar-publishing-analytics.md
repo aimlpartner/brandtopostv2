@@ -4,7 +4,7 @@
 Accepted (Phase 4)
 
 ## Context
-Phase 4 brings the LinkedIn publishing loop online across `/calendar`, `/posts` shared modals, Trigger.dev background tasks, `/api/webhooks/bundle-social`, and `/analytics` Tab 1 while maintaining zero vendor SDK leakage outside `packages/providers` and strict protection against accidental or duplicate publishing.
+Phase 4 brings the LinkedIn publishing loop online across `/calendar`, `/posts` shared modals, Inngest background functions, `/api/webhooks/bundle-social`, and `/analytics` Tab 1 while maintaining zero vendor SDK leakage outside `packages/providers` and strict protection against accidental or duplicate publishing.
 
 ## Decisions
 1. **Unified Post & Calendar Source of Truth (`packages/db/src/posts-store.ts`):** Calendar events map directly onto workspace post records (`calendarDateIso`, `calendarTimeLabel`, `calendarHour`, `scheduledForIso`), keeping `/posts`, `/calendar` (Month, Week, Day, Agenda, Status, List), and `/analytics` synchronized in real time.

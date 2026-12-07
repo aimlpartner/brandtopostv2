@@ -947,6 +947,24 @@ export async function hydrateWorkspaceFromPostgres(
   }
 }
 
+export async function hydrateAllWorkspacesFromPostgres(): Promise<number> {
+  if (!isLivePostgresMode()) {
+    return 0;
+  }
+
+  try {
+    const db = getDb();
+    const rows = await db.select({ id: workspaces.id }).from(workspaces);
+    for (const row of rows) {
+      await hydrateWorkspaceFromPostgres(row.id);
+    }
+    return rows.length;
+  } catch (err) {
+    logger.warn({ err }, "Failed to hydrate all workspaces for cron execution");
+    return 0;
+  }
+}
+
 export async function hydrateByPublicTokenOrMcpFromPostgres(input: {
   rawPublicToken?: string;
   rawMcpBearerToken?: string;

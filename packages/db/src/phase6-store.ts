@@ -6,6 +6,7 @@ import type {
   UsageMetric,
 } from "@brandtopost/contracts";
 import { hashSecretToken } from "./voice-team-store";
+import { REAL_ICP_INSPIRATION_POSTS } from "./icp-inspiration-seed";
 import { updateWorkspaceCoreState } from "./workspace-store";
 import {
   isLivePostgresMode,
@@ -995,14 +996,28 @@ export function getOrCreateWorkspaceInspirationState(
     return structuredClone(existing);
   }
 
-  const posts = SEEDED_INSPIRATION_POSTS.map((p) => structuredClone(p));
+  const posts = [
+    ...REAL_ICP_INSPIRATION_POSTS.map((p) => structuredClone(p)),
+    ...SEEDED_INSPIRATION_POSTS.map((p) => {
+      const cloned = structuredClone(p);
+      cloned.following = false;
+      cloned.saved = false;
+      return cloned;
+    }),
+  ];
   const followedSlugs = Array.from(
     new Set(posts.filter((p) => p.following).map((p) => p.creatorSlug))
   );
 
   const created: WorkspaceInspirationState = {
     workspaceId,
-    topics: ["All", "Artificial Intelligence", "Business Strategy", "Marketing"],
+    topics: [
+      "All",
+      "Artificial Intelligence",
+      "Business Strategy",
+      "Marketing",
+      "Career & Growth",
+    ],
     followedSlugs,
     posts,
     lastSyncedAtIso: new Date().toISOString(),

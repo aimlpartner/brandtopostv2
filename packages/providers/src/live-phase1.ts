@@ -424,6 +424,80 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
   }
 }
 
+export interface RawApifyLinkedInPostItem {
+  type?: string;
+  images?: string[];
+  isActivity?: boolean;
+  rootShare?: boolean | Record<string, unknown>;
+  resharedPost?: unknown;
+  urn?: string;
+  url?: string;
+  text?: string;
+  numLikes?: number;
+  numComments?: number;
+  numShares?: number;
+  postedAtISO?: string;
+  author?: {
+    firstName?: string;
+    lastName?: string;
+    occupation?: string;
+    publicId?: string;
+    picture?: string;
+  };
+  authorProfileId?: string;
+  authorName?: string;
+  authorHeadline?: string;
+  authorProfilePicture?: string;
+  authorProfileUrl?: string;
+  authorFollowersCount?: number;
+  inputUrl?: string;
+}
+
+export function isOriginalCreatorPostItem(
+  item: RawApifyLinkedInPostItem,
+  expectedSlug: string
+): boolean {
+  if (!item.text || item.text.trim().length < 20) {
+    return false;
+  }
+  if (item.isActivity === true) {
+    return false;
+  }
+  if (item.rootShare === false || (item.rootShare && typeof item.rootShare === "object")) {
+    return false;
+  }
+  if (item.resharedPost) {
+    return false;
+  }
+
+  const normalizedExpected = decodeURIComponent(expectedSlug).trim().toLowerCase();
+  const rawAuthorSlug = (
+    item.author?.publicId ??
+    item.authorProfileId ??
+    item.authorProfileUrl?.match(/linkedin\.com\/in\/([^/?#]+)/i)?.[1] ??
+    ""
+  );
+  const normalizedAuthor = decodeURIComponent(rawAuthorSlug).trim().toLowerCase();
+
+  if (normalizedExpected && normalizedAuthor && normalizedAuthor !== normalizedExpected) {
+    return false;
+  }
+
+  return true;
+}
+
+function mapApifyMediaKind(
+  rawType?: string,
+  images?: string[]
+): "none" | "image" | "pdf_carousel" | "video" {
+  if (rawType === "document" || rawType === "carousel") return "pdf_carousel";
+  if (rawType === "linkedinVideo" || rawType === "video") return "video";
+  if (rawType === "image" || (Array.isArray(images) && images.length > 0)) {
+    return "image";
+  }
+  return "none";
+}
+
 export class ApifyLinkedInScraperAdapter implements LinkedInScraperPort {
   async scrapeCreatorPosts(linkedinProfileUrl: string, limit: number) {
     const env = getEnv();
@@ -437,8 +511,12 @@ export class ApifyLinkedInScraperAdapter implements LinkedInScraperPort {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            profileUrls: [linkedinProfileUrl],
-            maxPosts: limit,
+            urls: [linkedinProfileUrl],
+            limitPerSource: limit,
+            deepScrape: true,
+            fetchDocumentDetails: false,
+            numComments: 0,
+            numLikes: 0,
           }),
           signal,
         });
@@ -447,43 +525,41 @@ export class ApifyLinkedInScraperAdapter implements LinkedInScraperPort {
           throw classifyHttpStatus(res.status, "apify");
         }
 
-        const items = (await res.json()) as Array<{
-          urn?: string;
-          url?: string;
-          text?: string;
-          numLikes?: number;
-          numComments?: number;
-          numShares?: number;
-          postedAtISO?: string;
-          authorName?: string;
-          authorHeadline?: string;
-          authorProfilePicture?: string;
-          authorFollowersCount?: number;
-        }>;
+        const items = (await res.json()) as RawApifyLinkedInPostItem[];
 
         const slugMatch = linkedinProfileUrl.match(
           /linkedin\.com\/in\/([^/?#]+)/i
         );
-        const slug = (slugMatch?.[1] ?? "linkedin-creator").toLowerCase();
-        const first = items[0];
+        const slug = decodeURIComponent(
+          slugMatch?.[1] ?? "linkedin-creator"
+        ).toLowerCase();
+
+        const originalItems = (Array.isArray(items) ? items : []).filter(
+          (item) => isOriginalCreatorPostItem(item, slug)
+        );
+        const first = originalItems[0] ?? items[0];
 
         const profile = ScrapedProfileDtoSchema.parse({
           linkedinSlug: slug,
-          fullName: first?.authorName ?? slug,
-          headline: first?.authorHeadline,
-          avatarUrl: first?.authorProfilePicture,
+          fullName:
+            first?.authorName ??
+            ([first?.author?.firstName, first?.author?.lastName]
+              .filter(Boolean)
+              .join(" ") ||
+              slug),
+          headline: first?.author?.occupation ?? first?.authorHeadline,
+          avatarUrl: first?.authorProfilePicture ?? first?.author?.picture,
           followerCount: first?.authorFollowersCount,
         });
 
-        const posts = items
-          .filter((item) => Boolean(item.text && item.text.trim().length > 0))
+        const posts = originalItems
           .slice(0, limit)
           .map((item, index) =>
             ScrapedPostDtoSchema.parse({
               externalPostUrn: item.urn ?? `urn:li:activity:${slug}_${index}`,
               postUrl: item.url,
               bodyText: item.text ?? "",
-              mediaKind: "none",
+              mediaKind: mapApifyMediaKind(item.type, item.images),
               likesCount: item.numLikes ?? 0,
               commentsCount: item.numComments ?? 0,
               repostsCount: item.numShares ?? 0,

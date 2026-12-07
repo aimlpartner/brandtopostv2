@@ -4,7 +4,7 @@
 Accepted (Phase 0 — Day-0 Scaffold)
 
 ## Context
-BrandToPost v2 eliminates v1 timeouts, vendor coupling, double-publishing, and brittle prompts by enforcing 12 non-negotiable engineering rules across Next.js (`apps/web`), Trigger.dev (`apps/jobs`), and LiveKit (`apps/voice-agent`).
+BrandToPost v2 eliminates v1 timeouts, vendor coupling, double-publishing, and brittle prompts by enforcing 12 non-negotiable engineering rules across Next.js (`apps/web`), Inngest (`apps/jobs` + `/api/inngest`), and LiveKit (`apps/voice-agent`).
 
 ## Decisions
 1. **Monorepo (`pnpm@9` + `turbo@2`):** Shared strict TypeScript (`strict: true`, `noUncheckedIndexedAccess: true`, zero `any`) via `tsconfig.base.json`.

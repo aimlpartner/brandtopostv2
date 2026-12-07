@@ -12,7 +12,7 @@
 
 | What Broke in v1 | Root Architectural Cause | v2 Structural Fix |
 | :--- | :--- | :--- |
-| Post or visual generation timed out mid-request | Long AI / rendering work ran inside synchronous HTTP routes | **2-second HTTP rule:** Web routes validate, write state, and enqueue a durable **Trigger.dev** job; UI updates live via **Supabase Realtime** |
+| Post or visual generation timed out mid-request | Long AI / rendering work ran inside synchronous HTTP routes | **2-second HTTP rule:** Web routes validate, write state, and enqueue a durable **Inngest** job; UI updates live via **Supabase Realtime** |
 | Changing or fixing one API broke 15 files | Vendor SDKs imported directly inside UI routes and components | **Ports & Adapters (`packages/providers`):** App code only calls our own TypeScript interfaces; vendor SDKs are banned outside `packages/providers` via ESLint |
 | Visuals overflowed, overlapped faces, or looked repetitive | Fixed coordinate boxes and unverified image outputs | **`VisualSpec` JSON contract + Vision Saliency Continuous Solver + Cloudflare Chromium vector render + Vision QC Gate (`≥ 8/10`) + automatic fallback chain** |
 | Scheduled posts double-published or silently never fired | Naive cron queries without row locks, versioning, or idempotency | **Optimistic `version` lock + `SELECT ... FOR UPDATE` + deterministic idempotency keys + 5-min overdue safety sweeper** |
@@ -20,7 +20,7 @@
 | Tweaking a prompt fixed one case and ruined ten others | Unversioned inline prompt strings | **Versioned prompt files (`prompts/*.md`) + 40-case golden eval suite run in CI** |
 | Onboarding felt slow waiting on scrapes and crawls | Sequential blocking steps during signup | **Parallel background prefetch:** LinkedIn scrape starts at Step 3 and site crawl starts at Step 4 while the user taps through Steps 5–6 |
 | Daily call times shifted by 1 hour twice a year | Storing fixed UTC offsets instead of user timezones | **Store IANA timezone (`America/New_York`) + recompute next UTC fire timestamp after every run** |
-| Bugs discovered by angry users instead of engineering | Missing tracing across web → queue → AI/vendor | **End-to-end `correlationId` propagated from browser action → Trigger.dev → vendor call → Sentry & `ai_calls` ledger** |
+| Bugs discovered by angry users instead of engineering | Missing tracing across web → queue → AI/vendor | **End-to-end `correlationId` propagated from browser action → Inngest → vendor call → Sentry & `ai_calls` ledger** |
 
 ---
 
@@ -29,7 +29,7 @@
 1. **Strict TypeScript everywhere (`strict: true`, `noUncheckedIndexedAccess: true`).** Zero `any` across web, jobs, and voice agent.
 2. **Zod validation at every trust boundary:** HTTP/Server Action inputs, webhooks, env vars, job payloads, DB `jsonb` columns, and all LLM responses.
 3. **Zero vendor SDK imports outside `packages/providers`.** Enforced in CI via `eslint-plugin-boundaries`.
-4. **All web requests finish in `< 2 seconds`.** Anything involving scraping, crawling, image generation, Chromium rendering, or multi-post fan-out runs in Trigger.dev.
+4. **All web requests finish in `< 2 seconds`.** Anything involving scraping, crawling, image generation, Chromium rendering, or multi-post fan-out runs in Inngest.
 5. **Postgres is the single source of truth.** Background workers pass `{ id, expectedVersion }` only and re-read fresh DB rows before acting.
 6. **Every external side effect carries an `idempotencyKey`** (LinkedIn publish, first comment, outbound phone call, email send, billing mutation).
 7. **Every status column transitions exclusively through `packages/core/state-machines/*`** inside a DB transaction that bumps `version` and appends to `audit_log`.
@@ -73,7 +73,7 @@ sequenceDiagram
     actor User
     participant Web as Next.js (/onboarding)
     participant DB as Supabase Postgres + Realtime
-    participant Jobs as Trigger.dev
+    participant Jobs as Inngest
     participant Ext as bundle.social / Apify / Cloudflare / LiveKit
 
     User->>Web: Step 1 (ICP role) + Step 2 (Endgame goals)
@@ -131,7 +131,7 @@ sequenceDiagram
 
 Every single view in `brandtopost_app_skeleton.html` maps 1-for-1 to a Next.js App Router route under `apps/web/app/(workspace)/` sharing the persistent `236px` left sidebar layout:
 
-| HTML View / Modal | Production Route | Core User Actions | Server Actions / Endpoints | Trigger.dev Tasks | DB Tables Read / Written |
+| HTML View / Modal | Production Route | Core User Actions | Server Actions / Endpoints | Inngest Functions | DB Tables Read / Written |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Sidebar Shell** (`#ws-account-menu`) | `app/(workspace)/layout.tsx` | View connected personal LinkedIn status, jump to My Brain, view visual/voice usage meter | Server Component layout query + Realtime subscription | None | `workspaces`, `social_accounts`, `usage_ledger` |
 | **View 1: Posts** (`#view-write`) | `/posts` | Guided AI (`Angle + Topic + Proof`) or Manual write; pick Voice, Delivery (`Auto`, `Single`, `PDF`, `Text only`), optional art direction, `Mention Brand` checkbox; filter `All/Drafts/Planned/Scheduled`; inline visual actions (`↻ Regenerate`, `Switch PDF/Single`, `Upload`, `Remove`) | `createGuidedPostAction`, `createManualPostAction`, `regenerateVisualAction`, `switchVisualFormatAction`, `uploadCustomVisualAction`, `removeVisualAction` | `post.generate`, `visual.generate`, `visual.switch-format` | `posts`, `post_versions`, `post_first_comments`, `visual_specs`, `visual_assets` |
@@ -168,7 +168,7 @@ flowchart TB
         WHINGEST["Webhook Receiver (/api/webhooks/*)"]
     end
 
-    subgraph Trigger["Trigger.dev Cloud (apps/jobs)"]
+    subgraph Inngest["Inngest Durable Workflows (apps/jobs + /api/inngest)"]
         T_OB["Onboarding Crawl & Scrape Workers"]
         T_POST["Caption + Visual + Chromium PDF Pipeline"]
         T_PUB["Exact-Minute Publisher + 1st Comment + Sweeper"]
@@ -201,18 +201,18 @@ flowchart TB
     MCPCLI <--> MCPSRV
     NEXT --> SUPA
     MCPSRV --> SUPA
-    NEXT -- "Enqueue" --> Trigger
-    MCPSRV -- "Enqueue" --> Trigger
-    Trigger --> SUPA
-    Trigger --> R2
-    Trigger --> Vendors
+    NEXT -- "Enqueue" --> Inngest
+    MCPSRV -- "Enqueue" --> Inngest
+    Inngest --> SUPA
+    Inngest --> R2
+    Inngest --> Vendors
     T_VOICE -- "Dispatch" --> LKAGENT
     LKAGENT <--> LKSIP <--> USPHONE
     BROWSER <-->|"WebRTC Orb"| LKAGENT
     LKAGENT -- "Transcript Webhook" --> WHINGEST
     BUNDLE -- "Publish Webhooks" --> WHINGEST
     WHINGEST --> SUPA
-    WHINGEST -- "Enqueue" --> Trigger
+    WHINGEST -- "Enqueue" --> Inngest
 ```
 
 ---
@@ -243,12 +243,13 @@ brandtopost/
 │   │   │   ├── r/[token]/          # Public no-login teammate draft card
 │   │   │   ├── p/[token]/          # Public 15-min post-call preview / cancel
 │   │   │   └── api/
+│   │   │       ├── inngest/        # Durable Inngest v4 serve endpoint (GET/POST/PUT)
 │   │   │       ├── linkedin/       # bundle.social OAuth start + callback
 │   │   │       ├── webhooks/       # bundle-social, livekit, stripe
 │   │   │       ├── mcp/            # Streamable HTTP MCP server
 │   │   │       ├── oauth/          # OAuth 2.1 PKCE + Dynamic Client Registration for MCP
 │   │   │       └── public/         # Token-scoped endpoints for /v, /r, /p
-│   ├── jobs/                       # Trigger.dev v3 tasks (thin wrappers calling packages/core)
+│   ├── jobs/                       # Inngest v4 functions & crons (thin wrappers calling packages/core)
 │   └── voice-agent/                # LiveKit Agents worker (TypeScript + gemini-3.8-live)
 ├── packages/
 │   ├── contracts/                  # Shared Zod schemas (Domain DTOs, VisualSpec, AI JSON, Job payloads)
@@ -710,7 +711,7 @@ CREATE TABLE audit_log (
 
 ## 7. State Machines (`packages/core/state-machines`)
 
-All transitions validate `currentState → nextState`, increment `version`, write `audit_log`, and enqueue downstream Trigger.dev jobs inside a single database transaction:
+All transitions validate `currentState → nextState`, increment `version`, write `audit_log`, and enqueue downstream Inngest functions inside a single database transaction:
 
 1. **Post State Machine:** `draft` ↔ `planned` (safe inert slot; publisher ignores `planned` rows completely) → `scheduled` → `publishing` → `published` (or `retrying` → `failed` → manual `scheduled`).
 2. **Visual State Machine:** `none` → `queued` → `generating` (Art Director → Plate Gen/Matte/SVG → Vision Saliency → Cloudflare Chromium Render → Vision QC Gate `≥ 8/10`) → `ready` (or up to 2 `~1s` layout re-solves → 1 plate regeneration → `degraded_text_only` so the post is **never** stuck).
@@ -718,7 +719,7 @@ All transitions validate `currentState → nextState`, increment `version`, writ
 
 ---
 
-## 8. Complete Trigger.dev v3 Task & Cron Catalog (`apps/jobs`)
+## 8. Complete Inngest v4 Function & Cron Catalog (`apps/jobs`)
 
 | Task ID | Queue & Concurrency | Max Duration | Retries | Triggered By | Exact Responsibility |
 | :--- | :--- | :---: | :---: | :--- | :--- |
@@ -789,9 +790,10 @@ SUPABASE_SERVICE_ROLE_KEY=
 DATABASE_URL=                                 # Transaction pooler (port 6543) for serverless
 DIRECT_DATABASE_URL=                          # Session/direct (port 5432) for Drizzle migrations
 
-# --- 2. Trigger.dev v3 ---
-TRIGGER_SECRET_KEY=
-TRIGGER_PROJECT_ID=
+# --- 2. Inngest v3/v4 (Durable Background Jobs & Cron) ---
+INNGEST_EVENT_KEY=
+INNGEST_SIGNING_KEY=
+INNGEST_APP_ID=brandtopost
 
 # --- 3. bundle.social (LinkedIn OAuth, Posts, PDFs, First Comment, Analytics) ---
 BUNDLE_SOCIAL_API_KEY=
@@ -843,7 +845,7 @@ NEXT_PUBLIC_POSTHOG_KEY=
 ## 11. Security, Observability & Testing Guardrails
 
 - **US TCPA Voice Call Safety (`packages/core/policies/call-policy.ts`):** Hard-blocks dispatching any outbound `+1` call unless: **(a)** `phone_verified = true`, **(b)** unrevoked `call_consents` row exists, **(c)** current local time in `workspace.timezone` is strictly between `08:00` and `21:00`, and **(d)** `call_attempts_today < 3`. Every call opens with explicit AI identification and honors spoken `"stop calling"` immediately.
-- **Observability:** Every Server Action, API route, and webhook creates a `correlationId` (`AsyncLocalStorage`), passes it into Trigger.dev metadata, attaches it to Sentry scopes, and logs structured JSON (`ai_calls`, `publish_attempts`). Alerts fire on Slack/email if publish error rate exceeds `2%`, any post stays in `publishing` `> 10 min`, or daily AI spend crosses budget.
+- **Observability:** Every Server Action, API route, and webhook creates a `correlationId` (`AsyncLocalStorage`), passes it into Inngest event payloads, attaches it to Sentry scopes, and logs structured JSON (`ai_calls`, `publish_attempts`). Alerts fire on Slack/email if publish error rate exceeds `2%`, any post stays in `publishing` `> 10 min`, or daily AI spend crosses budget.
 - **Testing Matrix (`PROVIDERS_MODE=fake`):**
   1. **Unit (`Vitest`):** State machines, 100+ cliché caption linter, 50ch mobile fold math, DST timezone recurrence, continuous layout solver, outlier score math.
   2. **Contract (`Vitest`):** Recorded real fixtures for `bundle.social`, Cloudflare Browser Run, Gemini structured JSON, Apify, Deepgram.
@@ -860,7 +862,7 @@ When starting the implementation workspace, execute in this exact sequence so **
 1. **Scaffold Monorepo:** Initialize `pnpm` workspace + `turbo.json` + shared `tsconfig.base.json` (`strict: true`) + `eslint-plugin-boundaries` locking `packages/providers` isolation.
 2. **Wire Config & Schemas:** Create `packages/config/src/env.ts` (Zod env contract above) + `packages/contracts` (`VisualSpec`, `VoiceProfileV6`, `PostDraftJson`) + all port interfaces and **in-memory Fake adapters** (`PROVIDERS_MODE=fake`).
 3. **Database & Auth:** Initialize `supabase/` CLI config + `packages/db` Drizzle schema (all tables in Section 6) + generate initial migration + enable `pgvector` & Realtime on `onboarding_runs`, `posts`, `visual_specs`, `writing_styles`, `voice_sessions` + wire Google OAuth in `/login` & `/auth/callback`.
-4. **Jobs & Observability:** Initialize `apps/jobs` (`Trigger.dev v3` config + queues) + `packages/observability` (Sentry + Pino + `correlationId`).
+4. **Jobs & Observability:** Initialize `apps/jobs` (`Inngest` functions + shared concurrency queues + `/api/inngest`) + `packages/observability` (Sentry + Pino + `correlationId`).
 5. **Gate Check:** `pnpm turbo build test typecheck` passes `100%` with `PROVIDERS_MODE=fake` before building UI screens.
 
 ### Phase 1 — Convert Onboarding Prototype (`brandtopost_onboarding_skeleton.html` → `/onboarding`)

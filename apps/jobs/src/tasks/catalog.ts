@@ -7,6 +7,7 @@ import {
   PublishPostJobPayloadSchema,
   TASK_IDS,
   TeamFanOutDraftsJobPayloadSchema,
+  toInngestEventName,
   TranscribeExecLinkJobPayloadSchema,
   VersionedEntityJobPayloadSchema,
   VoiceFanOutPostsJobPayloadSchema,
@@ -30,13 +31,24 @@ import {
   runPublishSweeperWorkflow,
   runTeamFanOutDraftsWorkflow,
   runTranscribeExecLinkWorkflow,
+  runVisualGenerateWorkflow,
+  runVoiceDispatchCallWorkflow,
   runVoiceFanOutPostsWorkflow,
   runVoiceVerifyPhoneJobWorkflow,
 } from "@brandtopost/core";
+import {
+  flushPendingPostgresWrites,
+  hydrateAllWorkspacesFromPostgres,
+  hydrateWorkspaceFromPostgres,
+} from "@brandtopost/db";
 import { inspectAndCleanCaption } from "@brandtopost/lint";
-import { createLogger, withCorrelationContext } from "@brandtopost/observability";
+import {
+  createLogger,
+  withCorrelationContext,
+} from "@brandtopost/observability";
 import { getProviders } from "@brandtopost/providers";
-import { schedules, task } from "@trigger.dev/sdk/v3";
+import type { GetStepTools } from "inngest";
+import { inngest } from "../client";
 import {
   apifyQueue,
   cfBrowserQueue,
@@ -48,6 +60,65 @@ import {
 } from "../queues";
 
 const logger = createLogger("apps/jobs");
+
+type InngestStepTools = GetStepTools<typeof inngest>;
+
+function extractCleanJobPayload(rawData: unknown): {
+  cleanPayload: Record<string, unknown>;
+  delayUntilDate: Date | null;
+} {
+  const record =
+    rawData && typeof rawData === "object"
+      ? ({ ...(rawData as Record<string, unknown>) } as Record<string, unknown>)
+      : {};
+  let delayUntilDate: Date | null = null;
+  if (typeof record.__delayUntilIso === "string") {
+    const parsedMs = Date.parse(record.__delayUntilIso);
+    if (!Number.isNaN(parsedMs)) {
+      delayUntilDate = new Date(parsedMs);
+    }
+  }
+  delete record.__delayUntilIso;
+  return { cleanPayload: record, delayUntilDate };
+}
+
+async function runDurableWorkspaceJob<TResult>(
+  step: InngestStepTools,
+  rawEventData: unknown,
+  handler: (cleanPayload: Record<string, unknown>) => Promise<TResult>
+): Promise<unknown> {
+  const { cleanPayload, delayUntilDate } = extractCleanJobPayload(rawEventData);
+
+  if (delayUntilDate && delayUntilDate.getTime() > Date.now() + 1000) {
+    await step.sleepUntil("wait-until-scheduled", delayUntilDate);
+  }
+
+  return step.run("execute-workflow", async () => {
+    const workspaceId =
+      typeof cleanPayload.workspaceId === "string"
+        ? cleanPayload.workspaceId
+        : null;
+    if (workspaceId) {
+      await hydrateWorkspaceFromPostgres(workspaceId);
+    }
+    const result = await handler(cleanPayload);
+    await flushPendingPostgresWrites();
+    return result;
+  });
+}
+
+async function runDurableCronJob<TResult>(
+  step: InngestStepTools,
+  stepId: string,
+  handler: () => Promise<TResult>
+): Promise<unknown> {
+  return step.run(stepId, async () => {
+    await hydrateAllWorkspacesFromPostgres();
+    const result = await handler();
+    await flushPendingPostgresWrites();
+    return result;
+  });
+}
 
 export async function executePostGenerateHandler(rawPayload: unknown) {
   const payload = VersionedEntityJobPayloadSchema.parse(rawPayload);
@@ -123,106 +194,211 @@ export async function executeDispatchCallHandler(
   );
 }
 
-export const onboardingScanLinkedinTask = task({
-  id: TASK_IDS.onboardingScanLinkedin,
-  queue: apifyQueue,
-  maxDuration: 180,
-  retry: { maxAttempts: 2 },
-  run: async (raw: unknown) => {
-    const payload = WorkspaceJobBaseSchema.parse(raw);
-    await runOnboardingLinkedInScanWorkflow({
-      workspaceId: payload.workspaceId,
-    });
-    return { status: "ready", workspaceId: payload.workspaceId };
+export const onboardingScanLinkedinTask = inngest.createFunction(
+  {
+    id: TASK_IDS.onboardingScanLinkedin,
+    triggers: [{ event: toInngestEventName(TASK_IDS.onboardingScanLinkedin) }],
+    concurrency: apifyQueue.concurrency,
+    retries: 2,
   },
-});
+  async ({ event, step }) =>
+    runDurableWorkspaceJob(step, event.data, async (raw) => {
+      const payload = WorkspaceJobBaseSchema.parse(raw);
+      return withCorrelationContext(
+        {
+          correlationId: payload.correlationId,
+          workspaceId: payload.workspaceId,
+          actor: "system:job",
+        },
+        async () => {
+          await runOnboardingLinkedInScanWorkflow({
+            workspaceId: payload.workspaceId,
+          });
+          return { status: "ready", workspaceId: payload.workspaceId };
+        }
+      );
+    })
+);
 
-export const onboardingCrawlBrandSiteTask = task({
-  id: TASK_IDS.onboardingCrawlBrandSite,
-  queue: cfBrowserQueue,
-  maxDuration: 90,
-  retry: { maxAttempts: 2 },
-  run: async (raw: unknown) => {
-    const payload = WorkspaceJobBaseSchema.parse(raw);
-    const websiteUrl =
-      typeof (raw as { websiteUrl?: unknown })?.websiteUrl === "string"
-        ? ((raw as { websiteUrl: string }).websiteUrl)
-        : "https://brandtopost.com";
-    await runOnboardingBrandCrawlWorkflow({
-      workspaceId: payload.workspaceId,
-      websiteUrl,
-    });
-    return { status: "ready", workspaceId: payload.workspaceId };
+export const onboardingCrawlBrandSiteTask = inngest.createFunction(
+  {
+    id: TASK_IDS.onboardingCrawlBrandSite,
+    triggers: [
+      { event: toInngestEventName(TASK_IDS.onboardingCrawlBrandSite) },
+    ],
+    concurrency: cfBrowserQueue.concurrency,
+    retries: 2,
   },
-});
+  async ({ event, step }) =>
+    runDurableWorkspaceJob(step, event.data, async (raw) => {
+      const payload = WorkspaceJobBaseSchema.parse(raw);
+      const websiteUrl =
+        typeof raw.websiteUrl === "string"
+          ? raw.websiteUrl
+          : "https://brandtopost.com";
+      return withCorrelationContext(
+        {
+          correlationId: payload.correlationId,
+          workspaceId: payload.workspaceId,
+          actor: "system:job",
+        },
+        async () => {
+          await runOnboardingBrandCrawlWorkflow({
+            workspaceId: payload.workspaceId,
+            websiteUrl,
+          });
+          return { status: "ready", workspaceId: payload.workspaceId };
+        }
+      );
+    })
+);
 
-export const onboardingGenerateStarterPostsTask = task({
-  id: TASK_IDS.onboardingGenerateStarterPosts,
-  queue: llmGeminiQueue,
-  maxDuration: 90,
-  retry: { maxAttempts: 2 },
-  run: async (raw: unknown) => {
-    const payload = WorkspaceJobBaseSchema.parse(raw);
-    const cards = await runGenerateStarterPostsWorkflow({
-      workspaceId: payload.workspaceId,
-    });
-    return { status: "ready", count: cards.length, workspaceId: payload.workspaceId };
+export const onboardingGenerateStarterPostsTask = inngest.createFunction(
+  {
+    id: TASK_IDS.onboardingGenerateStarterPosts,
+    triggers: [
+      { event: toInngestEventName(TASK_IDS.onboardingGenerateStarterPosts) },
+    ],
+    concurrency: llmGeminiQueue.concurrency,
+    retries: 2,
   },
-});
+  async ({ event, step }) =>
+    runDurableWorkspaceJob(step, event.data, async (raw) => {
+      const payload = WorkspaceJobBaseSchema.parse(raw);
+      return withCorrelationContext(
+        {
+          correlationId: payload.correlationId,
+          workspaceId: payload.workspaceId,
+          actor: "system:job",
+        },
+        async () => {
+          const cards = await runGenerateStarterPostsWorkflow({
+            workspaceId: payload.workspaceId,
+          });
+          return {
+            status: "ready",
+            count: cards.length,
+            workspaceId: payload.workspaceId,
+          };
+        }
+      );
+    })
+);
 
-export const brainEmbedChapterTask = task({
-  id: TASK_IDS.brainEmbedChapter,
-  queue: llmGeminiQueue,
-  maxDuration: 45,
-  retry: { maxAttempts: 2 },
-  run: async (raw: unknown) => {
-    const payload = WorkspaceJobBaseSchema.parse(raw);
-    const chapterKey =
-      typeof (raw as { chapterKey?: unknown })?.chapterKey === "string"
-        ? ((raw as { chapterKey: string }).chapterKey)
-        : "identity";
-    return runBrainEmbedChapterWorkflow({
-      workspaceId: payload.workspaceId,
-      chapterKey,
-    });
+export const brainEmbedChapterTask = inngest.createFunction(
+  {
+    id: TASK_IDS.brainEmbedChapter,
+    triggers: [{ event: toInngestEventName(TASK_IDS.brainEmbedChapter) }],
+    concurrency: llmGeminiQueue.concurrency,
+    retries: 2,
   },
-});
+  async ({ event, step }) =>
+    runDurableWorkspaceJob(step, event.data, async (raw) => {
+      const payload = WorkspaceJobBaseSchema.parse(raw);
+      const chapterKey =
+        typeof raw.chapterKey === "string" ? raw.chapterKey : "identity";
+      return withCorrelationContext(
+        {
+          correlationId: payload.correlationId,
+          workspaceId: payload.workspaceId,
+          actor: "system:job",
+        },
+        async () =>
+          runBrainEmbedChapterWorkflow({
+            workspaceId: payload.workspaceId,
+            chapterKey,
+          })
+      );
+    })
+);
 
-export const postGenerateTask = task({
-  id: TASK_IDS.postGenerate,
-  queue: llmGeminiQueue,
-  maxDuration: 60,
-  retry: { maxAttempts: 2 },
-  run: executePostGenerateHandler,
-});
-
-export const visualGenerateTask = task({
-  id: TASK_IDS.visualGenerate,
-  queue: geminiImageQueue,
-  maxDuration: 90,
-  retry: { maxAttempts: 2 },
-  run: async (raw: unknown) => {
-    const payload = VersionedEntityJobPayloadSchema.parse(raw);
-    return { status: "ready", postId: payload.id };
+export const postGenerateTask = inngest.createFunction(
+  {
+    id: TASK_IDS.postGenerate,
+    triggers: [{ event: toInngestEventName(TASK_IDS.postGenerate) }],
+    concurrency: llmGeminiQueue.concurrency,
+    retries: 2,
   },
-});
+  async ({ event, step }) =>
+    runDurableWorkspaceJob(step, event.data, (raw) =>
+      executePostGenerateHandler(raw)
+    )
+);
 
-export const styleCloneFromUrlTask = task({
-  id: TASK_IDS.styleCloneFromUrl,
-  queue: apifyQueue,
-  maxDuration: 180,
-  retry: { maxAttempts: 2 },
-  run: async (raw: unknown) => {
-    const payload = CloneStyleJobPayloadSchema.parse(raw);
-    await runCloneCreatorStyleWorkflow({
-      workspaceId: payload.workspaceId,
-      styleId: payload.styleId,
-      linkedinProfileUrl: payload.linkedinProfileUrl,
-      correlationId: payload.correlationId,
-    });
-    return { status: "ready", styleId: payload.styleId };
+export const visualGenerateTask = inngest.createFunction(
+  {
+    id: TASK_IDS.visualGenerate,
+    triggers: [{ event: toInngestEventName(TASK_IDS.visualGenerate) }],
+    concurrency: geminiImageQueue.concurrency,
+    retries: 2,
   },
-});
+  async ({ event, step }) =>
+    runDurableWorkspaceJob(step, event.data, async (raw) => {
+      const base = WorkspaceJobBaseSchema.parse(raw);
+      const postId =
+        typeof raw.postId === "string" && raw.postId.length > 0
+          ? raw.postId
+          : typeof raw.id === "string" && raw.id.length > 0
+            ? raw.id
+            : "";
+
+      if (postId.length > 0) {
+        const rawFmt = raw.requestedFormat;
+        const requestedFormat =
+          rawFmt === "single" || rawFmt === "pdf_deck" || rawFmt === "none"
+            ? rawFmt
+            : "auto";
+        await withCorrelationContext(
+          {
+            correlationId: base.correlationId,
+            workspaceId: base.workspaceId,
+            actor: "system:job",
+          },
+          async () =>
+            runVisualGenerateWorkflow({
+              workspaceId: base.workspaceId,
+              postId,
+              requestedFormat,
+              customArtDirection:
+                typeof raw.customArtDirection === "string"
+                  ? raw.customArtDirection
+                  : undefined,
+            })
+        );
+      }
+
+      return { status: "ready", postId };
+    })
+);
+
+export const styleCloneFromUrlTask = inngest.createFunction(
+  {
+    id: TASK_IDS.styleCloneFromUrl,
+    triggers: [{ event: toInngestEventName(TASK_IDS.styleCloneFromUrl) }],
+    concurrency: apifyQueue.concurrency,
+    retries: 2,
+  },
+  async ({ event, step }) =>
+    runDurableWorkspaceJob(step, event.data, async (raw) => {
+      const payload = CloneStyleJobPayloadSchema.parse(raw);
+      return withCorrelationContext(
+        {
+          correlationId: payload.correlationId,
+          workspaceId: payload.workspaceId,
+          actor: "system:job",
+        },
+        async () => {
+          await runCloneCreatorStyleWorkflow({
+            workspaceId: payload.workspaceId,
+            styleId: payload.styleId,
+            linkedinProfileUrl: payload.linkedinProfileUrl,
+            correlationId: payload.correlationId,
+          });
+          return { status: "ready", styleId: payload.styleId };
+        }
+      );
+    })
+);
 
 export async function executeVoiceVerifyPhoneHandler(rawPayload: unknown) {
   const parsed = VoiceVerifyPhoneJobPayloadSchema.safeParse(rawPayload);
@@ -248,7 +424,9 @@ export async function executeVoiceVerifyPhoneHandler(rawPayload: unknown) {
   return { verifiedDispatched: true, workspaceId: fallback.workspaceId };
 }
 
-export async function executeVoiceTranscribeExecLinkHandler(rawPayload: unknown) {
+export async function executeVoiceTranscribeExecLinkHandler(
+  rawPayload: unknown
+) {
   const payload = TranscribeExecLinkJobPayloadSchema.parse(rawPayload);
   return withCorrelationContext(
     {
@@ -261,6 +439,8 @@ export async function executeVoiceTranscribeExecLinkHandler(rawPayload: unknown)
         workspaceId: payload.workspaceId,
         voiceSessionId: payload.voiceSessionId,
         audioR2Key: payload.audioR2Key,
+        durationSecHint: payload.durationSecHint,
+        spokenTranscriptHint: payload.spokenTranscriptHint,
       });
       return {
         transcribed: true,
@@ -346,67 +526,114 @@ export async function executeAudioRetentionPurgeCronHandler(nowUtc?: Date) {
   );
 }
 
-export const voiceVerifyPhoneTask = task({
-  id: TASK_IDS.voiceVerifyPhone,
-  queue: voiceDispatchQueue,
-  maxDuration: 45,
-  retry: { maxAttempts: 1 },
-  run: executeVoiceVerifyPhoneHandler,
-});
-
-export const voiceDispatchCallTask = task({
-  id: TASK_IDS.voiceDispatchCall,
-  queue: voiceDispatchQueue,
-  maxDuration: 240,
-  retry: { maxAttempts: 1 },
-  run: (raw: unknown) => executeDispatchCallHandler(raw),
-});
-
-export const voiceTranscribeExecLinkTask = task({
-  id: TASK_IDS.voiceTranscribeExecLink,
-  queue: transcribeQueue,
-  maxDuration: 120,
-  retry: { maxAttempts: 3 },
-  run: executeVoiceTranscribeExecLinkHandler,
-});
-
-export const voiceFanOutPostsTask = task({
-  id: TASK_IDS.voiceFanOutPosts,
-  queue: llmGeminiQueue,
-  maxDuration: 90,
-  retry: { maxAttempts: 2 },
-  run: executeVoiceFanOutPostsHandler,
-});
-
-export const teamFanOutDraftsTask = task({
-  id: TASK_IDS.teamFanOutDrafts,
-  queue: llmGeminiQueue,
-  maxDuration: 90,
-  retry: { maxAttempts: 2 },
-  run: executeTeamFanOutDraftsHandler,
-});
-
-export const inspirationImportCreatorTask = task({
-  id: TASK_IDS.inspirationImportCreator,
-  queue: apifyQueue,
-  maxDuration: 120,
-  retry: { maxAttempts: 2 },
-  run: async (raw: unknown) => {
-    const payload = ImportInspirationCreatorJobPayloadSchema.parse(raw);
-    return withCorrelationContext(
-      {
-        correlationId: payload.correlationId,
-        workspaceId: payload.workspaceId,
-        actor: "system:job",
-      },
-      async () =>
-        importInspirationCreatorWorkflow({
-          workspaceId: payload.workspaceId,
-          linkedinProfileUrl: payload.linkedinProfileUrl,
-        })
-    );
+export const voiceVerifyPhoneTask = inngest.createFunction(
+  {
+    id: TASK_IDS.voiceVerifyPhone,
+    triggers: [{ event: toInngestEventName(TASK_IDS.voiceVerifyPhone) }],
+    concurrency: voiceDispatchQueue.concurrency,
+    retries: 0,
   },
-});
+  async ({ event, step }) =>
+    runDurableWorkspaceJob(step, event.data, (raw) =>
+      executeVoiceVerifyPhoneHandler(raw)
+    )
+);
+
+export const voiceDispatchCallTask = inngest.createFunction(
+  {
+    id: TASK_IDS.voiceDispatchCall,
+    triggers: [{ event: toInngestEventName(TASK_IDS.voiceDispatchCall) }],
+    concurrency: voiceDispatchQueue.concurrency,
+    retries: 0,
+  },
+  async ({ event, step }) =>
+    runDurableWorkspaceJob(step, event.data, async (raw) => {
+      if (getProviders().mode === "live") {
+        const payload = DispatchCallJobPayloadSchema.parse(raw);
+        return withCorrelationContext(
+          {
+            correlationId: payload.correlationId,
+            workspaceId: payload.workspaceId,
+            actor: "system:job",
+          },
+          async () =>
+            runVoiceDispatchCallWorkflow({
+              workspaceId: payload.workspaceId,
+              callAttemptId: payload.callAttemptId,
+              phoneE164: payload.phoneE164,
+              idempotencyKey: payload.idempotencyKey,
+            })
+        );
+      }
+      return executeDispatchCallHandler(raw);
+    })
+);
+
+export const voiceTranscribeExecLinkTask = inngest.createFunction(
+  {
+    id: TASK_IDS.voiceTranscribeExecLink,
+    triggers: [{ event: toInngestEventName(TASK_IDS.voiceTranscribeExecLink) }],
+    concurrency: transcribeQueue.concurrency,
+    retries: 3,
+  },
+  async ({ event, step }) =>
+    runDurableWorkspaceJob(step, event.data, (raw) =>
+      executeVoiceTranscribeExecLinkHandler(raw)
+    )
+);
+
+export const voiceFanOutPostsTask = inngest.createFunction(
+  {
+    id: TASK_IDS.voiceFanOutPosts,
+    triggers: [{ event: toInngestEventName(TASK_IDS.voiceFanOutPosts) }],
+    concurrency: llmGeminiQueue.concurrency,
+    retries: 2,
+  },
+  async ({ event, step }) =>
+    runDurableWorkspaceJob(step, event.data, (raw) =>
+      executeVoiceFanOutPostsHandler(raw)
+    )
+);
+
+export const teamFanOutDraftsTask = inngest.createFunction(
+  {
+    id: TASK_IDS.teamFanOutDrafts,
+    triggers: [{ event: toInngestEventName(TASK_IDS.teamFanOutDrafts) }],
+    concurrency: llmGeminiQueue.concurrency,
+    retries: 2,
+  },
+  async ({ event, step }) =>
+    runDurableWorkspaceJob(step, event.data, (raw) =>
+      executeTeamFanOutDraftsHandler(raw)
+    )
+);
+
+export const inspirationImportCreatorTask = inngest.createFunction(
+  {
+    id: TASK_IDS.inspirationImportCreator,
+    triggers: [
+      { event: toInngestEventName(TASK_IDS.inspirationImportCreator) },
+    ],
+    concurrency: apifyQueue.concurrency,
+    retries: 2,
+  },
+  async ({ event, step }) =>
+    runDurableWorkspaceJob(step, event.data, async (raw) => {
+      const payload = ImportInspirationCreatorJobPayloadSchema.parse(raw);
+      return withCorrelationContext(
+        {
+          correlationId: payload.correlationId,
+          workspaceId: payload.workspaceId,
+          actor: "system:job",
+        },
+        async () =>
+          importInspirationCreatorWorkflow({
+            workspaceId: payload.workspaceId,
+            linkedinProfileUrl: payload.linkedinProfileUrl,
+          })
+      );
+    })
+);
 
 export async function executePublishSchedulePostHandler(rawPayload: unknown) {
   const payload = PublishPostJobPayloadSchema.parse(rawPayload);
@@ -428,7 +655,8 @@ export async function executePublishSchedulePostHandler(rawPayload: unknown) {
 }
 
 export async function executePublishFirstCommentHandler(rawPayload: unknown) {
-  const parsedComment = PublishFirstCommentJobPayloadSchema.safeParse(rawPayload);
+  const parsedComment =
+    PublishFirstCommentJobPayloadSchema.safeParse(rawPayload);
   if (parsedComment.success) {
     const payload = parsedComment.data;
     return withCorrelationContext(
@@ -484,60 +712,94 @@ export async function executeDailyAnalyticsSyncHandler() {
   );
 }
 
-export const publishSchedulePostTask = task({
-  id: TASK_IDS.publishSchedulePost,
-  queue: publisherBundleQueue,
-  maxDuration: 60,
-  retry: { maxAttempts: 4 },
-  run: executePublishSchedulePostHandler,
-});
+export const publishSchedulePostTask = inngest.createFunction(
+  {
+    id: TASK_IDS.publishSchedulePost,
+    triggers: [{ event: toInngestEventName(TASK_IDS.publishSchedulePost) }],
+    concurrency: publisherBundleQueue.concurrency,
+    retries: 3,
+  },
+  async ({ event, step }) =>
+    runDurableWorkspaceJob(step, event.data, (raw) =>
+      executePublishSchedulePostHandler(raw)
+    )
+);
 
-export const publishFirstCommentTask = task({
-  id: TASK_IDS.publishFirstComment,
-  queue: publisherBundleQueue,
-  maxDuration: 45,
-  retry: { maxAttempts: 3 },
-  run: executePublishFirstCommentHandler,
-});
+export const publishFirstCommentTask = inngest.createFunction(
+  {
+    id: TASK_IDS.publishFirstComment,
+    triggers: [{ event: toInngestEventName(TASK_IDS.publishFirstComment) }],
+    concurrency: publisherBundleQueue.concurrency,
+    retries: 3,
+  },
+  async ({ event, step }) =>
+    runDurableWorkspaceJob(step, event.data, (raw) =>
+      executePublishFirstCommentHandler(raw)
+    )
+);
 
-export const cronDailyCallDispatcher = schedules.task({
-  id: TASK_IDS.cronDailyCallDispatcher,
-  cron: "* * * * *",
-  maxDuration: 30,
-  run: () => executeDailyCallDispatcherCronHandler(),
-});
+export const cronDailyCallDispatcher = inngest.createFunction(
+  {
+    id: TASK_IDS.cronDailyCallDispatcher,
+    triggers: [{ cron: "* * * * *" }],
+    retries: 1,
+  },
+  async ({ step }) =>
+    runDurableCronJob(step, "daily-call-dispatcher", () =>
+      executeDailyCallDispatcherCronHandler()
+    )
+);
 
-export const cronPublishSweeper = schedules.task({
-  id: TASK_IDS.cronPublishSweeper,
-  cron: "*/5 * * * *",
-  maxDuration: 30,
-  run: () => executePublishSweeperHandler(),
-});
+export const cronPublishSweeper = inngest.createFunction(
+  {
+    id: TASK_IDS.cronPublishSweeper,
+    triggers: [{ cron: "*/5 * * * *" }],
+    retries: 1,
+  },
+  async ({ step }) =>
+    runDurableCronJob(step, "publish-sweeper", () =>
+      executePublishSweeperHandler()
+    )
+);
 
-export const cronDailyInspirationSync = schedules.task({
-  id: TASK_IDS.cronDailyInspirationSync,
-  cron: "0 6 * * *",
-  maxDuration: 600,
-  run: () =>
-    withCorrelationContext(
-      { actor: "system:cron:inspiration_sync" },
-      async () => runDailyInspirationSyncCronWorkflow()
-    ),
-});
+export const cronDailyInspirationSync = inngest.createFunction(
+  {
+    id: TASK_IDS.cronDailyInspirationSync,
+    triggers: [{ cron: "0 6 * * *" }],
+    retries: 2,
+  },
+  async ({ step }) =>
+    runDurableCronJob(step, "daily-inspiration-sync", () =>
+      withCorrelationContext(
+        { actor: "system:cron:inspiration_sync" },
+        async () => runDailyInspirationSyncCronWorkflow()
+      )
+    )
+);
 
-export const cronDailyAnalyticsSync = schedules.task({
-  id: TASK_IDS.cronDailyAnalyticsSync,
-  cron: "0 7 * * *",
-  maxDuration: 300,
-  run: () => executeDailyAnalyticsSyncHandler(),
-});
+export const cronDailyAnalyticsSync = inngest.createFunction(
+  {
+    id: TASK_IDS.cronDailyAnalyticsSync,
+    triggers: [{ cron: "0 7 * * *" }],
+    retries: 2,
+  },
+  async ({ step }) =>
+    runDurableCronJob(step, "daily-analytics-sync", () =>
+      executeDailyAnalyticsSyncHandler()
+    )
+);
 
-export const cronAudioRetentionPurge = schedules.task({
-  id: TASK_IDS.cronAudioRetentionPurge,
-  cron: "0 4 * * *",
-  maxDuration: 120,
-  run: () => executeAudioRetentionPurgeCronHandler(),
-});
+export const cronAudioRetentionPurge = inngest.createFunction(
+  {
+    id: TASK_IDS.cronAudioRetentionPurge,
+    triggers: [{ cron: "0 4 * * *" }],
+    retries: 2,
+  },
+  async ({ step }) =>
+    runDurableCronJob(step, "audio-retention-purge", () =>
+      executeAudioRetentionPurgeCronHandler()
+    )
+);
 
 export const REGISTERED_TASKS = [
   onboardingScanLinkedinTask,

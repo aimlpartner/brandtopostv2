@@ -7,9 +7,11 @@ import {
   cleanDomainFromUrl,
   ensureFakeOnboardingJobRunnerRegistered,
   extractCanonicalLinkedInSlug,
+  getAllIcpLibraryCreators,
   parseCreatorFromLinkedInInput,
 } from "@brandtopost/core";
 import {
+  buildCompiledVoiceFromSpec,
   findGlobalCachedCreatorVoice,
   getOrCreateWorkspaceCoreState,
   updateWorkspaceCoreState,
@@ -881,8 +883,33 @@ export async function cloneWritingStyleFromUrlAction(
       }
 
       const linkedinSlug = extractCanonicalLinkedInSlug(parsed.normalizedUrl);
-      const cachedGlobal = await findGlobalCachedCreatorVoice(linkedinSlug);
-      const styleId = `custom_${parsed.idSlug}`;
+      const embeddedMatch = getAllIcpLibraryCreators().find(
+        (c) => c.linkedinSlug === linkedinSlug
+      );
+      const cachedGlobal = embeddedMatch
+        ? {
+            creatorId: embeddedMatch.id,
+            linkedinSlug: embeddedMatch.linkedinSlug,
+            fullName: embeddedMatch.name,
+            initials: embeddedMatch.initials,
+            headline: embeddedMatch.headline,
+            avatarUrl: embeddedMatch.avatarUrl,
+            avatarBg: embeddedMatch.avatarBg,
+            followerCount: 0,
+            postsScrapedCount: embeddedMatch.postsAnalyzedCount,
+            styleMode: embeddedMatch.styleMode,
+            compiledVoice: buildCompiledVoiceFromSpec({
+              creatorName: embeddedMatch.name,
+              postsCount: embeddedMatch.postsAnalyzedCount,
+              avgChars: embeddedMatch.avgChars,
+              oneLinePct: embeddedMatch.oneLinePct,
+              voiceProfileV6: embeddedMatch.voiceProfileV6!,
+              topPostSample: embeddedMatch.samplePost,
+            }),
+            scrapedAtMs: Date.now(),
+          }
+        : await findGlobalCachedCreatorVoice(linkedinSlug);
+      const styleId = embeddedMatch ? embeddedMatch.id : `custom_${parsed.idSlug}`;
       const newStyle: WritingStyleEntry = cachedGlobal
         ? {
             id: styleId,
@@ -992,6 +1019,71 @@ export async function cloneWritingStyleFromUrlAction(
         state: next,
         styleId,
         alreadyExisted: false,
+      };
+    }
+  );
+}
+
+const ActivateIcpLibraryCreatorSchema = z.object({
+  creatorId: z.string().min(2).max(120),
+});
+
+export async function activateIcpLibraryCreatorAction(
+  rawInput: z.input<typeof ActivateIcpLibraryCreatorSchema>
+): Promise<{
+  state: WorkspaceCoreState;
+  styleId: string;
+}> {
+  const input = ActivateIcpLibraryCreatorSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const creator = getAllIcpLibraryCreators().find(
+        (c) => c.id === input.creatorId
+      );
+      if (!creator || !creator.voiceProfileV6) {
+        throw new Error("Creator voice not found in ICP library");
+      }
+
+      const compiled = buildCompiledVoiceFromSpec({
+        creatorName: creator.name,
+        postsCount: creator.postsAnalyzedCount,
+        avgChars: creator.avgChars,
+        oneLinePct: creator.oneLinePct,
+        voiceProfileV6: creator.voiceProfileV6,
+        topPostSample: creator.samplePost,
+      });
+
+      const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
+        if (!draft.styles.some((s) => s.id === creator.id)) {
+          draft.styles.push({
+            id: creator.id,
+            name: creator.name,
+            initials: creator.initials,
+            avatarBg: creator.avatarBg,
+            avatarUrl: creator.avatarUrl,
+            tag: creator.shortTag,
+            type: "Custom",
+            status: "ready",
+            sourceMeta: compiled.sourceMeta,
+            stats: compiled.stats,
+            hooks: compiled.hooks,
+            rhythm: compiled.rhythm,
+            banned: compiled.banned,
+            moves: compiled.moves,
+            samplePost: compiled.samplePost,
+          });
+        }
+        draft.activeStyleId = creator.id;
+      });
+
+      revalidatePath("/styles");
+      revalidatePath("/posts");
+      return {
+        state: next,
+        styleId: creator.id,
       };
     }
   );

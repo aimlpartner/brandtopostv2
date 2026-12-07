@@ -124,7 +124,7 @@
 
   <!-- ==================== CLEAN UNNUMBERED TOP BAR ==================== -->
   <header class="w-full border-b border-rule/80 bg-paper/95 sticky top-0 z-30">
-    <div class="max-w-5xl mx-auto px-6 h-14 flex items-center justify-between gap-4">
+    <div class="max-w-5xl mx-auto px-6 h-12 flex items-center justify-between gap-4">
       <div class="flex items-center gap-2.5">
         <span class="text-xs font-semibold tracking-[0.2em] uppercase text-ink">BrandToPost</span>
         <span id="icp-header-badge" class="hidden sm:inline-block text-[10px] font-medium px-2.5 py-0.5 rounded-full bg-surface text-inkSoft border border-rule">Founder Mode</span>
@@ -132,31 +132,27 @@
 
       <!-- Smooth Unnumbered Progress Pill (Zero Step-Count Anxiety!) -->
       <div class="flex items-center gap-3 flex-1 max-w-xs mx-4">
-        <div class="w-full h-1.5 bg-rule/70 rounded-full overflow-hidden">
+        <div class="w-full h-1 bg-rule/80 rounded-full overflow-hidden">
           <div id="top-progress-bar" class="h-full bg-ink rounded-full w-[18%] transition-all duration-300"></div>
         </div>
       </div>
 
-      <button onclick="goToStep(8)" class="text-xs text-muted hover:text-ink transition-colors shrink-0">
-        Skip
-      </button>
-    </div>
-
-    <!-- PERSISTENT LIVE BACKGROUND FETCH TICKER (Runs while user taps through Vibe & 30s Voice Interview) -->
-    <div id="fetch-ticker-bar" class="hidden border-t border-rule/80 bg-surface/90">
-      <div class="max-w-5xl mx-auto px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div class="flex items-center gap-2">
-          <span id="ticker-dot" class="w-2 h-2 rounded-full bg-cobalt animate-pulse"></span>
-          <span id="ticker-main-text" class="font-medium text-ink">Starting background sync...</span>
-          <span id="ticker-pct" class="text-[11px] font-mono text-cobalt font-semibold">25%</span>
+      <div class="flex items-center gap-3 shrink-0">
+        <div id="fetch-ticker-bar" class="hidden items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface/90 border border-rule/80 text-[11px] text-inkSoft">
+          <span id="ticker-dot" class="w-1.5 h-1.5 rounded-full bg-cobalt animate-pulse"></span>
+          <span id="ticker-main-text">Syncing brand…</span>
+          <span id="ticker-pct" class="font-mono text-ink font-medium">30%</span>
         </div>
-        <div id="ticker-milestones" class="flex items-center gap-3.5 text-[11px] text-muted"></div>
+
+        <button onclick="goToStep(8)" class="text-xs text-muted hover:text-ink transition-colors">
+          Skip
+        </button>
       </div>
     </div>
   </header>
 
   <!-- ==================== MAIN STAGE ==================== -->
-  <main class="flex-1 flex items-center justify-center px-6 py-5">
+  <main class="flex-1 flex items-center justify-center px-6 py-4">
     <div class="w-full max-w-5xl">
 
       <!-- =============================================================== -->
@@ -382,37 +378,49 @@
       <!-- =============================================================== -->
       <!-- SCREEN 5: PERSONALITY & ANTI-CRINGE GUARDRAILS                  -->
       <!-- =============================================================== -->
-      <section id="step-5" class="step-panel max-w-2xl mx-auto">
-        <div class="anim text-center mb-4">
-          <span class="text-[11px] font-medium uppercase tracking-[0.18em] text-cobalt">Voice &amp; Guardrails</span>
-          <h2 class="serif-heading text-4xl sm:text-[42px] leading-tight font-medium text-ink mt-1 mb-1">
-            How do you talk—and what makes you cringe?
-          </h2>
-        </div>
-
-        <div id="vibes-grid" class="anim grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3"></div>
-
-        <div id="custom-vibe-box" class="hidden mb-3 flex gap-2">
-          <input id="custom-vibe-input" type="text" placeholder="e.g., Nerdy builder who hates fluff and loves real data" class="clean-input flex-1 rounded-xl px-3.5 py-2 text-xs text-ink" />
-          <button type="button" onclick="saveCustomVibe()" class="px-4 py-2 bg-ink text-paper text-xs font-medium rounded-xl">Use This</button>
-        </div>
-
-        <div class="anim bg-white border border-rule rounded-2xl p-3.5 mb-4">
-          <div class="flex items-center justify-between mb-2">
-            <span class="text-xs font-medium text-muted">Block these forever (“✕ Not For” rules)</span>
-            <button type="button" onclick="toggleCustomBox('custom-peeve-box', 'custom-peeve-input')" class="text-[11px] font-medium text-cobalt hover:underline">
-              + Add pet peeve
-            </button>
-          </div>
-          <div id="peeve-pills" class="flex flex-wrap gap-1.5"></div>
-          <div id="custom-peeve-box" class="hidden mt-2 flex gap-2">
-            <input id="custom-peeve-input" type="text" placeholder="e.g., Never start with 'I’m thrilled to share'" class="clean-input flex-1 rounded-xl px-3 py-1.5 text-xs text-ink" />
-            <button type="button" onclick="addCustomPeeve()" class="px-3.5 py-1.5 bg-ink text-paper text-xs font-medium rounded-xl">Add</button>
+      <section id="step-5" class="step-panel w-full max-w-5xl mx-auto">
+        <div class="anim mb-5">
+          <span class="text-[11px] font-medium uppercase tracking-[0.18em] text-muted">Voice &amp; Tone</span>
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mt-1">
+            <h2 class="serif-heading text-3xl sm:text-[36px] leading-[1.1] font-medium text-ink">
+              How do you talk—and what makes you cringe?
+            </h2>
+            <p class="text-xs sm:text-sm text-inkSoft shrink-0">
+              Pick 1–2 tones on the left · Block habits on the right
+            </p>
           </div>
         </div>
 
-        <div class="anim flex items-center justify-between">
-          <button onclick="goToStep(4)" class="text-xs text-muted hover:text-ink">← Back</button>
+        <div class="anim grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+          <div class="lg:col-span-7">
+            <div id="vibes-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+            <div id="custom-vibe-box" class="hidden mt-3 flex gap-2">
+              <input id="custom-vibe-input" type="text" placeholder="e.g., Nerdy builder who hates fluff and loves real data" class="clean-input flex-1 rounded-xl px-3.5 py-2 text-xs text-ink" />
+              <button type="button" onclick="saveCustomVibe()" class="px-4 py-2 bg-ink text-paper text-xs font-medium rounded-xl">Use This</button>
+            </div>
+          </div>
+
+          <div class="lg:col-span-5 bg-white border border-rule rounded-2xl p-5 flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <span class="text-xs font-semibold text-ink">Phrases &amp; habits to block</span>
+                <button type="button" onclick="toggleCustomBox('custom-peeve-box', 'custom-peeve-input')" class="text-xs font-medium text-cobalt hover:underline transition-colors">
+                  + Add rule
+                </button>
+              </div>
+              <p id="peeve-active-count" class="text-xs text-muted mb-3.5">3 active — we’ll never use these in your drafts.</p>
+              <div id="peeve-pills" class="flex flex-wrap gap-2"></div>
+            </div>
+
+            <div id="custom-peeve-box" class="hidden mt-4 pt-3 border-t border-rule/70 flex gap-2">
+              <input id="custom-peeve-input" type="text" onkeydown="if(event.key==='Enter'){event.preventDefault();addCustomPeeve();}" placeholder="e.g., Never start with 'I’m thrilled to share'" class="clean-input flex-1 rounded-xl px-3 py-2 text-xs text-ink" />
+              <button type="button" onclick="addCustomPeeve()" class="px-3.5 py-2 bg-ink text-paper text-xs font-medium rounded-xl">Add</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="anim mt-5 flex items-center justify-between">
+          <button onclick="goToStep(4)" class="text-xs text-muted hover:text-ink transition-colors">← Back</button>
           <button onclick="goToStep(6)" class="px-8 py-3 bg-ink hover:bg-cobalt text-paper text-sm font-medium rounded-xl transition-colors">
             Next →
           </button>
@@ -422,244 +430,316 @@
       <!-- =============================================================== -->
       <!-- SCREEN 6: 30-SEC AI GHOSTWRITER INTERVIEW                       -->
       <!-- =============================================================== -->
-      <section id="step-6" class="step-panel max-w-2xl mx-auto">
-        <div class="anim text-center mb-4">
-          <span class="text-[11px] font-medium uppercase tracking-[0.18em] text-cobalt">30-Second AI Ghostwriter</span>
-          <h2 class="serif-heading text-3xl sm:text-[38px] leading-tight font-medium text-ink mt-1 mb-1">
-            Let’s pull out one real story while your scan wraps up.
-          </h2>
-          <p class="text-xs sm:text-sm text-inkSoft max-w-lg mx-auto">
-            Talk for 25 seconds (or tap a thought below) so your fetched profile, brand context, and real story come together.
-          </p>
-        </div>
+      <section id="step-6" class="step-panel w-full max-w-5xl mx-auto">
+        <div class="anim grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+          <!-- Left Column: Editorial Context + Quick Takes -->
+          <div class="lg:col-span-5 flex flex-col justify-between py-1">
+            <div>
+              <span class="text-[11px] font-medium uppercase tracking-[0.18em] text-muted">Quick Story · Optional</span>
+              <h2 class="serif-heading text-3xl sm:text-[42px] leading-[1.1] font-medium text-ink mt-1.5 mb-2.5">
+                Let’s pull out one real story.
+              </h2>
+              <p class="text-sm text-inkSoft leading-relaxed">
+                Speak naturally for 25 seconds so your drafts are grounded in your lived experience—not generic templates.
+              </p>
+            </div>
 
-        <div class="anim bg-white border border-rule rounded-2xl p-5 space-y-4">
-          <div id="chat-feed" class="space-y-2.5 max-h-[190px] overflow-y-auto pr-1">
-            <div class="flex items-start gap-2.5">
-              <div class="w-7 h-7 rounded-full bg-cobalt text-paper text-[10px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
-                AI
+            <div class="mt-6 lg:mt-0 pt-4 border-t border-rule/80">
+              <div id="quick-answer-pills" class="w-full"></div>
+              <div id="step6-done-banner" class="hidden rounded-xl bg-emerald-50/70 border border-emerald-200/80 px-4 py-3 text-xs text-emerald-900">
+                <div class="font-semibold">✓ Story &amp; proof captured</div>
+                <p class="text-emerald-800/90 mt-0.5">Click “Bring Everything Together →” to review your Brand Brain.</p>
               </div>
-              <div id="ai-turn1-text" class="bg-surface rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-xs sm:text-[13px] text-ink leading-relaxed"></div>
-            </div>
-
-            <div id="user-bubble-1" class="hidden flex items-start justify-end gap-2">
-              <div id="user-text-1" class="bg-ink text-paper rounded-2xl rounded-tr-sm px-3.5 py-2.5 text-xs sm:text-[13px] leading-relaxed max-w-md"></div>
-            </div>
-
-            <div id="ai-bubble-2" class="hidden flex items-start gap-2.5">
-              <div class="w-7 h-7 rounded-full bg-cobalt text-paper text-[10px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
-                AI
-              </div>
-              <div id="ai-turn2-text" class="bg-surface rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-xs sm:text-[13px] text-ink leading-relaxed"></div>
-            </div>
-
-            <div id="user-bubble-2" class="hidden flex items-start justify-end gap-2">
-              <div id="user-text-2" class="bg-ink text-paper rounded-2xl rounded-tr-sm px-3.5 py-2.5 text-xs sm:text-[13px] leading-relaxed max-w-md"></div>
             </div>
           </div>
 
-          <div class="pt-3 border-t border-rule flex flex-col items-center">
-            <div class="relative flex items-center justify-center w-24 h-24 mb-1.5 cursor-pointer" onclick="triggerInterviewTurn()">
-              <div id="orb-ring" class="absolute inset-0 rounded-full border border-cobalt/25"></div>
-              <div id="orb-main" class="orb-ai relative w-20 h-20 rounded-full flex flex-col items-center justify-center text-center text-paper transition-all">
-                <div class="flex items-center gap-1 h-3.5">
-                  <span class="vbar w-1 h-2 bg-paper/90 rounded-full"></span>
-                  <span class="vbar w-1 h-3.5 bg-paper rounded-full"></span>
-                  <span class="vbar w-1 h-3.5 bg-paper rounded-full"></span>
-                  <span class="vbar w-1 h-2.5 bg-paper/90 rounded-full"></span>
+          <!-- Right Column: Dedicated Voice Prompt & Mic Studio -->
+          <div class="lg:col-span-7 bg-white border border-rule rounded-2xl p-6 sm:p-7 shadow-[0_2px_14px_rgba(18,18,16,0.04)] flex flex-col justify-between min-h-[280px]">
+            <div>
+              <div class="flex items-center justify-between gap-2 text-[11px] text-muted mb-5">
+                <span class="inline-flex items-center gap-1.5 font-medium text-inkSoft">
+                  <span class="w-1.5 h-1.5 rounded-full bg-cobalt"></span>
+                  <span id="step6-prompt-step">Prompt · 1 of 2</span>
+                </span>
+                <span id="step6-role-vibe" class="truncate">Founder · Blunt &amp; No-BS</span>
+              </div>
+
+              <div id="chat-feed" class="space-y-3">
+                <div id="user-bubble-1" class="hidden rounded-xl bg-paper/80 border border-rule/80 px-3.5 py-2 text-xs text-inkSoft items-start gap-2">
+                  <span class="text-emerald-700 font-semibold shrink-0 mt-0.5">✓</span>
+                  <span id="user-text-1"></span>
                 </div>
-                <span id="orb-action-label" class="text-[9px] tracking-widest uppercase mt-1">Tap to Talk</span>
+
+                <p id="ai-turn1-text" class="text-base sm:text-lg font-medium text-ink leading-relaxed text-center max-w-lg mx-auto py-1"></p>
+                <p id="ai-turn2-text" class="hidden text-base sm:text-lg font-medium text-ink leading-relaxed text-center max-w-lg mx-auto py-1"></p>
+
+                <div id="user-bubble-2" class="hidden rounded-xl bg-emerald-50/60 border border-emerald-200/80 px-4 py-2.5 text-xs sm:text-[13px] text-ink leading-relaxed items-start gap-2">
+                  <span class="text-emerald-700 font-semibold shrink-0 mt-0.5">✓</span>
+                  <span id="user-text-2"></span>
+                </div>
               </div>
             </div>
-            <p id="orb-helper" class="text-[11px] text-muted text-center">
-              Speak for 25 seconds — your AI Ghostwriter will ask 1 smart follow-up.
-            </p>
 
-            <div id="quick-answer-pills" class="mt-3 w-full"></div>
+            <div class="mt-6 flex flex-col items-center">
+              <button type="button" class="group relative flex items-center justify-center w-16 h-16 cursor-pointer" onclick="triggerInterviewTurn()">
+                <span id="orb-ring" class="absolute inset-0 rounded-full border border-cobalt/20 group-hover:scale-105 transition-transform"></span>
+                <span id="orb-main" class="orb-ai relative w-[52px] h-[52px] rounded-full flex items-center justify-center text-paper transition-all">
+                  <span id="orb-bars-wrap" class="flex items-center gap-1 h-4">
+                    <span class="vbar w-1 h-2 bg-paper/90 rounded-full"></span>
+                    <span class="vbar w-1 h-4 bg-paper rounded-full"></span>
+                    <span class="vbar w-1 h-4 bg-paper rounded-full"></span>
+                    <span class="vbar w-1 h-2.5 bg-paper/90 rounded-full"></span>
+                  </span>
+                  <span id="orb-done-check" class="hidden text-base font-semibold">✓</span>
+                </span>
+              </button>
+              <div id="orb-action-label" class="text-xs font-medium text-ink mt-2">Tap to speak</div>
+              <p id="orb-helper" class="text-[11px] text-muted text-center mt-0.5">
+                25 seconds is plenty.
+              </p>
+            </div>
           </div>
         </div>
 
         <div class="anim mt-5 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div class="flex items-center gap-4">
-            <button onclick="goToStep(5)" class="text-xs text-muted hover:text-ink">← Back</button>
-            <button onclick="goToStep(7)" class="text-xs font-medium text-inkSoft hover:text-ink underline underline-offset-4">
-              Skip Voice → Combine My Profile
+          <button onclick="goToStep(5)" class="text-xs text-muted hover:text-ink transition-colors">← Back</button>
+          <div class="flex items-center gap-4 w-full sm:w-auto justify-end">
+            <button onclick="goToStep(7)" class="text-xs text-muted hover:text-ink transition-colors">
+              Skip story
+            </button>
+            <button onclick="goToStep(7)" class="px-6 py-3 bg-ink hover:bg-cobalt text-paper text-sm font-medium rounded-xl transition-colors">
+              Bring Everything Together →
             </button>
           </div>
-          <button onclick="goToStep(7)" class="w-full sm:w-auto px-6 py-3 bg-ink hover:bg-cobalt text-paper text-sm font-medium rounded-xl transition-colors">
-            Bring Everything Together →
-          </button>
         </div>
       </section>
 
       <!-- =============================================================== -->
-      <!-- SCREEN 7: EVERYTHING COMES TOGETHER (Brand Brain + Voice Picker)-->
+      <!-- SCREEN 7: WIDESCREEN SIDE-BY-SIDE BRAND BRAIN + WRITING VOICE   -->
       <!-- =============================================================== -->
-      <section id="step-7" class="step-panel max-w-4xl mx-auto">
-        <div class="anim text-center mb-5">
-          <span class="text-[11px] font-medium uppercase tracking-[0.18em] text-emerald-800">✓ Everything Synced &amp; Combined</span>
-          <h2 id="step7-heading" class="serif-heading text-4xl sm:text-[42px] leading-tight font-medium text-ink mt-1 mb-1">
-            Your complete Brand Brain is ready.
-          </h2>
-          <p class="text-sm text-inkSoft">
-            Your LinkedIn voice, brand colors, autonomous visuals, and spoken story—all locked in one place. Click anything to tweak.
-          </p>
-        </div>
-
-        <!-- 2x2 Unified Synthesis Grid (All 4 Pillars Coming Together!) -->
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          <!-- Pillar 1: LinkedIn Profile + Voice Taps -->
-          <div class="anim bg-white border border-rule rounded-2xl p-4 space-y-2.5">
-            <div class="flex items-center justify-between pb-2 border-b border-rule">
-              <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-800">1 · LinkedIn Voice &amp; Guardrails</span>
-              <span id="proof-li-title" class="text-[11px] font-medium text-ink">34 past posts analyzed ✓</span>
-            </div>
-            <div class="text-xs">
-              <div class="text-[10px] uppercase tracking-wider text-muted mb-0.5">Path &amp; Personality</div>
-              <p id="proof-role-vibe" contenteditable="true" class="text-ink font-semibold focus:outline-none"></p>
-            </div>
-            <div id="proof-notfor-list" class="flex flex-wrap gap-1.5 pt-1"></div>
-          </div>
-
-          <!-- Pillar 2: Fetched Website Brand Kit OR Personal Brand Focus -->
-          <div class="anim bg-white border border-rule rounded-2xl p-4 space-y-2.5">
-            <div class="flex items-center justify-between pb-2 border-b border-rule">
-              <span id="proof-left-kicker" class="text-[10px] font-semibold uppercase tracking-[0.16em] text-cobalt">2 · Fetched Website Brand Kit</span>
-              <span id="proof-site-title" class="text-[11px] font-medium text-ink">brandtopost.com ✓</span>
-            </div>
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-2.5">
-                <div id="proof-logo-badge" class="w-8 h-8 rounded-lg text-paper font-serif text-sm font-semibold flex items-center justify-center transition-colors" style="background-color: var(--brand-primary);">
-                  B
-                </div>
-                <div class="text-xs">
-                  <div id="proof-color-title" class="font-medium text-ink">Brand Palette</div>
-                  <div id="proof-hex-label" class="font-mono text-[11px] text-muted">#134E8E</div>
-                </div>
-              </div>
-              <div class="flex items-center gap-1.5">
-                <button type="button" onclick="pickColor('#134E8E', this)" class="swatch w-6 h-6 rounded-full ring-2 ring-offset-1 ring-ink" style="background:#134E8E"></button>
-                <button type="button" onclick="pickColor('#1B4332', this)" class="swatch w-6 h-6 rounded-full" style="background:#1B4332"></button>
-                <button type="button" onclick="pickColor('#9A3412', this)" class="swatch w-6 h-6 rounded-full" style="background:#9A3412"></button>
-                <button type="button" onclick="pickColor('#18181B', this)" class="swatch w-6 h-6 rounded-full" style="background:#18181B"></button>
-              </div>
-            </div>
-            <div class="text-xs pt-0.5">
-              <div id="proof-box1-label" class="text-[10px] uppercase tracking-wider text-muted mb-0.5">Core Offer / Focus</div>
-              <p id="proof-box1-text" contenteditable="true" class="text-ink leading-snug focus:outline-none"></p>
-            </div>
-          </div>
-
-          <!-- Pillar 3: Spoken Interview Story & Proof -->
-          <div class="anim bg-white border border-rule rounded-2xl p-4 space-y-2">
-            <div class="flex items-center justify-between pb-2 border-b border-rule">
-              <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-cobalt">3 · Captured From Voice Interview</span>
-              <span class="text-[11px] font-medium text-emerald-800">✓ Grounded in Your Words</span>
-            </div>
-            <div class="text-xs">
-              <div class="text-[10px] uppercase tracking-wider text-muted mb-0.5">Core Take &amp; Real Proof</div>
-              <p id="proof-voice-take" contenteditable="true" class="text-ink leading-relaxed italic focus:outline-none"></p>
-            </div>
-          </div>
-
-          <!-- Pillar 4: Autonomous Visual & PDF Engine -->
-          <div class="anim bg-white border border-rule rounded-2xl p-4 space-y-2">
-            <div class="flex items-center justify-between pb-2 border-b border-rule">
-              <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-purple-800">4 · Autonomous Visual Engine</span>
-              <span id="proof-theme-badge" class="text-[11px] font-medium text-ink">Auto 4:5 + PDF ✓</span>
-            </div>
-            <div class="text-xs">
-              <div class="text-[10px] uppercase tracking-wider text-muted mb-1.5">Post-Matched Graphics &amp; Default Backdrop</div>
-              <div class="flex flex-wrap gap-1.5">
-                <button type="button" onclick="selectVisualTheme('Bold Brand Color', this)" class="tap-pill theme-pill selected px-2.5 py-1 text-[11px] font-medium rounded-full border border-rule bg-paper">
-                  Brand Color
-                </button>
-                <button type="button" onclick="selectVisualTheme('Light Editorial Paper', this)" class="tap-pill theme-pill px-2.5 py-1 text-[11px] font-medium rounded-full border border-rule bg-paper">
-                  Light Paper
-                </button>
-                <button type="button" onclick="selectVisualTheme('Dark Minimal Obsidian', this)" class="tap-pill theme-pill px-2.5 py-1 text-[11px] font-medium rounded-full border border-rule bg-paper">
-                  Dark Obsidian
-                </button>
-              </div>
-            </div>
+      <section id="step-7" class="step-panel w-full max-w-5xl mx-auto">
+        <div class="anim mb-5">
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50/90 border border-emerald-200/80 text-[11px] font-medium text-emerald-800">
+            ✓ Ready to generate
+          </span>
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mt-1.5">
+            <h2 id="step7-heading" class="serif-heading text-3xl sm:text-[40px] leading-[1.1] font-medium text-ink">
+              Your complete Brand Brain is ready.
+            </h2>
+            <p class="text-xs sm:text-sm text-inkSoft shrink-0">
+              Review your profile on the left · Pick your voice on the right
+            </p>
           </div>
         </div>
 
-        <!-- WRITING VOICE PICKER: My Own Voice + Search Creator Library + Clone via LinkedIn Link -->
-        <div class="anim mt-3.5 bg-white border border-rule rounded-2xl p-4">
-          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div class="anim grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+          <!-- Left Column: Cohesive 3-Row Brand Profile Card -->
+          <div class="lg:col-span-7 bg-white border border-rule rounded-2xl divide-y divide-rule/80 shadow-[0_2px_16px_rgba(18,18,16,0.03)] flex flex-col">
+            <!-- Row 1: Tone & Rules -->
+            <div class="flex-1 flex flex-col justify-center p-4 sm:px-5 sm:py-4">
+              <div class="flex items-start justify-between gap-4">
+                <div class="flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-4 min-w-0 flex-1">
+                  <span class="text-xs font-medium text-muted sm:w-28 shrink-0">Tone &amp; Rules</span>
+                  <div class="min-w-0 flex-1">
+                    <div id="proof-role-vibe-summary" class="text-xs sm:text-[13px] font-semibold text-ink"></div>
+                    <div id="proof-li-title" class="text-xs text-muted mt-0.5">Voice calibrated · 3 blocked phrases</div>
+                  </div>
+                </div>
+                <button id="brain-edit-btn-tone" type="button" onclick="toggleBrainRow('tone')" class="text-xs font-medium text-muted hover:text-ink transition-colors shrink-0">
+                  Edit
+                </button>
+              </div>
+
+              <div id="brain-drawer-tone" class="hidden mt-3 pt-3 border-t border-rule/60 sm:pl-32 space-y-2.5">
+                <div>
+                  <label class="block text-[11px] font-medium text-muted mb-1">Role &amp; Personality</label>
+                  <input id="proof-role-vibe" type="text" oninput="document.getElementById('proof-role-vibe-summary').textContent = this.value" class="clean-input w-full rounded-xl px-3 py-1.5 text-xs text-ink" />
+                </div>
+                <div id="proof-notfor-list" class="flex flex-wrap gap-1.5"></div>
+              </div>
+            </div>
+
+            <!-- Row 2: Brand & Visuals -->
+            <div class="flex-1 flex flex-col justify-center p-4 sm:px-5 sm:py-4">
+              <div class="flex items-start justify-between gap-4">
+                <div class="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4 min-w-0 flex-1">
+                  <span class="text-xs font-medium text-muted sm:w-28 shrink-0">Brand &amp; Visuals</span>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-2">
+                      <span id="proof-logo-badge" class="w-5 h-5 rounded-md text-paper font-serif text-[11px] font-semibold inline-flex items-center justify-center shrink-0" style="background-color: var(--brand-primary);">B</span>
+                      <span id="proof-site-title" class="text-xs sm:text-[13px] font-semibold text-ink truncate">brandtopost.com</span>
+                      <span class="text-muted text-xs">·</span>
+                      <span id="proof-theme-badge" class="text-xs text-inkSoft shrink-0">Brand Color</span>
+                    </div>
+                    <div id="proof-box1-summary" class="text-xs text-muted line-clamp-2 leading-relaxed mt-0.5"></div>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2.5 shrink-0">
+                  <span id="proof-color-dot" class="w-3.5 h-3.5 rounded-full border border-black/10" style="background-color: var(--brand-primary);"></span>
+                  <button id="brain-edit-btn-brand" type="button" onclick="toggleBrainRow('brand')" class="text-xs font-medium text-muted hover:text-ink transition-colors">
+                    Edit
+                  </button>
+                </div>
+              </div>
+
+              <div id="brain-drawer-brand" class="hidden mt-3 pt-3 border-t border-rule/60 sm:pl-32 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div class="text-[11px] font-medium text-muted mb-1">Accent Color (<span id="proof-hex-label">#134E8E</span>)</div>
+                    <div class="flex items-center gap-2">
+                      <button type="button" onclick="pickColor('#134E8E', this)" class="swatch w-5 h-5 rounded-full ring-2 ring-offset-2 ring-ink" style="background:#134E8E"></button>
+                      <button type="button" onclick="pickColor('#1B4332', this)" class="swatch w-5 h-5 rounded-full opacity-80 hover:opacity-100" style="background:#1B4332"></button>
+                      <button type="button" onclick="pickColor('#9A3412', this)" class="swatch w-5 h-5 rounded-full opacity-80 hover:opacity-100" style="background:#9A3412"></button>
+                      <button type="button" onclick="pickColor('#18181B', this)" class="swatch w-5 h-5 rounded-full opacity-80 hover:opacity-100" style="background:#18181B"></button>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="text-[11px] font-medium text-muted mb-1">Default Backdrop</div>
+                    <div class="inline-flex flex-wrap gap-1 bg-paper p-1 rounded-xl border border-rule">
+                      <button type="button" onclick="selectVisualTheme('Bold Brand Color', 'Brand Color', this)" class="theme-pill bg-white text-ink shadow-sm px-2.5 py-1 text-[11px] font-medium rounded-lg transition-colors">
+                        Brand Color
+                      </button>
+                      <button type="button" onclick="selectVisualTheme('Light Editorial Paper', 'Light Paper', this)" class="theme-pill text-muted hover:text-ink px-2.5 py-1 text-[11px] font-medium rounded-lg transition-colors">
+                        Light Paper
+                      </button>
+                      <button type="button" onclick="selectVisualTheme('Dark Minimal Obsidian', 'Dark Obsidian', this)" class="theme-pill text-muted hover:text-ink px-2.5 py-1 text-[11px] font-medium rounded-lg transition-colors">
+                        Dark Obsidian
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <label id="proof-box1-label" class="block text-[11px] font-medium text-muted mb-1">Offer &amp; Positioning</label>
+                  <input id="proof-box1-text" type="text" oninput="document.getElementById('proof-box1-summary').textContent = this.value" class="clean-input w-full rounded-xl px-3 py-1.5 text-xs text-ink" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Row 3: Core Story -->
+            <div class="flex-1 flex flex-col justify-center p-4 sm:px-5 sm:py-4">
+              <div class="flex items-start justify-between gap-4">
+                <div class="flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-4 min-w-0 flex-1">
+                  <span class="text-xs font-medium text-muted sm:w-28 shrink-0">Core Story</span>
+                  <p id="proof-voice-take-summary" class="text-xs text-inkSoft leading-relaxed line-clamp-2 italic min-w-0 flex-1"></p>
+                </div>
+                <button id="brain-edit-btn-story" type="button" onclick="toggleBrainRow('story')" class="text-xs font-medium text-muted hover:text-ink transition-colors shrink-0">
+                  Edit
+                </button>
+              </div>
+
+              <div id="brain-drawer-story" class="hidden mt-3 pt-3 border-t border-rule/60 sm:pl-32">
+                <textarea id="proof-voice-take" rows="2" oninput="document.getElementById('proof-voice-take-summary').textContent = this.value" class="clean-input w-full rounded-xl px-3 py-2 text-xs text-ink leading-relaxed resize-none"></textarea>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column: Dedicated Writing Voice Panel -->
+          <div class="lg:col-span-5 bg-white border border-rule rounded-2xl p-5 shadow-[0_2px_16px_rgba(18,18,16,0.03)] flex flex-col justify-between">
             <div>
-              <span class="text-[10px] font-semibold uppercase tracking-[0.16em] text-cobalt">Writing Voice</span>
-              <div id="step7-creator-heading" class="text-xs text-inkSoft mt-0.5">
-                Use your own voice, search our creator library, or add any creator via LinkedIn link
+              <div class="flex items-center justify-between gap-2 mb-3.5">
+                <span class="text-xs font-semibold text-ink">Writing Voice</span>
+
+                <div class="inline-flex items-center p-1 rounded-xl bg-surface/90 border border-rule/80">
+                  <button
+                    id="step7-own-voice-btn"
+                    type="button"
+                    onclick="setStep7VoicePanelMode('own')"
+                    class="bg-white text-ink shadow-sm px-3 py-1 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5"
+                  >
+                    <span id="step7-own-check" class="text-emerald-700 text-[11px]">✓</span>
+                    <span id="step7-own-voice-label">My own voice</span>
+                  </button>
+
+                  <button
+                    id="step7-creator-seg-btn"
+                    type="button"
+                    onclick="setStep7VoicePanelMode('creator')"
+                    class="text-inkSoft hover:text-ink px-3 py-1 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5"
+                  >
+                    <span id="step7-creator-check" class="hidden text-emerald-700 text-[11px]">✓</span>
+                    <span id="step7-creator-seg-label" class="max-w-[110px] truncate">Creator style</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Own Voice Panel View -->
+              <div id="step7-own-voice-view" class="space-y-3.5">
+                <div class="rounded-xl bg-paper/75 border border-rule/80 p-3.5 flex items-start gap-3">
+                  <span class="w-9 h-9 rounded-full text-paper text-xs font-semibold inline-flex items-center justify-center shrink-0" style="background-color: var(--brand-primary);">
+                    ME
+                  </span>
+                  <div class="min-w-0">
+                    <div class="text-xs font-semibold text-ink">Writing in your calibrated voice</div>
+                    <p id="step7-own-voice-desc" class="text-xs text-muted leading-relaxed mt-0.5">
+                      Grounded in your chosen tone, story, and anti-cringe guardrails.
+                    </p>
+                  </div>
+                </div>
+
+                <div>
+                  <div class="flex items-center justify-between text-[11px] text-muted mb-2">
+                    <span>Or try a matched creator voice:</span>
+                    <button id="step7-browse-all-quick" type="button" onclick="setStep7VoicePanelMode('creator')" class="text-cobalt font-medium hover:underline">
+                      Browse all →
+                    </button>
+                  </div>
+                  <div id="step7-quick-creator-list" class="grid grid-cols-1 gap-1.5"></div>
+                </div>
+              </div>
+
+              <!-- Creator Browser Panel View -->
+              <div id="brain-drawer-voice" class="hidden space-y-2.5">
+                <div class="flex items-center justify-between gap-1.5">
+                  <div class="flex items-center gap-1">
+                    <button id="creator-tab-top" type="button" onclick="resetCreatorFilter()" class="px-2 py-1 text-[11px] font-medium rounded-lg bg-ink text-paper">
+                      Top Picks
+                    </button>
+                    <button id="creator-lib-toggle-btn" type="button" onclick="toggleBrowseAllCreators()" class="px-2 py-1 text-[11px] font-medium rounded-lg bg-paper text-inkSoft hover:text-ink border border-rule">
+                      All
+                    </button>
+                  </div>
+
+                  <input
+                    id="creator-lib-search"
+                    type="search"
+                    oninput="handleCreatorSearch(this.value)"
+                    placeholder="Search…"
+                    class="clean-input rounded-lg px-2.5 py-1 text-xs text-ink w-28 sm:w-32"
+                  />
+                </div>
+
+                <div id="creator-lib-meta" class="hidden items-center justify-between text-[11px] text-muted px-0.5">
+                  <span id="creator-lib-count">Showing library matches</span>
+                  <button type="button" onclick="resetCreatorFilter()" class="text-cobalt hover:underline">Reset</button>
+                </div>
+
+                <div id="step7-creator-grid" class="grid grid-cols-1 gap-1.5 max-h-[154px] overflow-y-auto pr-1"></div>
+
+                <div class="pt-2 border-t border-rule/60 flex gap-1.5">
+                  <input
+                    id="creator-url-input"
+                    type="url"
+                    onkeydown="if(event.key==='Enter'){event.preventDefault();cloneCreatorVoiceFromUrl();}"
+                    placeholder="Paste LinkedIn URL to clone…"
+                    class="clean-input flex-1 min-w-0 rounded-xl px-2.5 py-1.5 text-xs text-ink"
+                  />
+                  <button
+                    id="creator-url-btn"
+                    type="button"
+                    onclick="cloneCreatorVoiceFromUrl()"
+                    class="px-3 py-1.5 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-xl transition-colors shrink-0"
+                  >
+                    Clone
+                  </button>
+                </div>
               </div>
             </div>
-            <button
-              id="step7-own-voice-btn"
-              type="button"
-              onclick="selectVoiceStyle('own')"
-              class="tap-pill selected flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-rule bg-paper text-xs font-medium"
-            >
-              <span class="w-5 h-5 rounded-full bg-cobalt text-white text-[9px] font-semibold flex items-center justify-center">ME</span>
-              <span id="step7-own-voice-label">My own voice</span>
-            </button>
           </div>
-
-          <!-- Search Library OR Add Creator Voice Through Link -->
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-2 mb-3">
-            <div class="relative flex items-center">
-              <svg class="w-3.5 h-3.5 text-muted absolute left-3 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="11" cy="11" r="8"></circle>
-                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-              </svg>
-              <input
-                id="creator-lib-search"
-                type="text"
-                oninput="handleCreatorSearch(this.value)"
-                placeholder="Search creator library (Sahil, Elena, Hormozi...)"
-                class="clean-input w-full rounded-xl pl-8 pr-20 py-2 text-xs text-ink"
-              />
-              <button
-                id="creator-lib-toggle-btn"
-                type="button"
-                onclick="toggleBrowseAllCreators()"
-                class="absolute right-2.5 text-[11px] font-medium text-cobalt hover:underline"
-              >
-                Browse all
-              </button>
-            </div>
-
-            <div class="flex gap-1.5">
-              <input
-                id="creator-url-input"
-                type="url"
-                onkeydown="if(event.key==='Enter'){event.preventDefault();cloneCreatorVoiceFromUrl();}"
-                placeholder="Add via link: linkedin.com/in/creator..."
-                class="clean-input flex-1 min-w-0 rounded-xl px-3 py-2 text-xs text-ink"
-              />
-              <button
-                id="creator-url-btn"
-                type="button"
-                onclick="cloneCreatorVoiceFromUrl()"
-                class="px-3.5 py-2 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-xl transition-colors shrink-0"
-              >
-                + Add voice
-              </button>
-            </div>
-          </div>
-
-          <div id="creator-lib-meta" class="hidden flex items-center justify-between text-[11px] text-muted mb-2 px-0.5">
-            <span id="creator-lib-count">Showing library matches</span>
-            <button type="button" onclick="resetCreatorFilter()" class="text-cobalt hover:underline">Reset to top 4</button>
-          </div>
-
-          <!-- Creator DP Cards Grid -->
-          <div id="step7-creator-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5"></div>
         </div>
 
-        <div class="anim mt-5 flex items-center justify-between">
-          <button onclick="goToStep(6)" class="text-xs text-muted hover:text-ink">← Back</button>
-          <button onclick="goToStep(8)" class="px-8 py-3.5 bg-ink hover:bg-cobalt text-paper text-sm font-medium rounded-xl transition-colors">
+        <div class="anim mt-5 flex flex-col-reverse sm:flex-row items-center justify-between gap-3">
+          <button onclick="goToStep(6)" class="text-xs text-muted hover:text-ink transition-colors">← Back</button>
+          <button onclick="goToStep(8)" class="w-full sm:w-auto px-7 py-3 bg-ink hover:bg-cobalt text-paper text-sm font-medium rounded-xl transition-colors shadow-sm">
             <span id="step7-generate-cta">Generate My First 3 Posts + Visuals →</span>
           </button>
         </div>
@@ -1668,29 +1748,11 @@
       const ticker = document.getElementById('fetch-ticker-bar');
       if (step >= 5 && step <= 6) {
         ticker.classList.remove('hidden');
-        renderTickerMilestones();
+        ticker.classList.add('inline-flex');
         startBackgroundScanSimulation();
       } else {
         ticker.classList.add('hidden');
-      }
-    }
-
-    function renderTickerMilestones() {
-      const container = document.getElementById('ticker-milestones');
-      if (state.hasWebsite) {
-        container.innerHTML = `
-          <span id="tick-1" class="flex items-center gap-1 transition-colors"><span class="tick-icon">○</span> Website</span>
-          <span id="tick-2" class="flex items-center gap-1 transition-colors"><span class="tick-icon">○</span> Colors &amp; Logo</span>
-          <span id="tick-3" class="flex items-center gap-1 transition-colors"><span class="tick-icon">○</span> LinkedIn Voice</span>
-          <span id="tick-4" class="flex items-center gap-1 transition-colors"><span class="tick-icon">○</span> Creator Library</span>
-        `;
-      } else {
-        container.innerHTML = `
-          <span id="tick-1" class="flex items-center gap-1 transition-colors"><span class="tick-icon">○</span> Profile Headline</span>
-          <span id="tick-2" class="flex items-center gap-1 transition-colors"><span class="tick-icon">○</span> Past Posts</span>
-          <span id="tick-3" class="flex items-center gap-1 transition-colors"><span class="tick-icon">○</span> Personal Voice</span>
-          <span id="tick-4" class="flex items-center gap-1 transition-colors"><span class="tick-icon">○</span> Creator Library</span>
-        `;
+        ticker.classList.remove('inline-flex');
       }
     }
 
@@ -1698,40 +1760,32 @@
       if (scanTimerStarted && !forceRestart) return;
       scanTimerStarted = true;
       const domain = getCleanDomain();
-      const roleShort = getDisplayRole().split('/')[0].trim();
 
       const steps = state.hasWebsite
         ? [
-            { pct: 30, delay: 300, msg: `Scanning ${domain} & LinkedIn in background...` },
-            { pct: 55, delay: 2600, tick: 'tick-1', label: 'Website (9 pages)', msg: `Extracting colors, logo & offer from ${domain}...` },
-            { pct: 76, delay: 5400, tick: 'tick-2', label: 'Colors & Logo', msg: 'Analyzing your past LinkedIn posts...' },
-            { pct: 90, delay: 8000, tick: 'tick-3', label: state.linkedinConnected ? '34 posts analyzed' : 'Voice calibrated', msg: `Matching ${roleShort} creators...` },
-            { pct: 100, delay: 10400, tick: 'tick-4', label: 'Creators Ready', msg: `✓ Brand Kit + ${roleShort} Creator Voices Ready!`, done: true },
+            { pct: 30, delay: 250, msg: `Syncing ${domain}` },
+            { pct: 65, delay: 2400, msg: `Syncing ${domain}` },
+            { pct: 90, delay: 5000, msg: `Syncing ${domain}` },
+            { pct: 100, delay: 7500, msg: 'Brand synced', done: true },
           ]
         : [
-            { pct: 30, delay: 300, msg: 'Reading your LinkedIn profile & headline...' },
-            { pct: 55, delay: 2400, tick: 'tick-1', label: 'Profile Headline', msg: 'Analyzing your past LinkedIn posts...' },
-            { pct: 76, delay: 4800, tick: 'tick-2', label: state.linkedinConnected ? '34 posts analyzed' : 'Tone calibrated', msg: 'Calibrating personal brand voice...' },
-            { pct: 90, delay: 7200, tick: 'tick-3', label: 'Personal Voice Ready', msg: `Matching ${roleShort} creators...` },
-            { pct: 100, delay: 9400, tick: 'tick-4', label: 'Creators Ready', msg: `✓ Personal Voice + ${roleShort} Creator Voices Ready!`, done: true },
+            { pct: 30, delay: 250, msg: 'Syncing profile' },
+            { pct: 68, delay: 2200, msg: 'Syncing profile' },
+            { pct: 92, delay: 4600, msg: 'Syncing profile' },
+            { pct: 100, delay: 7000, msg: 'Voice synced', done: true },
           ];
 
       steps.forEach((m) => {
         setTimeout(() => {
           scanProgress = Math.max(scanProgress, m.pct);
-          document.getElementById('ticker-pct').textContent = `${scanProgress}%`;
-          document.getElementById('ticker-main-text').textContent = m.msg;
-
-          if (m.tick) {
-            const el = document.getElementById(m.tick);
-            if (el) {
-              el.classList.remove('text-muted');
-              el.classList.add('text-emerald-700', 'font-medium');
-              el.innerHTML = `<span class="tick-icon">✓</span> ${m.label}`;
-            }
+          const pctEl = document.getElementById('ticker-pct');
+          const txtEl = document.getElementById('ticker-main-text');
+          const dot = document.getElementById('ticker-dot');
+          if (txtEl) txtEl.textContent = m.msg;
+          if (pctEl) {
+            pctEl.textContent = scanProgress >= 100 ? '' : `· ${scanProgress}%`;
           }
-          if (m.done) {
-            const dot = document.getElementById('ticker-dot');
+          if (m.done && dot) {
             dot.classList.remove('bg-cobalt', 'animate-pulse');
             dot.classList.add('bg-emerald-600');
           }
@@ -1894,51 +1948,95 @@
     }
 
     // ==================== SCREEN 5: VIBES + GUARDRAILS ====================
+    function updatePeeveCountLabel() {
+      const countEl = document.getElementById('peeve-active-count');
+      if (countEl) {
+        countEl.textContent = `${state.selectedPeeves.length} active — we’ll never use these in your drafts.`;
+      }
+    }
+
+    function createVibeCardEl(v) {
+      const active = state.selectedVibes.includes(v.title);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      function applyVibeStyle(isSel) {
+        btn.className = `group text-left px-4 py-3.5 rounded-2xl border transition-all flex items-start justify-between gap-3 ${
+          isSel
+            ? 'bg-white border-ink shadow-[0_2px_12px_rgba(18,18,16,0.06)]'
+            : 'bg-white/65 border-rule/90 hover:bg-white hover:border-muted/60'
+        }`;
+        const chk = btn.querySelector('.vibe-chk');
+        if (chk) {
+          chk.className = `vibe-chk w-5 h-5 rounded-full flex items-center justify-center text-[11px] shrink-0 mt-0.5 transition-colors ${
+            isSel
+              ? 'bg-ink text-paper'
+              : 'border border-rule group-hover:border-muted/70 text-transparent'
+          }`;
+        }
+      }
+      btn.innerHTML = `
+        <div class="min-w-0">
+          <div class="vibe-title text-sm font-semibold text-ink"></div>
+          <div class="vibe-quote text-xs text-inkSoft leading-relaxed mt-1"></div>
+        </div>
+        <span aria-hidden="true" class="vibe-chk">✓</span>
+      `;
+      btn.querySelector('.vibe-title').textContent = v.title;
+      btn.querySelector('.vibe-quote').textContent = v.quote;
+      applyVibeStyle(active);
+      btn.onclick = () => {
+        const nextSel = !state.selectedVibes.includes(v.title);
+        if (nextSel) {
+          state.selectedVibes.push(v.title);
+        } else {
+          state.selectedVibes = state.selectedVibes.filter((x) => x !== v.title);
+        }
+        applyVibeStyle(nextSel);
+      };
+      return btn;
+    }
+
+    function createPeeveChipEl(pText) {
+      const cleanLabel = pText.replace(/^✕\s*/, '');
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      function applyChipStyle(isSel) {
+        pill.className = `inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-full border transition-all ${
+          isSel
+            ? 'bg-surface border-ink/25 text-ink font-medium'
+            : 'bg-paper/50 border-rule/80 text-muted hover:border-muted/60 hover:text-inkSoft'
+        }`;
+        pill.innerHTML = `
+          <span class="${isSel ? 'text-rose-700 text-[10px]' : 'text-muted/60 text-[10px]'}">${isSel ? '✕' : '+'}</span>
+          <span class="chip-txt"></span>
+        `;
+        pill.querySelector('.chip-txt').textContent = cleanLabel;
+      }
+      applyChipStyle(state.selectedPeeves.includes(pText));
+      pill.onclick = () => {
+        const nextSel = !state.selectedPeeves.includes(pText);
+        if (nextSel) {
+          state.selectedPeeves.push(pText);
+        } else {
+          state.selectedPeeves = state.selectedPeeves.filter((x) => x !== pText);
+        }
+        applyChipStyle(nextSel);
+        updatePeeveCountLabel();
+      };
+      return pill;
+    }
+
     function renderStep5VibesAndPeeves() {
       const cfg = getActiveConfig();
       const grid = document.getElementById('vibes-grid');
       grid.innerHTML = '';
-
-      cfg.vibes.forEach((v) => {
-        const active = state.selectedVibes.includes(v.title);
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `tap-card text-left px-4 py-2.5 rounded-xl border border-rule bg-white ${active ? 'selected' : ''}`;
-        btn.innerHTML = `
-          <div class="text-sm font-semibold"></div>
-          <div class="sub text-xs text-muted mt-0.5"></div>
-        `;
-        btn.querySelector('.text-sm').textContent = v.title;
-        btn.querySelector('.sub').textContent = v.quote;
-        btn.onclick = () => {
-          btn.classList.toggle('selected');
-          if (btn.classList.contains('selected')) {
-            if (!state.selectedVibes.includes(v.title)) state.selectedVibes.push(v.title);
-          } else {
-            state.selectedVibes = state.selectedVibes.filter((x) => x !== v.title);
-          }
-        };
-        grid.appendChild(btn);
-      });
+      cfg.vibes.forEach((v) => grid.appendChild(createVibeCardEl(v)));
 
       const container = document.getElementById('peeve-pills');
       container.innerHTML = '';
-      cfg.peeves.forEach((pText) => {
-        const active = state.selectedPeeves.includes(pText);
-        const pill = document.createElement('button');
-        pill.type = 'button';
-        pill.className = `tap-pill px-3 py-1 text-[11px] font-medium rounded-full border border-rule bg-paper ${active ? 'selected' : ''}`;
-        pill.textContent = pText;
-        pill.onclick = () => {
-          pill.classList.toggle('selected');
-          if (pill.classList.contains('selected')) {
-            if (!state.selectedPeeves.includes(pText)) state.selectedPeeves.push(pText);
-          } else {
-            state.selectedPeeves = state.selectedPeeves.filter((x) => x !== pText);
-          }
-        };
-        container.appendChild(pill);
-      });
+      const allPeeves = Array.from(new Set([...cfg.peeves, ...state.selectedPeeves]));
+      allPeeves.forEach((pText) => container.appendChild(createPeeveChipEl(pText)));
+      updatePeeveCountLabel();
     }
 
     function saveCustomVibe() {
@@ -1954,24 +2052,26 @@
       const input = document.getElementById('custom-peeve-input');
       const val = input.value.trim();
       if (!val) return;
-      const formatted = `✕ ${val}`;
-      state.selectedPeeves.push(formatted);
-      const pill = document.createElement('button');
-      pill.type = 'button';
-      pill.className = 'tap-pill selected px-3 py-1 text-[11px] font-medium rounded-full border border-rule bg-paper';
-      pill.textContent = formatted;
-      pill.onclick = () => pill.classList.toggle('selected');
-      document.getElementById('peeve-pills').appendChild(pill);
+      const formatted = val.startsWith('✕') ? val : `✕ ${val}`;
+      if (!state.selectedPeeves.includes(formatted)) {
+        state.selectedPeeves.push(formatted);
+      }
+      document.getElementById('peeve-pills').appendChild(createPeeveChipEl(formatted));
+      updatePeeveCountLabel();
       input.value = '';
       document.getElementById('custom-peeve-box').classList.add('hidden');
     }
 
-    function selectVisualTheme(themeName, btn) {
+    function selectVisualTheme(themeName, shortLabel, btn) {
       state.visualTheme = themeName;
-      document.querySelectorAll('.theme-pill').forEach((p) => p.classList.remove('selected'));
-      if (btn) btn.classList.add('selected');
+      document.querySelectorAll('.theme-pill').forEach((p) => {
+        p.className = 'theme-pill text-muted hover:text-ink px-2.5 py-1 text-[11px] font-medium rounded-lg transition-colors';
+      });
+      if (btn) {
+        btn.className = 'theme-pill bg-white text-ink shadow-sm px-2.5 py-1 text-[11px] font-medium rounded-lg transition-colors';
+      }
       const badge = document.getElementById('proof-theme-badge');
-      if (badge) badge.textContent = `${themeName} · Auto 4:5 ✓`;
+      if (badge) badge.textContent = shortLabel || themeName;
     }
 
     // ==================== SCREEN 6: 30s AI INTERVIEW ====================
@@ -1979,82 +2079,222 @@
       const cfg = getActiveConfig();
       const iv = cfg.interview;
       const vibeText = state.selectedVibes[0] || cfg.vibes[0].title;
-      const introPrefix = `As a <strong>${getDisplayRole()}</strong> with a <strong>${vibeText}</strong> voice,`;
+      const roleShort = getDisplayRole().split('/')[0].trim();
 
-      document.getElementById('ai-turn1-text').innerHTML = `“${introPrefix} ${iv.q1}”`;
+      document.getElementById('step6-prompt-step').textContent = 'Prompt · 1 of 2';
+      document.getElementById('step6-role-vibe').textContent = `${roleShort} · ${vibeText}`;
+      document.getElementById('ai-turn1-text').textContent = `“${iv.q1}”`;
+      document.getElementById('ai-turn1-text').classList.remove('hidden');
       document.getElementById('ai-turn2-text').textContent = `“${iv.q2}”`;
+      document.getElementById('ai-turn2-text').classList.add('hidden');
 
       interviewTurn = 1;
-      document.getElementById('user-bubble-1').classList.add('hidden');
-      document.getElementById('ai-bubble-2').classList.add('hidden');
-      document.getElementById('user-bubble-2').classList.add('hidden');
-      document.getElementById('orb-action-label').textContent = 'Tap to Talk';
-      document.getElementById('orb-helper').textContent = 'Speak for 25 seconds — your AI Ghostwriter will ask 1 smart follow-up.';
+      const u1 = document.getElementById('user-bubble-1');
+      const u2 = document.getElementById('user-bubble-2');
+      u1.classList.add('hidden');
+      u1.classList.remove('flex');
+      u2.classList.add('hidden');
+      u2.classList.remove('flex');
+
+      const orb = document.getElementById('orb-main');
+      orb.classList.remove('bg-emerald-700', 'orb-user');
+      orb.classList.add('orb-ai');
+      document.getElementById('orb-bars-wrap').classList.remove('hidden');
+      document.getElementById('orb-done-check').classList.add('hidden');
+
+      document.getElementById('orb-action-label').textContent = 'Tap to speak';
+      document.getElementById('orb-helper').textContent = '25 seconds is plenty.';
+      document.getElementById('quick-answer-pills').classList.remove('hidden');
+      const doneBanner = document.getElementById('step6-done-banner');
+      if (doneBanner) doneBanner.classList.add('hidden');
 
       renderQuickPills(iv.pills1);
     }
 
     function renderQuickPills(pillList) {
       const wrap = document.getElementById('quick-answer-pills');
-      wrap.innerHTML = `<div class="text-[11px] text-muted text-center mb-1.5">Or tap a thought if you can’t talk right now:</div><div class="flex flex-wrap justify-center gap-1.5"></div>`;
-      const row = wrap.querySelector('.flex');
+      wrap.innerHTML = `<div class="text-xs font-medium text-inkSoft mb-2.5">Can’t talk right now? Pick a quick take:</div><div class="space-y-2"></div>`;
+      const col = wrap.querySelector('.space-y-2');
       pillList.forEach((txt) => {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = 'px-3 py-1 rounded-full border border-rule bg-paper hover:border-ink text-[11px] text-ink transition-colors';
+        b.className = 'w-full text-left px-4 py-2.5 rounded-xl border border-rule bg-white/75 hover:bg-white hover:border-ink/40 text-xs text-inkSoft hover:text-ink transition-all';
         b.textContent = txt;
         b.onclick = () => useQuickVoicePill(txt);
-        row.appendChild(b);
+        col.appendChild(b);
       });
     }
 
     // ==================== SCREEN 7: EVERYTHING COMES TOGETHER ====================
+    let openBrainRow = null;
+    let step7VoiceMode = 'own';
+
+    function closeBrainDrawers() {
+      openBrainRow = null;
+      ['tone', 'brand', 'story'].forEach((key) => {
+        const drawer = document.getElementById(`brain-drawer-${key}`);
+        if (drawer) drawer.classList.add('hidden');
+        const btn = document.getElementById(`brain-edit-btn-${key}`);
+        if (btn) btn.textContent = 'Edit';
+      });
+      syncStep7VoiceSegmentUI();
+    }
+
+    function toggleBrainRow(key) {
+      if (key === 'voice') {
+        setStep7VoicePanelMode(step7VoiceMode === 'creator' ? 'own' : 'creator');
+        return;
+      }
+      const willOpen = openBrainRow !== key;
+      ['tone', 'brand', 'story'].forEach((k) => {
+        const drawer = document.getElementById(`brain-drawer-${k}`);
+        if (drawer) drawer.classList.toggle('hidden', !(willOpen && k === key));
+        const btn = document.getElementById(`brain-edit-btn-${k}`);
+        if (btn) btn.textContent = willOpen && k === key ? 'Done' : 'Edit';
+      });
+      openBrainRow = willOpen ? key : null;
+    }
+
+    function setStep7VoicePanelMode(mode) {
+      step7VoiceMode = mode;
+      if (mode === 'own') {
+        selectVoiceStyle('own');
+      } else {
+        syncStep7VoiceSegmentUI();
+      }
+    }
+
+    function syncStep7VoiceSegmentUI() {
+      const activeVoice = getActiveVoiceObject();
+      const isOwn = state.selectedVoiceId === 'own';
+
+      const ownBtn = document.getElementById('step7-own-voice-btn');
+      const ownCheck = document.getElementById('step7-own-check');
+      const ownLabel = document.getElementById('step7-own-voice-label');
+      const creatorBtn = document.getElementById('step7-creator-seg-btn');
+      const creatorCheck = document.getElementById('step7-creator-check');
+      const creatorLabel = document.getElementById('step7-creator-seg-label');
+      const ownView = document.getElementById('step7-own-voice-view');
+      const creatorView = document.getElementById('brain-drawer-voice');
+
+      if (ownLabel) ownLabel.textContent = 'My own voice';
+      if (ownCheck) ownCheck.classList.toggle('hidden', !isOwn);
+      if (ownBtn) {
+        ownBtn.className = `${
+          step7VoiceMode === 'own'
+            ? 'bg-white text-ink shadow-sm'
+            : 'text-inkSoft hover:text-ink'
+        } px-3 py-1 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5`;
+      }
+
+      if (creatorCheck) creatorCheck.classList.toggle('hidden', isOwn);
+      if (creatorLabel) {
+        creatorLabel.textContent = isOwn ? 'Creator style' : activeVoice.name;
+      }
+      if (creatorBtn) {
+        creatorBtn.className = `${
+          step7VoiceMode === 'creator'
+            ? 'bg-white text-ink shadow-sm'
+            : 'text-inkSoft hover:text-ink'
+        } px-3 py-1 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5`;
+      }
+
+      if (ownView) ownView.classList.toggle('hidden', step7VoiceMode !== 'own');
+      if (creatorView) creatorView.classList.toggle('hidden', step7VoiceMode !== 'creator');
+    }
+
+    function getShortVisualThemeName() {
+      if (state.visualTheme === 'Light Editorial Paper') return 'Light Paper';
+      if (state.visualTheme === 'Dark Minimal Obsidian') return 'Dark Obsidian';
+      return 'Brand Color';
+    }
+
     function renderStep7Proof() {
       const cfg = getActiveConfig();
       const domain = getCleanDomain();
       const vibeText = state.selectedVibes.length ? state.selectedVibes.join(' · ') : cfg.vibes[0].title;
       const goalText = state.selectedGoals.length ? state.selectedGoals.join(' · ') : cfg.goalsPersonal[0];
+      const roleVibeCombined = `${getDisplayRole()} · ${vibeText}`;
+      const peeveCount = state.selectedPeeves.length;
 
-      // Pillar 1: LinkedIn
-      document.getElementById('proof-li-title').textContent = state.linkedinConnected
-        ? 'Arjun · 34 posts analyzed ✓'
-        : 'Voice profile calibrated ✓';
-      document.getElementById('proof-role-vibe').textContent = `${getDisplayRole()} · ${vibeText}`;
+      step7VoiceMode = state.selectedVoiceId === 'own' ? 'own' : 'creator';
+      closeBrainDrawers();
+
+      // Row 1: Tone & Rules
+      const liPrefix = state.linkedinConnected ? '34 LinkedIn posts analyzed' : 'Voice calibrated';
+      document.getElementById('proof-li-title').textContent =
+        `${liPrefix} · ${peeveCount} blocked phrase${peeveCount === 1 ? '' : 's'}`;
+      document.getElementById('proof-role-vibe-summary').textContent = roleVibeCombined;
+      document.getElementById('proof-role-vibe').value = roleVibeCombined;
 
       const nf = document.getElementById('proof-notfor-list');
       nf.innerHTML = '';
-      state.selectedPeeves.slice(0, 4).forEach((p) => {
+      state.selectedPeeves.forEach((p) => {
         const tag = document.createElement('span');
-        tag.className = 'px-2 py-0.5 bg-red-50 border border-red-200 text-red-800 rounded text-[10px] font-medium';
+        tag.className = 'px-2.5 py-0.5 bg-paper border border-rule text-inkSoft rounded-full text-[11px]';
         tag.textContent = p;
         nf.appendChild(tag);
       });
 
-      // Pillar 2: Website vs Personal Kit
+      // Row 2: Brand & Visuals
       if (state.hasWebsite) {
-        document.getElementById('proof-left-kicker').textContent = '2 · Fetched Website Brand Kit';
-        document.getElementById('proof-site-title').textContent = `${domain} · 9 pages ✓`;
+        const offerStr = `Pulled from ${domain}: helping ${cfg.label.toLowerCase()} buyers get results with authentic operator voice.`;
+        document.getElementById('proof-site-title').textContent = domain;
         document.getElementById('proof-logo-badge').textContent = domain.charAt(0).toUpperCase();
-        document.getElementById('proof-box1-label').textContent = 'Extracted Offer & Positioning';
-        document.getElementById('proof-box1-text').textContent =
-          `Pulled from ${domain}: helping ${cfg.label.toLowerCase()} buyers get results with authentic operator voice.`;
+        document.getElementById('proof-box1-label').textContent = 'Offer & Positioning';
+        document.getElementById('proof-box1-text').value = offerStr;
+        document.getElementById('proof-box1-summary').textContent = offerStr;
       } else {
-        document.getElementById('proof-left-kicker').textContent = '2 · Personal Brand Kit';
-        document.getElementById('proof-site-title').textContent = 'Pure Personal Mode ✓';
-        document.getElementById('proof-logo-badge').textContent = 'ME';
-        document.getElementById('proof-box1-label').textContent = 'Primary Personal Brand Focus';
-        document.getElementById('proof-box1-text').textContent = goalText;
+        document.getElementById('proof-site-title').textContent = 'Personal Brand';
+        document.getElementById('proof-logo-badge').textContent = 'M';
+        document.getElementById('proof-box1-label').textContent = 'Primary Brand Focus';
+        document.getElementById('proof-box1-text').value = goalText;
+        document.getElementById('proof-box1-summary').textContent = goalText;
       }
+      document.getElementById('proof-theme-badge').textContent = getShortVisualThemeName();
 
-      // Pillar 3: Voice Interview Story
+      // Row 3: Story
       const take1 = state.spokenAnswer1 || cfg.interview.a1;
       const take2 = state.spokenAnswer2 || cfg.interview.a2;
-      document.getElementById('proof-voice-take').textContent = `${take1} → ${take2}`;
+      const combinedStory = `${take1} → ${take2}`;
+      document.getElementById('proof-voice-take').value = combinedStory;
+      document.getElementById('proof-voice-take-summary').textContent = combinedStory;
 
-      // Pillar 4: Autonomous Visual Engine
-      document.getElementById('proof-theme-badge').textContent = `${state.visualTheme} · Auto 4:5 ✓`;
+      // Right Column: Own Voice summary & Quick Preview Creators
+      const ownDesc = document.getElementById('step7-own-voice-desc');
+      if (ownDesc) {
+        ownDesc.textContent = state.linkedinConnected
+          ? 'Trained on your 34 past LinkedIn posts, chosen tone, and guardrails.'
+          : 'Grounded in your chosen tone, story, and anti-cringe guardrails.';
+      }
 
-      // Writing Voice Picker (Own Voice + Search Library + Clone via LinkedIn Link)
+      const allCount = getAllLibraryCreators().length;
+      const browseQuick = document.getElementById('step7-browse-all-quick');
+      if (browseQuick) browseQuick.textContent = `Browse all (${allCount}) →`;
+
+      const quickList = document.getElementById('step7-quick-creator-list');
+      if (quickList) {
+        quickList.innerHTML = '';
+        getMatchedCreatorsForICP().slice(0, 3).forEach((creator) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.onclick = () => {
+            step7VoiceMode = 'creator';
+            selectVoiceStyle(creator.id);
+          };
+          b.className = 'text-left px-3 py-2 rounded-xl border border-rule/80 bg-paper/45 hover:bg-paper hover:border-muted/60 transition-colors flex items-center justify-between gap-2.5';
+          b.innerHTML = `
+            <div class="flex items-center gap-2.5 min-w-0">
+              ${renderAvatarHTML(creator, 'w-7 h-7', 'text-[10px]')}
+              <span class="text-xs font-medium text-ink truncate block">${creator.name}</span>
+            </div>
+            <span class="text-[11px] text-muted truncate max-w-[140px]">${creator.shortTag}</span>
+          `;
+          quickList.appendChild(b);
+        });
+      }
+
+      // Creator Picker
       renderStep7CreatorPicker();
     }
 
@@ -2121,36 +2361,36 @@
       const activeVoice = getActiveVoiceObject();
       const allCount = getAllLibraryCreators().length;
 
-      document.getElementById('step7-creator-heading').textContent =
-        `Use your own voice, search ${allCount} creators in our library, or add a LinkedIn link`;
+      syncStep7VoiceSegmentUI();
 
-      const ownBtn = document.getElementById('step7-own-voice-btn');
-      const ownLabel = document.getElementById('step7-own-voice-label');
-      if (ownBtn && ownLabel) {
-        ownLabel.textContent = state.linkedinConnected ? 'My own voice (34 posts)' : 'My own voice';
-        if (state.selectedVoiceId === 'own') {
-          ownBtn.classList.add('selected');
-        } else {
-          ownBtn.classList.remove('selected');
-        }
-      }
-
+      const topTab = document.getElementById('creator-tab-top');
       const toggleBtn = document.getElementById('creator-lib-toggle-btn');
       const metaBar = document.getElementById('creator-lib-meta');
       const metaCount = document.getElementById('creator-lib-count');
       const visibleCreators = getVisibleCreatorCards();
 
-      if (state.creatorSearchQuery || state.showAllCreators) {
-        if (toggleBtn) toggleBtn.textContent = 'Clear';
+      const isShowingAll = Boolean(state.creatorSearchQuery || state.showAllCreators);
+      if (topTab) {
+        topTab.className = !isShowingAll
+          ? 'px-2.5 py-1 text-[11px] font-medium rounded-lg bg-ink text-paper'
+          : 'px-2.5 py-1 text-[11px] font-medium rounded-lg bg-paper text-inkSoft hover:text-ink border border-rule';
+      }
+      if (toggleBtn) {
+        toggleBtn.className = isShowingAll
+          ? 'px-2.5 py-1 text-[11px] font-medium rounded-lg bg-ink text-paper'
+          : 'px-2.5 py-1 text-[11px] font-medium rounded-lg bg-paper text-inkSoft hover:text-ink border border-rule';
+        toggleBtn.textContent = `All (${allCount})`;
+      }
+
+      if (state.creatorSearchQuery) {
         if (metaBar && metaCount) {
           metaBar.classList.remove('hidden');
-          metaCount.textContent = state.creatorSearchQuery
-            ? `${visibleCreators.length} creator${visibleCreators.length === 1 ? '' : 's'} matching “${state.creatorSearchQuery}”`
-            : `Browsing full library (${visibleCreators.length} creators) · Top ${roleShort} picks included`;
+          metaBar.classList.add('flex');
+          metaCount.textContent = `${visibleCreators.length} match${visibleCreators.length === 1 ? '' : 'es'} for “${state.creatorSearchQuery}”`;
         }
-      } else {
-        if (toggleBtn) toggleBtn.textContent = `Browse (${allCount})`;
-        if (metaBar) metaBar.classList.add('hidden');
+      } else if (metaBar) {
+        metaBar.classList.add('hidden');
+        metaBar.classList.remove('flex');
       }
 
       const grid = document.getElementById('step7-creator-grid');
@@ -2158,8 +2398,8 @@
 
       if (!visibleCreators.length) {
         grid.innerHTML = `
-          <div class="col-span-2 sm:col-span-4 py-4 px-4 rounded-xl border border-dashed border-rule bg-paper text-center text-xs text-muted">
-            No creator named “${state.creatorSearchQuery}” in library yet — paste their <strong>linkedin.com/in/...</strong> link on the right to add their voice!
+          <div class="py-4 px-4 rounded-xl border border-dashed border-rule bg-paper text-center text-xs text-muted">
+            No creator named “${state.creatorSearchQuery}” in library yet — paste their <strong>linkedin.com/in/...</strong> link below to clone!
           </div>
         `;
       } else {
@@ -2167,14 +2407,24 @@
           const isSel = state.selectedVoiceId === c.id;
           const card = document.createElement('button');
           card.type = 'button';
-          card.onclick = () => selectVoiceStyle(c.id);
-          card.className = `tap-card text-left px-3 py-2.5 rounded-xl border border-rule bg-paper flex items-center gap-2.5 ${isSel ? 'selected' : ''}`;
+          card.onclick = () => {
+            step7VoiceMode = 'creator';
+            selectVoiceStyle(c.id);
+          };
+          card.className = `text-left px-3 py-2 rounded-xl border transition-colors flex items-center justify-between gap-2.5 ${
+            isSel
+              ? 'bg-white border-ink shadow-sm'
+              : 'bg-paper/65 border-rule hover:bg-white hover:border-muted/60'
+          }`;
           card.innerHTML = `
-            ${renderAvatarHTML(c, 'w-9 h-9', 'text-[11px]')}
-            <div class="min-w-0">
-              <div class="text-xs font-semibold truncate">${c.name}</div>
-              <div class="sub text-[11px] text-muted truncate">${c.shortTag}</div>
+            <div class="flex items-center gap-2.5 min-w-0">
+              ${renderAvatarHTML(c, 'w-7 h-7', 'text-[10px]')}
+              <div class="min-w-0">
+                <div class="text-xs font-semibold text-ink truncate">${c.name}</div>
+                <div class="text-[11px] text-muted truncate">${c.shortTag}</div>
+              </div>
             </div>
+            ${isSel ? '<span class="w-4 h-4 rounded-full bg-ink text-paper text-[10px] flex items-center justify-center shrink-0">✓</span>' : ''}
           `;
           grid.appendChild(card);
         });
@@ -2259,7 +2509,7 @@
       setTimeout(() => {
         if (btn) {
           btn.disabled = false;
-          btn.textContent = '+ Add voice';
+          btn.textContent = 'Clone';
         }
 
         // Check if already cloned or in library
@@ -2268,6 +2518,7 @@
         );
         if (existingCustom) {
           state.selectedVoiceId = existingCustom.id;
+          step7VoiceMode = 'creator';
           if (input) input.value = '';
           resetCreatorFilter();
           toast(`Selected ${existingCustom.name}’s voice!`);
@@ -2295,6 +2546,7 @@
 
         state.customClonedCreators.unshift(customCreator);
         state.selectedVoiceId = customCreator.id;
+        step7VoiceMode = 'creator';
         if (input) input.value = '';
         resetCreatorFilter();
         toast(`✓ Cloned ${customCreator.name}’s voice from link!`);
@@ -2310,8 +2562,12 @@
       state.hex = hex;
       document.documentElement.style.setProperty('--brand-primary', hex);
       document.getElementById('proof-hex-label').textContent = hex;
-      document.querySelectorAll('.swatch').forEach((s) => s.classList.remove('ring-2', 'ring-offset-1', 'ring-ink'));
-      btn.classList.add('ring-2', 'ring-offset-1', 'ring-ink');
+      document.querySelectorAll('.swatch').forEach((s) => {
+        s.classList.remove('ring-2', 'ring-offset-2', 'ring-ink');
+        s.classList.add('opacity-80');
+      });
+      btn.classList.remove('opacity-80');
+      btn.classList.add('ring-2', 'ring-offset-2', 'ring-ink');
       toast(`Brand color updated (${hex})`);
     }
 
@@ -2536,6 +2792,19 @@
     }
 
     // ==================== CONVERSATIONAL INTERVIEW ACTIONS ====================
+    function markStep6CompleteState() {
+      const orb = document.getElementById('orb-main');
+      orb.classList.remove('orb-ai', 'orb-user');
+      orb.classList.add('bg-emerald-700');
+      document.getElementById('orb-bars-wrap').classList.add('hidden');
+      document.getElementById('orb-done-check').classList.remove('hidden');
+      document.getElementById('orb-action-label').textContent = 'Captured ✓';
+      document.getElementById('orb-helper').textContent = 'Ready to combine into your Brand Brain.';
+      document.getElementById('quick-answer-pills').classList.add('hidden');
+      const doneBanner = document.getElementById('step6-done-banner');
+      if (doneBanner) doneBanner.classList.remove('hidden');
+    }
+
     function triggerInterviewTurn() {
       if (isListening) return;
       isListening = true;
@@ -2546,10 +2815,12 @@
       const label = document.getElementById('orb-action-label');
       const helper = document.getElementById('orb-helper');
 
-      orb.classList.remove('orb-ai');
+      document.getElementById('orb-bars-wrap').classList.remove('hidden');
+      document.getElementById('orb-done-check').classList.add('hidden');
+      orb.classList.remove('orb-ai', 'bg-emerald-700');
       orb.classList.add('orb-user');
-      label.textContent = 'Listening...';
-      helper.textContent = 'Speak naturally—your ghostwriter is listening...';
+      label.textContent = 'Listening…';
+      helper.textContent = 'Speak naturally—your ghostwriter is listening…';
 
       if (typeof gsap !== 'undefined') {
         barsAnim = gsap.to('.vbar', {
@@ -2565,23 +2836,22 @@
         state.spokenAnswer1 = iv.a1;
         streamAnswer('user-bubble-1', 'user-text-1', iv.a1, () => {
           stopOrbAnim();
-          helper.textContent = 'AI Ghostwriter is asking 1 quick follow-up...';
+          helper.textContent = 'Preparing 1 quick follow-up…';
           setTimeout(() => {
-            const ai2 = document.getElementById('ai-bubble-2');
-            ai2.classList.remove('hidden');
-            document.getElementById('chat-feed').scrollTop = document.getElementById('chat-feed').scrollHeight;
+            document.getElementById('step6-prompt-step').textContent = 'Follow-up · 2 of 2';
+            document.getElementById('ai-turn1-text').classList.add('hidden');
+            document.getElementById('ai-turn2-text').classList.remove('hidden');
             interviewTurn = 2;
-            label.textContent = 'Tap to Reply';
-            helper.textContent = 'Tap the circle to answer the AI’s follow-up question.';
+            label.textContent = 'Tap to reply';
+            helper.textContent = 'Add one quick proof point—or tap a take below.';
             renderQuickPills(iv.pills2);
-          }, 450);
+          }, 400);
         });
       } else {
         state.spokenAnswer2 = iv.a2;
         streamAnswer('user-bubble-2', 'user-text-2', iv.a2, () => {
           stopOrbAnim();
-          label.textContent = 'Done ✓';
-          helper.textContent = 'Story captured & background scan 100% finished!';
+          markStep6CompleteState();
           toast('Story captured — click "Bring Everything Together →"');
         });
       }
@@ -2590,36 +2860,37 @@
     function useQuickVoicePill(text) {
       if (isListening) return;
       const cfg = getActiveConfig();
-      const feed = document.getElementById('chat-feed');
 
       if (interviewTurn === 1) {
         state.spokenAnswer1 = text;
         document.getElementById('user-text-1').textContent = text;
-        document.getElementById('user-bubble-1').classList.remove('hidden');
-        feed.scrollTop = feed.scrollHeight;
+        const b1 = document.getElementById('user-bubble-1');
+        b1.classList.remove('hidden');
+        b1.classList.add('flex');
         setTimeout(() => {
-          document.getElementById('ai-bubble-2').classList.remove('hidden');
-          feed.scrollTop = feed.scrollHeight;
+          document.getElementById('step6-prompt-step').textContent = 'Follow-up · 2 of 2';
+          document.getElementById('ai-turn1-text').classList.add('hidden');
+          document.getElementById('ai-turn2-text').classList.remove('hidden');
           interviewTurn = 2;
-          document.getElementById('orb-action-label').textContent = 'Tap to Reply';
-          document.getElementById('orb-helper').textContent = 'Answer the follow-up question by voice—or tap below.';
+          document.getElementById('orb-action-label').textContent = 'Tap to reply';
+          document.getElementById('orb-helper').textContent = 'Add one quick proof point—or tap a take below.';
           renderQuickPills(cfg.interview.pills2);
-        }, 380);
+        }, 320);
       } else {
         state.spokenAnswer2 = text;
         document.getElementById('user-text-2').textContent = text;
-        document.getElementById('user-bubble-2').classList.remove('hidden');
-        feed.scrollTop = feed.scrollHeight;
-        document.getElementById('orb-action-label').textContent = 'Done ✓';
-        document.getElementById('orb-helper').textContent = 'Story captured & scan finished! Click next below.';
+        const b2 = document.getElementById('user-bubble-2');
+        b2.classList.remove('hidden');
+        b2.classList.add('flex');
+        markStep6CompleteState();
       }
     }
 
     function streamAnswer(bubbleId, textId, fullText, onDone) {
       const bubble = document.getElementById(bubbleId);
       const textEl = document.getElementById(textId);
-      const feed = document.getElementById('chat-feed');
       bubble.classList.remove('hidden');
+      bubble.classList.add('flex');
       textEl.textContent = '';
 
       const words = fullText.split(' ');
@@ -2631,9 +2902,8 @@
           return;
         }
         textEl.textContent += (i === 0 ? '' : ' ') + words[i];
-        feed.scrollTop = feed.scrollHeight;
         i++;
-      }, 75);
+      }, 65);
     }
 
     function stopOrbAnim() {

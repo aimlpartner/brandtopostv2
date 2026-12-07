@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { getEnv } from "@brandtopost/config";
-import type { TaskId } from "@brandtopost/contracts";
+import { toInngestEventName, type TaskId } from "@brandtopost/contracts";
 import { createLogger } from "@brandtopost/observability";
-import { classifyHttpStatus, withTimeoutAndRetry } from "./errors";
+import { Inngest } from "inngest";
+import { ProviderError, withTimeoutAndRetry } from "./errors";
 import type {
   FakeTaskRunner,
   JobQueueEnqueueOptions,
@@ -30,9 +31,22 @@ import type { ProviderRegistry } from "./ports";
 
 const logger = createLogger("packages/providers:live-queue");
 
-class TriggerDevLiveJobQueueAdapter implements JobQueuePort {
+export interface InngestLiveJobQueueOptions {
+  appId?: string;
+  eventKey?: string;
+  baseUrl?: string;
+  isDevMode?: boolean;
+  fetchImpl?: typeof fetch;
+}
+
+export class InngestLiveJobQueueAdapter implements JobQueuePort {
   private localRunner: FakeTaskRunner | null = null;
   private readonly executedIdempotencyKeys = new Map<string, string>();
+  private readonly overrides?: InngestLiveJobQueueOptions;
+
+  constructor(overrides?: InngestLiveJobQueueOptions) {
+    this.overrides = overrides;
+  }
 
   registerFakeRunner(runner: FakeTaskRunner): void {
     this.localRunner = runner;
@@ -50,44 +64,68 @@ class TriggerDevLiveJobQueueAdapter implements JobQueuePort {
       }
     }
 
-    const env = getEnv();
-    const triggerKey = env.TRIGGER_SECRET_KEY ?? "";
+    const env = this.overrides ? null : getEnv();
+    const appId = this.overrides?.appId ?? env?.INNGEST_APP_ID ?? "brandtopost";
+    const eventKey = this.overrides?.eventKey ?? env?.INNGEST_EVENT_KEY ?? "";
+    const baseUrl = this.overrides?.baseUrl ?? env?.INNGEST_BASE_URL;
+    const isDevMode =
+      this.overrides?.isDevMode ??
+      Boolean(
+        env?.INNGEST_DEV &&
+          env.INNGEST_DEV !== "0" &&
+          env.INNGEST_DEV.toLowerCase() !== "false"
+      );
 
-    // Use Trigger.dev Cloud when a Production key (tr_prod_*) is configured
-    if (triggerKey.startsWith("tr_prod_")) {
+    // Dispatch via Inngest Cloud (when INNGEST_EVENT_KEY is set) or local Inngest Dev Server (when INNGEST_DEV is active)
+    if (eventKey.length > 0 || isDevMode) {
       try {
-        const cloudRes = await withTimeoutAndRetry(
-          async (signal) => {
-            const res = await fetch(
-              `https://api.trigger.dev/api/v1/tasks/${encodeURIComponent(
-                taskId
-              )}/trigger`,
-              {
-                method: "POST",
-                headers: {
-                  Authorization: `Bearer ${triggerKey}`,
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                  payload,
-                  options: {
-                    idempotencyKey: options?.idempotencyKey,
-                    delay: options?.delayUntil?.toISOString(),
-                  },
-                }),
-                signal,
+        const baseFetch = this.overrides?.fetchImpl ?? globalThis.fetch;
+        const eventData: Record<string, unknown> =
+          options?.delayUntil && options.delayUntil.getTime() > Date.now() + 500
+            ? {
+                ...payload,
+                __delayUntilIso: options.delayUntil.toISOString(),
               }
-            );
+            : { ...payload };
 
-            if (!res.ok) {
-              throw classifyHttpStatus(res.status, "trigger_dev");
+        const inngestRes = await withTimeoutAndRetry(
+          async (signal) => {
+            const client = new Inngest({
+              id: appId,
+              ...(eventKey.length > 0 ? { eventKey } : {}),
+              ...(baseUrl ? { baseUrl } : {}),
+              fetch: (input, init) =>
+                baseFetch(input, {
+                  ...init,
+                  signal,
+                }),
+            });
+
+            try {
+              const sent = await client.send({
+                ...(options?.idempotencyKey
+                  ? { id: options.idempotencyKey }
+                  : {}),
+                name: toInngestEventName(taskId),
+                data: eventData,
+              });
+
+              const runId = sent.ids[0] ?? `inngest_${randomUUID()}`;
+              return { runId, deduplicated: false };
+            } catch (sendErr) {
+              const msg =
+                sendErr instanceof Error ? sendErr.message : String(sendErr);
+              const isAuthErr = /401|403|unauthorized|invalid.*key/i.test(msg);
+              throw new ProviderError({
+                category: isAuthErr ? "USER_ACTION_REQUIRED" : "TRANSIENT",
+                code: isAuthErr ? "INNGEST_AUTH_FAILED" : "INNGEST_SEND_FAILED",
+                message: `Inngest event send failed for ${taskId}: ${msg}`,
+                retryable: !isAuthErr,
+              });
             }
-
-            const json = (await res.json()) as { id: string };
-            return { runId: json.id, deduplicated: false };
           },
           {
-            operationName: `trigger_enqueue_${taskId}`,
+            operationName: `inngest_enqueue_${taskId}`,
             timeoutMs: 5000,
           }
         );
@@ -95,19 +133,19 @@ class TriggerDevLiveJobQueueAdapter implements JobQueuePort {
         if (options?.idempotencyKey) {
           this.executedIdempotencyKeys.set(
             options.idempotencyKey,
-            cloudRes.runId
+            inngestRes.runId
           );
         }
-        return cloudRes;
+        return inngestRes;
       } catch (err) {
         logger.warn(
           { taskId, err },
-          "Trigger.dev Cloud enqueue failed; executing live workflow runner inline"
+          "Inngest enqueue failed; executing live workflow runner inline"
         );
       }
     }
 
-    // Inline live execution fallback (uses all live Gemini, Cloudflare, R2, Apify & bundle.social adapters)
+    // Inline live execution fallback when Inngest keys are not yet provisioned or unreachable
     const runId = `live_inline_${randomUUID()}`;
     if (options?.idempotencyKey) {
       this.executedIdempotencyKeys.set(options.idempotencyKey, runId);
@@ -141,6 +179,6 @@ export function createLiveProviderRegistry(): ProviderRegistry {
     storage: new CloudflareR2ObjectStorageAdapter(),
     email: new ResendEmailSenderAdapter(),
     billing: new StripeBillingAdapter(),
-    jobQueue: new TriggerDevLiveJobQueueAdapter(),
+    jobQueue: new InngestLiveJobQueueAdapter(),
   };
 }

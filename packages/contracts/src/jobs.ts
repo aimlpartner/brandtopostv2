@@ -36,6 +36,17 @@ export const TASK_IDS = {
 
 export type TaskId = (typeof TASK_IDS)[keyof typeof TASK_IDS];
 
+export const INNGEST_EVENT_PREFIX = "brandtopost" as const;
+
+export type InngestTaskEventName<T extends TaskId = TaskId> =
+  `${typeof INNGEST_EVENT_PREFIX}/${T}`;
+
+export function toInngestEventName<T extends TaskId>(
+  taskId: T
+): InngestTaskEventName<T> {
+  return `${INNGEST_EVENT_PREFIX}/${taskId}`;
+}
+
 export const WorkspaceJobBaseSchema = z.object({
   workspaceId: z.string().uuid(),
   correlationId: z.string().min(4),
@@ -49,11 +60,11 @@ export type VersionedEntityJobPayload = z.infer<
   typeof VersionedEntityJobPayloadSchema
 >;
 
-export const PublishPostJobPayloadSchema = VersionedEntityJobPayloadSchema.extend(
-  {
-    idempotencyKey: IdempotencyKeySchema,
-  }
-);
+export const PublishPostJobPayloadSchema = WorkspaceJobBaseSchema.extend({
+  id: z.string().min(1),
+  expectedVersion: z.number().int().positive(),
+  idempotencyKey: IdempotencyKeySchema,
+});
 export type PublishPostJobPayload = z.infer<typeof PublishPostJobPayloadSchema>;
 
 export const PublishFirstCommentJobPayloadSchema = WorkspaceJobBaseSchema.extend({
@@ -83,8 +94,10 @@ export const CloneStyleJobPayloadSchema = WorkspaceJobBaseSchema.extend({
 export type CloneStyleJobPayload = z.infer<typeof CloneStyleJobPayloadSchema>;
 
 export const TranscribeExecLinkJobPayloadSchema = WorkspaceJobBaseSchema.extend({
-  voiceSessionId: z.string().uuid(),
+  voiceSessionId: z.string().min(1),
   audioR2Key: z.string().min(5),
+  durationSecHint: z.number().nonnegative().optional(),
+  spokenTranscriptHint: z.string().optional(),
 });
 export type TranscribeExecLinkJobPayload = z.infer<
   typeof TranscribeExecLinkJobPayloadSchema

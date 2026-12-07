@@ -22,6 +22,7 @@ import {
   CREATOR_STYLE_BY_ICP,
   extractCanonicalLinkedInSlug,
   getAllCuratedCreators,
+  getAllIcpLibraryCreators,
   ICP_CATALOG,
   parseCreatorFromLinkedInInput,
   transformCarouselHookForVoice,
@@ -66,6 +67,13 @@ export function resolveActiveStyleMode(
   );
   if (lib) {
     return { id: lib.id, name: lib.name, styleMode: lib.styleMode };
+  }
+
+  const icpLib = getAllIcpLibraryCreators().find(
+    (c) => c.id === state.selectedVoiceId
+  );
+  if (icpLib) {
+    return { id: icpLib.id, name: icpLib.name, styleMode: icpLib.styleMode };
   }
 
   const fallback = CREATOR_STYLE_BY_ICP[state.icpRole][0];
@@ -465,10 +473,10 @@ export async function runCloneCreatorStyleWorkflow(input: {
       return;
     }
 
-    // 2. Scrape public LinkedIn posts via Apify
+    // 2. Scrape public LinkedIn posts via Apify (10 items = ~8-9 originals after repost filter)
     const scraped = await providers.linkedInScraper.scrapeCreatorPosts(
       input.linkedinProfileUrl,
-      50
+      10
     );
     const mobileStats = computeScrapedPostMobileStats(scraped.posts);
 

@@ -12,7 +12,7 @@ export default tseslint.config(
       "**/.next/**",
       "**/dist/**",
       "**/.turbo/**",
-      "**/.trigger/**",
+      "**/.inngest/**",
       "**/coverage/**",
       "**/drizzle/**",
       "**/public/**",

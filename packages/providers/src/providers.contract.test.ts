@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   PlateSaliencyDtoSchema,
   PostDraftJsonSchema,
+  TASK_IDS,
   VisualQcDtoSchema,
   VisualSpecSchema,
 } from "@brandtopost/contracts";
@@ -10,6 +11,7 @@ import {
   createProviderRegistry,
   FakeBillingAdapter,
   FakeSocialPublisherAdapter,
+  InngestLiveJobQueueAdapter,
   ProviderError,
   verifyStripeWebhookSignatureHeader,
   withTimeoutAndRetry,
@@ -285,5 +287,64 @@ describe("@brandtopost/providers contract suite (PROVIDERS_MODE=fake)", () => {
         nowEpochSec: nowSec,
       })
     ).toBe(false);
+  });
+
+  it("dispatches events via InngestLiveJobQueueAdapter with idempotency, delayUntil, and inline fallback", async () => {
+    const capturedRequests: Array<{ url: string; body: unknown }> = [];
+    const adapter = new InngestLiveJobQueueAdapter({
+      appId: "brandtopost",
+      eventKey: "inn_evt_test_123",
+      baseUrl: "https://inn.gs",
+      fetchImpl: async (input, init) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const raw = typeof init?.body === "string" ? init.body : "[]";
+        capturedRequests.push({ url, body: JSON.parse(raw) });
+        return new Response(JSON.stringify({ ids: ["01J_INNGEST_RUN_1"], status: 200 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+    });
+
+    const futureDate = new Date(Date.now() + 3_600_000);
+    const first = await adapter.enqueue(
+      TASK_IDS.publishSchedulePost,
+      {
+        workspaceId: "00000000-0000-4000-a000-000000000001",
+        id: "post-1",
+        expectedVersion: 2,
+        correlationId: "corr_inngest_1",
+      },
+      {
+        idempotencyKey: "schedule:ws1:post-1:v2",
+        delayUntil: futureDate,
+      }
+    );
+    expect(first).toEqual({ runId: "01J_INNGEST_RUN_1", deduplicated: false });
+    expect(capturedRequests).toHaveLength(1);
+
+    const dup = await adapter.enqueue(
+      TASK_IDS.publishSchedulePost,
+      { workspaceId: "00000000-0000-4000-a000-000000000001" },
+      { idempotencyKey: "schedule:ws1:post-1:v2" }
+    );
+    expect(dup).toEqual({ runId: "01J_INNGEST_RUN_1", deduplicated: true });
+    expect(capturedRequests).toHaveLength(1);
+
+    // Verify graceful inline fallback when Inngest is unconfigured
+    let inlineRan = false;
+    const unconfigured = new InngestLiveJobQueueAdapter({
+      appId: "brandtopost",
+      eventKey: "",
+      isDevMode: false,
+    });
+    unconfigured.registerFakeRunner(async () => {
+      inlineRan = true;
+    });
+    const inlineRes = await unconfigured.enqueue(TASK_IDS.postGenerate, {
+      workspaceId: "00000000-0000-4000-a000-000000000001",
+    });
+    expect(inlineRes.runId).toMatch(/^live_inline_/);
+    expect(inlineRan).toBe(true);
   });
 });

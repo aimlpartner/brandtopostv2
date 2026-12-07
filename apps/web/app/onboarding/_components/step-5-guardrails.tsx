@@ -72,98 +72,144 @@ export function Step5Guardrails({
   }
 
   return (
-    <section id="step-5" className="max-w-2xl mx-auto">
-      <div className="text-center mb-4">
-        <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-cobalt">
-          Voice &amp; Guardrails
+    <section id="step-5" className="w-full max-w-5xl mx-auto">
+      <div className="mb-5">
+        <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-muted">
+          Voice &amp; Tone
         </span>
-        <h2 className="serif-heading text-4xl sm:text-[42px] leading-tight font-normal text-ink mt-1 mb-1">
-          How do you talk—and what makes you cringe?
-        </h2>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
-        {availableVibes.map((vibe) => {
-          const isSelected = selectedVibes.includes(vibe.title);
-          return (
-            <button
-              key={vibe.title}
-              type="button"
-              onClick={() => toggleVibe(vibe.title)}
-              className={`tap-card text-left px-4 py-2.5 rounded-xl border border-rule bg-white ${
-                isSelected ? "selected" : ""
-              }`}
-            >
-              <div className="text-sm font-semibold">{vibe.title}</div>
-              <div className="sub text-xs text-muted mt-0.5">{vibe.quote}</div>
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="bg-white border border-rule rounded-2xl p-3.5 mb-4">
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-medium text-muted">
-            Block these forever (“✕ Not For” rules)
-          </span>
-          <button
-            type="button"
-            onClick={() => setShowCustomPeeveBox((v) => !v)}
-            className="text-[11px] font-medium text-cobalt hover:underline cursor-pointer"
-          >
-            + Add pet peeve
-          </button>
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mt-1">
+          <h2 className="serif-heading text-3xl sm:text-[36px] leading-[1.1] font-normal text-ink">
+            How do you talk—and what makes you cringe?
+          </h2>
+          <p className="text-xs sm:text-sm text-ink-soft shrink-0">
+            Pick 1–2 tones on the left · Block habits on the right
+          </p>
         </div>
+      </div>
 
-        <div className="flex flex-wrap gap-1.5">
-          {peeveOptions.map((peeve) => {
-            const isSelected = selectedPeeves.includes(peeve);
+      {/* Widescreen 2-Column Split: Left = Tone Cards (7 cols), Right = Guardrails (5 cols) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        {/* Left Zone: Tone Cards */}
+        <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {availableVibes.map((vibe) => {
+            const isSelected = selectedVibes.includes(vibe.title);
             return (
               <button
-                key={peeve}
+                key={vibe.title}
                 type="button"
-                onClick={() => togglePeeve(peeve)}
-                className={`tap-pill px-3 py-1 text-[11px] font-medium rounded-full border border-rule bg-paper ${
-                  isSelected ? "selected" : ""
+                onClick={() => toggleVibe(vibe.title)}
+                className={`group text-left px-4 py-3.5 rounded-2xl border transition-all cursor-pointer flex items-start justify-between gap-3 ${
+                  isSelected
+                    ? "bg-white border-ink shadow-[0_2px_12px_rgba(18,18,16,0.06)]"
+                    : "bg-white/65 border-rule/90 hover:bg-white hover:border-muted/60"
                 }`}
               >
-                {peeve}
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-ink">
+                    {vibe.title}
+                  </div>
+                  <div className="text-xs text-ink-soft leading-relaxed mt-1">
+                    {vibe.quote}
+                  </div>
+                </div>
+                <span
+                  aria-hidden="true"
+                  className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] shrink-0 mt-0.5 transition-colors ${
+                    isSelected
+                      ? "bg-ink text-paper"
+                      : "border border-rule group-hover:border-muted/70 text-transparent"
+                  }`}
+                >
+                  ✓
+                </span>
               </button>
             );
           })}
         </div>
 
-        {showCustomPeeveBox ? (
-          <div className="mt-2 flex gap-2">
-            <input
-              type="text"
-              value={customPeeve}
-              onChange={(e) => setCustomPeeve(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  handleAddPeeve();
-                }
-              }}
-              placeholder="e.g., Never start with 'I’m thrilled to share'"
-              className="clean-input flex-1 rounded-xl px-3 py-1.5 text-xs text-ink"
-            />
-            <button
-              type="button"
-              onClick={handleAddPeeve}
-              className="px-3.5 py-1.5 bg-ink text-paper text-xs font-medium rounded-xl cursor-pointer"
-            >
-              Add
-            </button>
+        {/* Right Zone: Dedicated Guardrails Card */}
+        <div className="lg:col-span-5 bg-white border border-rule rounded-2xl p-5 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-semibold text-ink">
+                Phrases &amp; habits to block
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowCustomPeeveBox((v) => !v)}
+                className="text-xs font-medium text-cobalt hover:underline transition-colors cursor-pointer"
+              >
+                {showCustomPeeveBox ? "Cancel" : "+ Add rule"}
+              </button>
+            </div>
+            <p className="text-xs text-muted mb-3.5">
+              {selectedPeeves.length} active — we’ll never use these in your
+              drafts.
+            </p>
+
+            <div className="flex flex-wrap gap-2">
+              {peeveOptions.map((peeve) => {
+                const isSelected = selectedPeeves.includes(peeve);
+                const cleanLabel = peeve.replace(/^✕\s*/, "");
+                return (
+                  <button
+                    key={peeve}
+                    type="button"
+                    onClick={() => togglePeeve(peeve)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-full border transition-all cursor-pointer ${
+                      isSelected
+                        ? "bg-surface border-ink/25 text-ink font-medium"
+                        : "bg-paper/50 border-rule/80 text-muted hover:border-muted/60 hover:text-ink-soft"
+                    }`}
+                  >
+                    <span
+                      className={
+                        isSelected
+                          ? "text-rose-700 text-[10px]"
+                          : "text-muted/60 text-[10px]"
+                      }
+                    >
+                      {isSelected ? "✕" : "+"}
+                    </span>
+                    <span>{cleanLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        ) : null}
+
+          {showCustomPeeveBox ? (
+            <div className="mt-4 pt-3 border-t border-rule/70 flex gap-2">
+              <input
+                type="text"
+                value={customPeeve}
+                onChange={(e) => setCustomPeeve(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddPeeve();
+                  }
+                }}
+                placeholder="e.g., Never start with 'I’m thrilled to share'"
+                className="clean-input flex-1 rounded-xl px-3 py-2 text-xs text-ink"
+              />
+              <button
+                type="button"
+                onClick={handleAddPeeve}
+                className="px-3.5 py-2 bg-ink text-paper text-xs font-medium rounded-xl cursor-pointer"
+              >
+                Add
+              </button>
+            </div>
+          ) : null}
+        </div>
       </div>
 
-      <div className="flex items-center justify-between">
+      <div className="mt-5 flex items-center justify-between">
         <button
           type="button"
           onClick={onBack}
-          className="text-xs text-muted hover:text-ink cursor-pointer"
+          className="text-xs text-muted hover:text-ink transition-colors cursor-pointer"
         >
           ← Back
         </button>

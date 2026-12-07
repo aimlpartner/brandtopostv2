@@ -1,12 +1,18 @@
 "use client";
 
+import type { IcpRole } from "@brandtopost/contracts";
+import {
+  getAllIcpLibraryCreators,
+  getIcpCreatorsForRole,
+} from "@brandtopost/core/catalog";
 import type {
   WorkspaceCoreState,
   WritingStyleEntry,
 } from "@brandtopost/db";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition, type FormEvent } from "react";
+import { useEffect, useMemo, useState, useTransition, type FormEvent } from "react";
 import {
+  activateIcpLibraryCreatorAction,
   cloneWritingStyleFromUrlAction,
   getWorkspaceCoreStateAction,
   removeClonedWritingStyleAction,
@@ -26,9 +32,24 @@ export function StylesStudio({
     initialState.activeStyleId
   );
   const [cloneUrl, setCloneUrl] = useState("");
+  const [showLibrary, setShowLibrary] = useState(false);
+  const [libIcp, setLibIcp] = useState<Exclude<IcpRole, "custom"> | "all">("founder");
+  const [libSearch, setLibSearch] = useState("");
   const [editingRules, setEditingRules] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  const visibleLibraryCreators = useMemo(() => {
+    const base =
+      libIcp === "all"
+        ? getAllIcpLibraryCreators()
+        : getIcpCreatorsForRole(libIcp);
+    const q = libSearch.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter((c) =>
+      `${c.name} ${c.shortTag} ${c.headline}`.toLowerCase().includes(q)
+    );
+  }, [libIcp, libSearch]);
 
   const inspectedStyle: WritingStyleEntry =
     ws.styles.find((s) => s.id === inspectedId) ??
@@ -110,8 +131,21 @@ export function StylesStudio({
       showToast(
         res.alreadyExisted
           ? `Opened "${target?.name ?? "Creator"}" — already in your voices`
-          : `Cloned "${target?.name ?? "Creator"}" via Apify (up to 250 posts) → compiled to VoiceSpec v6!`
+          : `Added "${target?.name ?? "Creator"}" · compiled to VoiceSpec v6!`
       );
+    });
+  };
+
+  const handleSelectLibraryCreator = (creatorId: string, creatorName: string) => {
+    startTransition(async () => {
+      const res = await activateIcpLibraryCreatorAction({ creatorId });
+      setWs(res.state);
+      setInspectedId(res.styleId);
+      const target = res.state.styles.find((s) => s.id === res.styleId);
+      if (target) {
+        syncRuleDrafts(target);
+      }
+      showToast(`Activated "${creatorName}" from ICP Creator Library!`);
     });
   };
 
@@ -280,9 +314,8 @@ export function StylesStudio({
               Clone any LinkedIn creator&apos;s writing style
             </div>
             <p className="text-xs text-ink-soft mt-0.5">
-              Paste a LinkedIn profile URL below — we analyze their last 250
-              posts, extract their exact hooks &amp; mobile rhythm, and add
-              their voice to your list.
+              Pick from 180 pre-compiled ICP creators (30 per path) or paste any
+              LinkedIn profile URL to analyze their latest original posts.
             </p>
           </div>
 
@@ -313,14 +346,99 @@ export function StylesStudio({
             >
               Analyze &amp; Clone Voice →
             </button>
+            <button
+              type="button"
+              onClick={() => setShowLibrary((prev) => !prev)}
+              className="px-4 py-2.5 border border-rule bg-paper hover:bg-surface text-ink text-xs font-semibold rounded-lg transition-colors shrink-0 cursor-pointer"
+            >
+              {showLibrary ? "Hide 180 Creators ▲" : "Browse 180 ICP Creators ▼"}
+            </button>
           </form>
+
+          {showLibrary ? (
+            <div className="p-3.5 rounded-xl border border-rule bg-paper space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      ["founder", "Founders (30)"],
+                      ["freelancer", "Freelancers (30)"],
+                      ["ghostwriter", "Ghostwriters (30)"],
+                      ["job_aspirant", "Career / Job (30)"],
+                      ["influencer", "Influencers (30)"],
+                      ["executive", "Executives (30)"],
+                      ["all", "All 180"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setLibIcp(key)}
+                      className={`tap-pill px-2.5 py-1 text-[11px] font-medium rounded-full border border-rule bg-white cursor-pointer ${
+                        libIcp === key ? "selected" : ""
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="search"
+                  value={libSearch}
+                  onChange={(e) => setLibSearch(e.target.value)}
+                  placeholder="Search 180 creators…"
+                  className="clean-input rounded-lg px-2.5 py-1 text-xs text-ink bg-white w-full sm:w-48"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-[220px] overflow-y-auto pr-1">
+                {visibleLibraryCreators.map((c) => {
+                  const alreadyAdded = ws.styles.some((s) => s.id === c.id);
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => handleSelectLibraryCreator(c.id, c.name)}
+                      className={`tap-card text-left px-2.5 py-2 rounded-lg border border-rule bg-white flex items-center gap-2 cursor-pointer ${
+                        alreadyAdded ? "selected" : ""
+                      }`}
+                    >
+                      {c.avatarUrl ? (
+                        <img
+                          src={c.avatarUrl}
+                          alt={c.name}
+                          className="w-8 h-8 rounded-full object-cover border border-rule shrink-0"
+                        />
+                      ) : (
+                        <span
+                          className="w-8 h-8 rounded-full text-white text-[10px] font-semibold inline-flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: c.avatarBg }}
+                        >
+                          {c.initials}
+                        </span>
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-ink truncate">
+                          {c.name}
+                        </div>
+                        <div className="text-[10px] text-muted truncate">
+                          {c.shortTag}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
 
           <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
             <span>Try an example:</span>
             <button
               type="button"
               onClick={() =>
-                runCloneUrl("https://www.linkedin.com/in/sahil-bloom")
+                runCloneUrl("https://www.linkedin.com/in/sahilbloom")
               }
               className="text-ink-soft hover:text-ink underline underline-offset-2"
             >
@@ -330,7 +448,7 @@ export function StylesStudio({
             <button
               type="button"
               onClick={() =>
-                runCloneUrl("https://www.linkedin.com/in/alex-hormozi")
+                runCloneUrl("https://www.linkedin.com/in/alexhormozi")
               }
               className="text-ink-soft hover:text-ink underline underline-offset-2"
             >
@@ -340,7 +458,7 @@ export function StylesStudio({
             <button
               type="button"
               onClick={() =>
-                runCloneUrl("https://www.linkedin.com/in/katelyn-bourgoin")
+                runCloneUrl("https://www.linkedin.com/in/katebour")
               }
               className="text-ink-soft hover:text-ink underline underline-offset-2"
             >
@@ -348,7 +466,7 @@ export function StylesStudio({
             </button>
             <span className="hidden sm:inline text-rule mx-1">|</span>
             <span className="hidden sm:inline">
-              Reuses shared cache when available · compiles to v6 spec
+              180 creators pre-cached ($0 instant load) · reposts auto-stripped
             </span>
           </div>
         </div>
@@ -361,13 +479,13 @@ export function StylesStudio({
           <div className="space-y-5">
             {renderRailGroup("My Personal Voice", ownStyles)}
             {renderRailGroup("Editorial Archetypes", vaultStyles)}
-            {renderRailGroup("Cloned via LinkedIn URL", customStyles)}
+            {renderRailGroup("Cloned & ICP Creators", customStyles)}
           </div>
 
           <div className="pt-4 mt-6 border-t border-rule text-[11px] text-muted space-y-1">
             <div className="flex justify-between">
               <span>Apify import depth</span>
-              <span className="font-mono text-ink">250 posts</span>
+              <span className="font-mono text-ink">10 original posts</span>
             </div>
             <div className="flex justify-between">
               <span>Compiler spec</span>

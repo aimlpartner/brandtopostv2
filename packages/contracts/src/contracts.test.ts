@@ -3,6 +3,7 @@ import {
   PostDraftJsonSchema,
   QUEUE_CONFIGS,
   TASK_IDS,
+  toInngestEventName,
   UsPhoneE164Schema,
   VisualSpecSchema,
   VoiceProfileV6Schema,
@@ -77,9 +78,12 @@ describe("@brandtopost/contracts", () => {
     expect(draft.antiSlopClean).toBe(true);
   });
 
-  it("exposes all 20 Trigger.dev task IDs and 7 queue configs", () => {
+  it("exposes all 20 Inngest task IDs, event names, and 7 queue configs", () => {
     expect(Object.keys(TASK_IDS)).toHaveLength(20);
     expect(Object.keys(QUEUE_CONFIGS)).toHaveLength(7);
     expect(QUEUE_CONFIGS.publisherBundle.concurrencyLimit).toBe(5);
+    expect(toInngestEventName(TASK_IDS.postGenerate)).toBe(
+      "brandtopost/post.generate"
+    );
   });
 });

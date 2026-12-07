@@ -22,6 +22,7 @@
     "@brandtopost/config": "workspace:*",
     "@brandtopost/contracts": "workspace:*",
     "@brandtopost/observability": "workspace:*",
+    "inngest": "^4.27.0",
     "zod": "^3.24.2"
   },
   "devDependencies": {
