@@ -39,7 +39,7 @@ export function AnalyticsStudio({
   const [isPending, startTransition] = useTransition();
   const [toast, setToast] = useState<string | null>(null);
 
-  const { ws, analytics, mcpConnections, usageSummary, mcpEndpointUrl } =
+  const { ws, analytics, mcpConnections, usageSummary, mcpEndpointUrl, linkedinConnected } =
     snapshot;
 
   useEffect(() => {
@@ -162,22 +162,31 @@ export function AnalyticsStudio({
                 );
               })}
             </div>
-            <button
-              type="button"
-              disabled={isPending}
-              onClick={() => {
-                startTransition(async () => {
-                  const snap = await syncAnalyticsNowAction({ range });
-                  setSnapshot(snap);
-                  showToast(
-                    "Synced latest LinkedIn metrics via bundle.social API"
-                  );
-                });
-              }}
-              className="px-3 py-1.5 bg-white border border-rule hover:border-ink text-xs font-medium rounded-lg text-ink transition-colors disabled:opacity-60"
-            >
-              {isPending ? "Syncing…" : "Sync LinkedIn"}
-            </button>
+            {linkedinConnected ? (
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => {
+                  startTransition(async () => {
+                    const snap = await syncAnalyticsNowAction({ range });
+                    setSnapshot(snap);
+                    showToast(
+                      "Synced latest LinkedIn metrics via bundle.social API"
+                    );
+                  });
+                }}
+                className="px-3 py-1.5 bg-white border border-rule hover:border-ink text-xs font-medium rounded-lg text-ink transition-colors disabled:opacity-60"
+              >
+                {isPending ? "Syncing…" : "Sync LinkedIn"}
+              </button>
+            ) : (
+              <a
+                href="/api/linkedin/connect?returnTo=/analytics"
+                className="px-3 py-1.5 bg-linkedin hover:bg-cobalt text-white text-xs font-medium rounded-lg transition-colors"
+              >
+                Connect LinkedIn →
+              </a>
+            )}
           </div>
         ) : (
           <div className="flex items-center gap-1.5 text-xs text-muted shrink-0">
@@ -238,35 +247,43 @@ export function AnalyticsStudio({
                 </div>
 
                 <div className="h-48 pt-6 flex items-end gap-2.5 border-b border-rule pb-2">
-                  {activeRangeData.bars.map((bar) => {
-                    const pct = Math.max(
-                      10,
-                      Math.round((bar.val / maxBarValue) * 100)
-                    );
-                    return (
-                      <div
-                        key={bar.label}
-                        className="flex-1 flex flex-col items-center justify-end gap-2 h-full group"
-                      >
-                        <div className="w-full flex-1 flex items-end justify-center relative">
-                          <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute -top-5 font-mono text-[10px] font-semibold text-ink whitespace-nowrap">
-                            {bar.val.toLocaleString()}
+                  {activeRangeData.bars.length === 0 ? (
+                    <div className="w-full h-full flex items-center justify-center text-xs text-muted">
+                      {linkedinConnected
+                        ? "No LinkedIn reach history synced for this range yet."
+                        : "Connect your LinkedIn account to pull real reach trends."}
+                    </div>
+                  ) : (
+                    activeRangeData.bars.map((bar) => {
+                      const pct = Math.max(
+                        10,
+                        Math.round((bar.val / maxBarValue) * 100)
+                      );
+                      return (
+                        <div
+                          key={bar.label}
+                          className="flex-1 flex flex-col items-center justify-end gap-2 h-full group"
+                        >
+                          <div className="w-full flex-1 flex items-end justify-center relative">
+                            <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute -top-5 font-mono text-[10px] font-semibold text-ink whitespace-nowrap">
+                              {bar.val.toLocaleString()}
+                            </span>
+                            <div
+                              style={{ height: `${pct}%` }}
+                              className={`w-full max-w-[44px] rounded-t-md transition-all ${
+                                bar.peak
+                                  ? "bg-cobalt"
+                                  : "bg-ink/80 group-hover:bg-ink"
+                              }`}
+                            />
+                          </div>
+                          <span className="font-mono text-[10px] text-muted">
+                            {bar.label}
                           </span>
-                          <div
-                            style={{ height: `${pct}%` }}
-                            className={`w-full max-w-[44px] rounded-t-md transition-all ${
-                              bar.peak
-                                ? "bg-cobalt"
-                                : "bg-ink/80 group-hover:bg-ink"
-                            }`}
-                          />
                         </div>
-                        <span className="font-mono text-[10px] text-muted">
-                          {bar.label}
-                        </span>
-                      </div>
-                    );
-                  })}
+                      );
+                    })
+                  )}
                 </div>
               </div>
 
@@ -401,62 +418,75 @@ export function AnalyticsStudio({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-rule/70">
-                    {sortedPosts.map((row) => (
-                      <tr
-                        key={row.id}
-                        className="hover:bg-surface/40 transition-colors"
-                      >
-                        <td className="py-3.5 pr-4 font-medium text-[13px] text-ink max-w-md">
-                          {row.hook}
-                        </td>
-                        <td className="py-3.5 px-3 font-mono text-[11px] text-muted whitespace-nowrap">
-                          {row.dateLabel}
-                        </td>
-                        <td className="py-3.5 px-3 text-ink-soft whitespace-nowrap">
-                          {row.format}
-                        </td>
-                        <td className="py-3.5 px-3 text-ink-soft whitespace-nowrap">
-                          {row.voice}
-                        </td>
-                        <td className="py-3.5 px-3 text-right font-mono text-ink font-medium">
-                          {row.impressions.toLocaleString()}
-                        </td>
-                        <td className="py-3.5 px-3 text-right font-mono text-ink-soft">
-                          {row.likes}
-                        </td>
-                        <td className="py-3.5 px-3 text-right font-mono text-ink-soft">
-                          {row.comments}
-                        </td>
-                        <td className="py-3.5 px-3 text-right">
-                          <span
-                            className={`font-mono text-[11px] font-semibold ${
-                              row.outlier >= 2.0
-                                ? "text-emerald-700"
-                                : "text-muted"
-                            }`}
-                          >
-                            {row.outlier.toFixed(1)}×
-                          </span>
-                        </td>
-                        <td className="py-3.5 pl-4 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            disabled={isPending}
-                            onClick={() => {
-                              startTransition(async () => {
-                                await repurposeAnalyticsPostAction({
-                                  analyticsRowId: row.id,
-                                });
-                                router.push("/posts");
-                              });
-                            }}
-                            className="text-xs font-medium text-cobalt hover:underline"
-                          >
-                            Repurpose →
-                          </button>
+                    {sortedPosts.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={9}
+                          className="py-10 text-center text-xs text-muted"
+                        >
+                          {linkedinConnected
+                            ? "No published posts synced yet. Click Sync LinkedIn above once your first posts go live."
+                            : "Connect your LinkedIn account to sync real post impressions and engagement."}
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      sortedPosts.map((row) => (
+                        <tr
+                          key={row.id}
+                          className="hover:bg-surface/40 transition-colors"
+                        >
+                          <td className="py-3.5 pr-4 font-medium text-[13px] text-ink max-w-md">
+                            {row.hook}
+                          </td>
+                          <td className="py-3.5 px-3 font-mono text-[11px] text-muted whitespace-nowrap">
+                            {row.dateLabel}
+                          </td>
+                          <td className="py-3.5 px-3 text-ink-soft whitespace-nowrap">
+                            {row.format}
+                          </td>
+                          <td className="py-3.5 px-3 text-ink-soft whitespace-nowrap">
+                            {row.voice}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono text-ink font-medium">
+                            {row.impressions.toLocaleString()}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono text-ink-soft">
+                            {row.likes}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono text-ink-soft">
+                            {row.comments}
+                          </td>
+                          <td className="py-3.5 px-3 text-right">
+                            <span
+                              className={`font-mono text-[11px] font-semibold ${
+                                row.outlier >= 2.0
+                                  ? "text-emerald-700"
+                                  : "text-muted"
+                              }`}
+                            >
+                              {row.outlier.toFixed(1)}×
+                            </span>
+                          </td>
+                          <td className="py-3.5 pl-4 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={() => {
+                                startTransition(async () => {
+                                  await repurposeAnalyticsPostAction({
+                                    analyticsRowId: row.id,
+                                  });
+                                  router.push("/posts");
+                                });
+                              }}
+                              className="text-xs font-medium text-cobalt hover:underline"
+                            >
+                              Repurpose →
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>

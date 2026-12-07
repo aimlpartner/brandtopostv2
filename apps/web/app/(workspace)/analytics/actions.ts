@@ -11,6 +11,7 @@ import {
   startStripeCheckoutWorkflow,
 } from "@brandtopost/core";
 import {
+  getExistingOnboardingState,
   getOrCreateWorkspaceAnalyticsState,
   getOrCreateWorkspaceCoreState,
   getWorkspaceMonthlyUsageSummary,
@@ -44,6 +45,7 @@ export interface AnalyticsWorkspaceSnapshot {
   mcpConnections: McpConnectionSummary[];
   usageSummary: WorkspaceMonthlyUsageSummary;
   mcpEndpointUrl: string;
+  linkedinConnected: boolean;
 }
 
 function buildAnalyticsSnapshotForUser(
@@ -54,6 +56,7 @@ function buildAnalyticsSnapshotForUser(
     ownerUserId: user.userId,
     fullName: user.fullName,
   });
+  const ob = getExistingOnboardingState(user.workspaceId);
   const analytics = getOrCreateWorkspaceAnalyticsState(user.workspaceId);
   const mcpConnections = listWorkspaceMcpConnections(user.workspaceId);
   const usageSummary = getWorkspaceMonthlyUsageSummary(user.workspaceId);
@@ -69,6 +72,9 @@ function buildAnalyticsSnapshotForUser(
     mcpConnections,
     usageSummary,
     mcpEndpointUrl,
+    linkedinConnected: Boolean(
+      ob?.linkedinAccount?.externalAccountId || ws.linkedinConnected
+    ),
   };
 }
 

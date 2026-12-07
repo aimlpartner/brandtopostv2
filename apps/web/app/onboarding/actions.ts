@@ -23,6 +23,7 @@ import {
   buildCompiledVoiceFromSpec,
   findGlobalCachedCreatorVoice,
   getOrCreateOnboardingState,
+  getOrCreateWorkspaceCoreState,
   getOrCreateWorkspacePosts,
   listGlobalCachedCreatorVoices,
   prependWorkspacePost,
@@ -118,11 +119,7 @@ export async function connectLinkedInOneClickAction(): Promise<OnboardingWorkspa
       const env = getEnv();
 
       if (providers.mode === "live") {
-        const { url } = await providers.socialPublisher.createAuthUrl({
-          workspaceId: user.workspaceId,
-          redirectUri: `${env.NEXT_PUBLIC_APP_URL}/api/linkedin/callback`,
-        });
-        redirect(url);
+        redirect("/api/linkedin/connect?returnTo=/onboarding");
       }
 
       const authStart = await providers.socialPublisher.createAuthUrl({
@@ -647,6 +644,12 @@ export async function completeOnboardingAction(
         selectedArchetype?.name ??
         "My own voice";
 
+      getOrCreateWorkspaceCoreState({
+        workspaceId: user.workspaceId,
+        ownerUserId: user.userId,
+        fullName: updatedState.linkedinAccount?.displayName ?? user.fullName,
+      });
+
       updateWorkspaceCoreState(user.workspaceId, (ws) => {
         // Materialize any custom cloned voices from onboarding
         for (const cloned of updatedState.clonedStyles) {
@@ -705,13 +708,23 @@ export async function completeOnboardingAction(
         }
 
         ws.activeStyleId = updatedState.selectedVoiceId || "own";
+        ws.linkedinConnected = Boolean(updatedState.linkedinAccount);
         ws.brain.displayName =
-          updatedState.linkedinAccount?.displayName ?? updatedState.fullName;
+          updatedState.linkedinAccount?.displayName ??
+          (updatedState.fullName && updatedState.fullName !== "Arjun Mehta"
+            ? updatedState.fullName
+            : user.fullName);
         if (updatedState.linkedinAccount?.linkedinSlug) {
           ws.brain.linkedinSlug = updatedState.linkedinAccount.linkedinSlug;
         }
         if (updatedState.linkedinAccount?.avatarUrl) {
           ws.brain.avatarUrl = updatedState.linkedinAccount.avatarUrl;
+        }
+        if (updatedState.linkedinAccount?.headline && !ws.brain.headline) {
+          ws.brain.headline = updatedState.linkedinAccount.headline;
+        }
+        if (updatedState.linkedinAccount) {
+          ws.brain.analyzedPostsCount = updatedState.analyzedPostsCount;
         }
         if (updatedState.selectedGoals.length > 0) {
           ws.brain.activeGoals = [...updatedState.selectedGoals];
@@ -719,7 +732,26 @@ export async function completeOnboardingAction(
         ws.brand.companyBrandEnabled = updatedState.hasCompanyBrand;
         if (updatedState.websiteUrl) {
           ws.brand.websiteUrl = updatedState.websiteUrl;
+          const cleanDom = updatedState.websiteUrl
+            .replace(/^https?:\/\//i, "")
+            .replace(/^www\./i, "")
+            .replace(/\/.*$/, "");
+          const root = cleanDom.split(".")[0] ?? "";
+          if (root.length > 1 && !ws.brand.brandName) {
+            ws.brand.brandName = root.charAt(0).toUpperCase() + root.slice(1);
+          }
         }
+        if (updatedState.extractedOfferSummary && !ws.brand.categoryOneLiner) {
+          ws.brand.categoryOneLiner = updatedState.extractedOfferSummary;
+        }
+        ws.brand.crawlStatus =
+          updatedState.siteCrawlStatus === "running"
+            ? "crawling"
+            : updatedState.siteCrawlStatus === "ready"
+              ? "ready"
+              : updatedState.siteCrawlStatus === "failed"
+                ? "failed"
+                : "idle";
         if (updatedState.primaryHex) {
           ws.brand.primaryHex = updatedState.primaryHex;
         }

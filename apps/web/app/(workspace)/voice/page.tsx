@@ -1,3 +1,4 @@
+import { getEnv } from "@brandtopost/config";
 import {
   getOrCreateVoiceAndTeamState,
   getOrCreateWorkspaceCoreState,
@@ -19,8 +20,15 @@ async function VoiceWorkspaceContent() {
     fullName: user.fullName,
   });
   const voiceTeam = getOrCreateVoiceAndTeamState(user.workspaceId);
+  const isLiveMode = getEnv().PROVIDERS_MODE === "live";
 
-  return <VoiceStudio initialWs={ws} initialVoiceTeam={voiceTeam} />;
+  return (
+    <VoiceStudio
+      initialWs={ws}
+      initialVoiceTeam={voiceTeam}
+      isLiveMode={isLiveMode}
+    />
+  );
 }
 
 export default function VoicePage() {

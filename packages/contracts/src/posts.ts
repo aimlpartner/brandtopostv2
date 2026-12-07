@@ -59,7 +59,7 @@ export const ConnectedLinkedInAccountSchema = z.object({
   externalTeamId: z.string().min(1),
   externalAccountId: z.string().min(1),
   linkedinUrn: z.string().optional(),
-  linkedinSlug: z.string().min(1),
+  linkedinSlug: z.string(),
   displayName: z.string().min(1),
   headline: z.string().optional(),
   avatarUrl: z.string().url().optional(),

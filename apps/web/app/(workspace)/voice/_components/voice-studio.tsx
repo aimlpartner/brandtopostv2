@@ -115,9 +115,11 @@ function formatNationalUsInput(phoneE164: string): string {
 export function VoiceStudio({
   initialWs,
   initialVoiceTeam,
+  isLiveMode = false,
 }: {
   initialWs: WorkspaceCoreState;
   initialVoiceTeam: VoiceAndTeamWorkspaceState;
+  isLiveMode?: boolean;
 }) {
   const router = useRouter();
   const [ws, setWs] = useState<WorkspaceCoreState>(initialWs);
@@ -147,7 +149,7 @@ export function VoiceStudio({
   const timerIntervalRef = useRef<number | null>(null);
 
   // Mode 2: Exec magic link state
-  const [execName, setExecName] = useState<string>("Rohan (CTO)");
+  const [execName, setExecName] = useState<string>(isLiveMode ? "" : "Rohan (CTO)");
   const [execQuestions, setExecQuestions] = useState<string>(
     EXEC_LINK_PRESETS.eng
   );
@@ -377,24 +379,26 @@ export function VoiceStudio({
       }
     }
 
-    // Helpful automatic demo reply if mic hasn't captured speech within 2.4s
-    const t1 = window.setTimeout(() => {
-      setCapturedReplies((prev) => {
-        if (prev.length > 0) return prev;
-        const reply0 = activePrompt.sampleReplies[0];
-        setLiveRows((rows) => [
-          ...rows,
-          { id: "sim-you-0", speaker: "YOU", text: reply0 },
-        ]);
-        return [reply0];
-      });
-    }, 2200);
-    simTimersRef.current.push(t1);
+    // Helpful automatic demo reply ONLY in fake/demo mode
+    if (!isLiveMode) {
+      const t1 = window.setTimeout(() => {
+        setCapturedReplies((prev) => {
+          if (prev.length > 0) return prev;
+          const reply0 = activePrompt.sampleReplies[0];
+          setLiveRows((rows) => [
+            ...rows,
+            { id: "sim-you-0", speaker: "YOU", text: reply0 },
+          ]);
+          return [reply0];
+        });
+      }, 2200);
+      simTimersRef.current.push(t1);
+    }
   }
 
   function handleAdvanceQuestion() {
     if (qIdx >= 2) {
-      if (capturedReplies.length < 3) {
+      if (!isLiveMode && capturedReplies.length < 3) {
         const reply2 = activePrompt.sampleReplies[2];
         setCapturedReplies((prev) => [...prev, reply2]);
         setLiveRows((rows) => [
@@ -402,12 +406,12 @@ export function VoiceStudio({
           { id: `you-end-${Date.now()}`, speaker: "YOU", text: reply2 },
         ]);
       }
-      showToast("All 3 questions captured — click Finish & Generate 3 Posts");
+      showToast("All 3 questions ready — click Finish & Generate 3 Posts");
       return;
     }
 
     const curIdx = qIdx;
-    if (capturedReplies.length <= curIdx) {
+    if (!isLiveMode && capturedReplies.length <= curIdx) {
       const fallbackReply =
         activePrompt.sampleReplies[curIdx] ?? activePrompt.sampleReplies[0];
       setCapturedReplies((prev) => [...prev, fallbackReply]);
@@ -426,19 +430,21 @@ export function VoiceStudio({
       { id: `ai-step-${nextIdx}`, speaker: "AI", text: nextQ },
     ]);
 
-    const tNext = window.setTimeout(() => {
-      setCapturedReplies((prev) => {
-        if (prev.length > nextIdx) return prev;
-        const sample =
-          activePrompt.sampleReplies[nextIdx] ?? activePrompt.sampleReplies[1];
-        setLiveRows((rows) => [
-          ...rows,
-          { id: `sim-you-${nextIdx}`, speaker: "YOU", text: sample },
-        ]);
-        return [...prev, sample];
-      });
-    }, 2000);
-    simTimersRef.current.push(tNext);
+    if (!isLiveMode) {
+      const tNext = window.setTimeout(() => {
+        setCapturedReplies((prev) => {
+          if (prev.length > nextIdx) return prev;
+          const sample =
+            activePrompt.sampleReplies[nextIdx] ?? activePrompt.sampleReplies[1];
+          setLiveRows((rows) => [
+            ...rows,
+            { id: `sim-you-${nextIdx}`, speaker: "YOU", text: sample },
+          ]);
+          return [...prev, sample];
+        });
+      }, 2000);
+      simTimersRef.current.push(tNext);
+    }
   }
 
   function handleAppendSpokenNote(e: React.FormEvent) {
@@ -458,7 +464,13 @@ export function VoiceStudio({
     const lines =
       capturedReplies.length >= 1
         ? capturedReplies
-        : [...activePrompt.sampleReplies];
+        : isLiveMode
+          ? []
+          : [...activePrompt.sampleReplies];
+    if (lines.length === 0) {
+      showToast("Speak into your mic or type a quick note below before finishing.");
+      return;
+    }
     const transcriptText = lines.join("\n\n");
     const dur = Math.max(elapsedSec, 86);
 
@@ -1404,14 +1416,16 @@ export function VoiceStudio({
                             >
                               Open link ↗
                             </Link>
-                            <button
-                              type="button"
-                              disabled={isPending}
-                              onClick={handleSimulateExecReply}
-                              className="text-xs font-medium text-ink-soft hover:text-ink underline cursor-pointer"
-                            >
-                              Simulate their reply
-                            </button>
+                            {!isLiveMode ? (
+                              <button
+                                type="button"
+                                disabled={isPending}
+                                onClick={handleSimulateExecReply}
+                                className="text-xs font-medium text-ink-soft hover:text-ink underline cursor-pointer"
+                              >
+                                Simulate their reply
+                              </button>
+                            ) : null}
                           </div>
                         </div>
                       </div>

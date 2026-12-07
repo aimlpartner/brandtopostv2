@@ -996,15 +996,23 @@ export function getOrCreateWorkspaceInspirationState(
     return structuredClone(existing);
   }
 
-  const posts = [
-    ...REAL_ICP_INSPIRATION_POSTS.map((p) => structuredClone(p)),
-    ...SEEDED_INSPIRATION_POSTS.map((p) => {
-      const cloned = structuredClone(p);
-      cloned.following = false;
-      cloned.saved = false;
-      return cloned;
-    }),
-  ];
+  const liveMode = isLivePostgresMode();
+  const posts = liveMode
+    ? REAL_ICP_INSPIRATION_POSTS.map((p) => {
+        const cloned = structuredClone(p);
+        cloned.following = false;
+        cloned.saved = false;
+        return cloned;
+      })
+    : [
+        ...REAL_ICP_INSPIRATION_POSTS.map((p) => structuredClone(p)),
+        ...SEEDED_INSPIRATION_POSTS.map((p) => {
+          const cloned = structuredClone(p);
+          cloned.following = false;
+          cloned.saved = false;
+          return cloned;
+        }),
+      ];
   const followedSlugs = Array.from(
     new Set(posts.filter((p) => p.following).map((p) => p.creatorSlug))
   );

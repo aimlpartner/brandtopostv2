@@ -42,13 +42,15 @@ export function Step6VoiceKickoff({
       : "25 seconds is plenty."
   );
   const [isSaving, startSave] = useTransition();
-  const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
   const feedRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     return () => {
-      if (streamTimerRef.current) {
-        clearInterval(streamTimerRef.current);
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore
       }
     };
   }, []);
@@ -59,41 +61,72 @@ export function Step6VoiceKickoff({
     }
   }
 
-  function streamSpokenWords(
-    fullText: string,
-    setter: (val: string) => void,
-    onComplete: () => void
-  ) {
-    const words = fullText.split(" ");
-    let index = 0;
-    setter("");
-
-    if (streamTimerRef.current) {
-      clearInterval(streamTimerRef.current);
+  function stopMicCapture() {
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // ignore
     }
-
-    streamTimerRef.current = setInterval(() => {
-      if (index >= words.length) {
-        if (streamTimerRef.current) {
-          clearInterval(streamTimerRef.current);
-          streamTimerRef.current = null;
-        }
-        onComplete();
-        return;
+    recognitionRef.current = null;
+    setIsListening(false);
+    if (turn === 1) {
+      if (answer1.trim().length > 0) {
+        setShowFollowUp(true);
+        setTurn(2);
+        setOrbLabel("Tap to speak");
+        setOrbHelper("Add one quick proof point—or type below.");
+      } else {
+        setOrbLabel("Tap to speak");
+        setOrbHelper("25 seconds is plenty, or type your answer below.");
       }
-      const nextWord = words[index] ?? "";
-      index += 1;
-      setter(words.slice(0, index).join(" "));
-      void nextWord;
-      scrollFeedToBottom();
-    }, 60);
+    } else {
+      setOrbLabel(answer2.trim().length > 0 ? "Captured ✓" : "Tap to reply");
+      setOrbHelper(
+        answer2.trim().length > 0
+          ? "Ready to combine into your Brand Brain."
+          : "Add one quick proof point—or type below."
+      );
+    }
   }
 
   async function handleOrbTap() {
-    if (isListening) return;
+    if (isListening) {
+      stopMicCapture();
+      return;
+    }
+
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onresult: ((event: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0?: { transcript?: string } }> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onresult: ((event: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0?: { transcript?: string } }> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+
+    const SpeechCtor = win.SpeechRecognition ?? win.webkitSpeechRecognition;
+    if (!SpeechCtor) {
+      onToast("Browser mic transcription unavailable here — type your story below.");
+      return;
+    }
+
     setIsListening(true);
-    setOrbLabel("Listening...");
-    setOrbHelper("Speak naturally—your ghostwriter is listening...");
+    setOrbLabel("Listening… (tap to stop)");
+    setOrbHelper("Speak naturally—your words appear live below.");
 
     try {
       await fetch("/api/voice/onboarding-token", {
@@ -104,28 +137,44 @@ export function Step6VoiceKickoff({
         }),
       });
     } catch {
-      // Graceful fallback to local capture if offline
+      // Optional LiveKit token prefetch
     }
 
-    if (turn === 1) {
-      streamSpokenWords(interview.a1, setAnswer1, () => {
-        setIsListening(false);
-        setOrbHelper("Preparing 1 quick follow-up…");
-        setTimeout(() => {
-          setShowFollowUp(true);
-          setTurn(2);
-          setOrbLabel("Tap to reply");
-          setOrbHelper("Add one quick proof point—or tap a take below.");
+    try {
+      const rec = new SpeechCtor();
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.lang = "en-US";
+      rec.onresult = (event) => {
+        let transcript = "";
+        for (let i = 0; i < event.results.length; i += 1) {
+          const piece = event.results[i]?.[0]?.transcript ?? "";
+          if (piece) transcript += `${piece} `;
+        }
+        const cleaned = transcript.trim();
+        if (cleaned) {
+          if (turn === 1) {
+            setAnswer1(cleaned);
+          } else {
+            setAnswer2(cleaned);
+          }
           scrollFeedToBottom();
-        }, 380);
-      });
-    } else {
-      streamSpokenWords(interview.a2, setAnswer2, () => {
+        }
+      };
+      rec.onerror = () => {
         setIsListening(false);
-        setOrbLabel("Captured ✓");
-        setOrbHelper("Ready to combine into your Brand Brain.");
-        onToast('Story captured — click "Bring Everything Together →"');
-      });
+        setOrbLabel("Tap to speak");
+        setOrbHelper("Mic permission needed, or type your answer below.");
+      };
+      rec.onend = () => {
+        setIsListening(false);
+      };
+      rec.start();
+      recognitionRef.current = rec;
+    } catch {
+      setIsListening(false);
+      setOrbLabel("Tap to speak");
+      onToast("Could not start microphone — type your story below.");
     }
   }
 
@@ -233,20 +282,43 @@ export function Step6VoiceKickoff({
                 “{activeQuestion}”
               </p>
 
-              {answer1 && !showFollowUp ? (
-                <div className="rounded-xl bg-paper border border-rule px-4 py-2.5 text-xs sm:text-[13px] text-ink leading-relaxed text-center">
-                  {answer1}
+              {!showFollowUp ? (
+                <div className="mt-3">
+                  <textarea
+                    rows={2}
+                    value={answer1}
+                    onChange={(e) => setAnswer1(e.target.value)}
+                    placeholder="Or type your answer in 1–2 sentences…"
+                    className="clean-input w-full rounded-xl px-3.5 py-2 text-xs text-ink resize-none"
+                  />
+                  {answer1.trim().length > 0 ? (
+                    <div className="mt-1.5 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowFollowUp(true);
+                          setTurn(2);
+                          setOrbLabel("Tap to reply");
+                          setOrbHelper("Add one quick proof point—or type below.");
+                        }}
+                        className="text-[11px] font-medium text-cobalt hover:underline cursor-pointer"
+                      >
+                        Next follow-up question →
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
-              ) : null}
-
-              {answer2 ? (
-                <div className="rounded-xl bg-emerald-50/60 border border-emerald-200/80 px-4 py-2.5 text-xs sm:text-[13px] text-ink leading-relaxed flex items-start gap-2">
-                  <span className="text-emerald-700 font-semibold shrink-0 mt-0.5">
-                    ✓
-                  </span>
-                  <span>{answer2}</span>
+              ) : (
+                <div className="mt-3">
+                  <textarea
+                    rows={2}
+                    value={answer2}
+                    onChange={(e) => setAnswer2(e.target.value)}
+                    placeholder="Add one concrete number, quote, or takeaway…"
+                    className="clean-input w-full rounded-xl px-3.5 py-2 text-xs text-ink resize-none"
+                  />
                 </div>
-              ) : null}
+              )}
             </div>
           </div>
 

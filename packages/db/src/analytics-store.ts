@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { scheduleWorkspacePostgresSync } from "./postgres-sync";
+import {
+  isLivePostgresMode,
+  scheduleWorkspacePostgresSync,
+} from "./postgres-sync";
 
 export type AnalyticsRangeKey = "7d" | "30d" | "90d";
 
@@ -340,6 +343,68 @@ function buildSeedAnalyticsState(workspaceId: string): WorkspaceAnalyticsState {
   };
 }
 
+function buildEmptyLiveAnalyticsState(
+  workspaceId: string
+): WorkspaceAnalyticsState {
+  return {
+    workspaceId,
+    externalAccountId: "",
+    lastSyncedAtIso: "",
+    syncCount: 0,
+    ranges: {
+      "7d": {
+        label: "7d",
+        peakLabel: "No synced posts yet",
+        kpis: [
+          { title: "Impressions (7d)", value: "0", sub: "Connect LinkedIn to sync", positive: false },
+          { title: "Engagement Rate", value: "0%", sub: "0 likes · 0 comments", positive: false },
+          { title: "Profile Visits", value: "0", sub: "Synced from published posts", positive: false },
+          { title: "Posts Published", value: "0", sub: "0 via app", positive: false },
+        ],
+        bars: [
+          { label: "Mon", val: 0, peak: false },
+          { label: "Tue", val: 0, peak: false },
+          { label: "Wed", val: 0, peak: false },
+          { label: "Thu", val: 0, peak: false },
+          { label: "Fri", val: 0, peak: false },
+          { label: "Sat", val: 0, peak: false },
+          { label: "Sun", val: 0, peak: false },
+        ],
+      },
+      "30d": {
+        label: "30d",
+        peakLabel: "No synced posts yet",
+        kpis: [
+          { title: "Impressions (30d)", value: "0", sub: "Connect LinkedIn to sync", positive: false },
+          { title: "Engagement Rate", value: "0%", sub: "0 likes · 0 comments", positive: false },
+          { title: "Profile Visits", value: "0", sub: "Synced from published posts", positive: false },
+          { title: "Posts Published", value: "0", sub: "0 via app", positive: false },
+        ],
+        bars: [],
+      },
+      "90d": {
+        label: "90d",
+        peakLabel: "No synced posts yet",
+        kpis: [
+          { title: "Impressions (90d)", value: "0", sub: "Connect LinkedIn to sync", positive: false },
+          { title: "Engagement Rate", value: "0%", sub: "0 likes · 0 comments", positive: false },
+          { title: "Profile Visits", value: "0", sub: "Synced from published posts", positive: false },
+          { title: "Posts Published", value: "0", sub: "0 via app", positive: false },
+        ],
+        bars: [],
+      },
+    },
+    formatBreakdown: [],
+    topPatternInsight: {
+      leadBold: "No synced posts yet:",
+      bodyText: "Connect LinkedIn and publish your first posts to track real ",
+      highlightStat: "impressions & outlier reach",
+      tailText: ".",
+    },
+    posts: [],
+  };
+}
+
 export function getOrCreateWorkspaceAnalyticsState(
   workspaceId: string
 ): WorkspaceAnalyticsState {
@@ -348,7 +413,9 @@ export function getOrCreateWorkspaceAnalyticsState(
   if (existing) {
     return structuredClone(existing);
   }
-  const seeded = buildSeedAnalyticsState(workspaceId);
+  const seeded = isLivePostgresMode()
+    ? buildEmptyLiveAnalyticsState(workspaceId)
+    : buildSeedAnalyticsState(workspaceId);
   map.set(workspaceId, seeded);
   return structuredClone(seeded);
 }

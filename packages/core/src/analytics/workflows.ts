@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  getExistingOnboardingState,
   getOrCreateWorkspaceAnalyticsState,
   getOrCreateWorkspacePosts,
   listAllWorkspacePostsAcrossStore,
@@ -20,9 +21,16 @@ export async function runSyncWorkspaceAnalyticsWorkflow(input: {
   const providers = getProviders();
   const current = getOrCreateWorkspaceAnalyticsState(input.workspaceId);
   const days = input.days ?? 30;
+  const linkedInExternalId =
+    getExistingOnboardingState(input.workspaceId)?.linkedinAccount?.externalAccountId ??
+    current.externalAccountId;
+
+  if (providers.mode === "live" && (!linkedInExternalId || linkedInExternalId.startsWith("bs_acc_"))) {
+    return current;
+  }
 
   const remote = await providers.socialPublisher.fetchAccountAnalytics({
-    externalAccountId: current.externalAccountId,
+    externalAccountId: linkedInExternalId,
     days,
   });
 
@@ -31,6 +39,7 @@ export async function runSyncWorkspaceAnalyticsWorkflow(input: {
   );
 
   const synced = updateWorkspaceAnalyticsState(input.workspaceId, (draft) => {
+    draft.externalAccountId = linkedInExternalId;
     draft.lastSyncedAtIso = new Date().toISOString();
     draft.syncCount += 1;
 
@@ -73,12 +82,12 @@ export async function runSyncWorkspaceAnalyticsWorkflow(input: {
           snapshotDateIso: (pub.publishedAtIso ?? pub.updatedAtIso).slice(0, 10),
           format: mapVisualFormatToAnalyticsLabel(pub.visualFormat),
           voice: pub.voiceName,
-          impressions: pub.visualFormat === "pdf_deck" ? 1680 : 940,
-          likes: 34,
-          comments: 9,
-          reposts: 3,
-          profileVisits: 18,
-          outlier: 1.5,
+          impressions: providers.mode === "live" ? 0 : pub.visualFormat === "pdf_deck" ? 1680 : 940,
+          likes: providers.mode === "live" ? 0 : 34,
+          comments: providers.mode === "live" ? 0 : 9,
+          reposts: providers.mode === "live" ? 0 : 3,
+          profileVisits: providers.mode === "live" ? 0 : 18,
+          outlier: providers.mode === "live" ? 0 : 1.5,
         });
       }
     }

@@ -35,3 +35,14 @@ export const EntityVersionPointerSchema = z.object({
   expectedVersion: z.number().int().positive(),
 });
 export type EntityVersionPointer = z.infer<typeof EntityVersionPointerSchema>;
+
+export const BrandSynthesisSchema = z.object({
+  overview: z.string().optional(),
+  visualKitNotes: z.string().optional(),
+  offers: z.string().optional(),
+  icp: z.string().optional(),
+  proofStats: z.string().optional(),
+  battlecards: z.string().optional(),
+  lexicon: z.string().optional(),
+});
+export type BrandSynthesis = z.infer<typeof BrandSynthesisSchema>;

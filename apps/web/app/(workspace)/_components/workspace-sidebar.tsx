@@ -11,6 +11,7 @@ import {
 export interface WorkspaceSidebarProps {
   displayName: string;
   linkedinSlug: string;
+  linkedinConnected?: boolean;
   avatarUrl: string;
   companyBrandEnabled: boolean;
   swipesCount: number;
@@ -25,6 +26,7 @@ export interface WorkspaceSidebarProps {
 export function WorkspaceSidebar({
   displayName,
   linkedinSlug,
+  linkedinConnected = false,
   avatarUrl,
   companyBrandEnabled,
   swipesCount,
@@ -35,6 +37,15 @@ export function WorkspaceSidebar({
   callMinutesUsed = 18,
   callMinutesLimit = 60,
 }: WorkspaceSidebarProps) {
+  const initials =
+    displayName
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase())
+      .join("")
+      .slice(0, 2) || "ME";
+  const safeAvatar =
+    avatarUrl && !avatarUrl.includes("pravatar.cc") ? avatarUrl : "";
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
   const [sidebarToast, setSidebarToast] = useState<string | null>(null);
@@ -83,19 +94,29 @@ export function WorkspaceSidebar({
             className="flex items-center gap-2.5 min-w-0 hover:bg-surface/80 px-1.5 py-1 rounded-lg transition-colors flex-1 text-left"
           >
             <div className="w-7 h-7 rounded-full overflow-hidden bg-ink text-paper text-[11px] font-semibold flex items-center justify-center shrink-0">
-              <img
-                src={avatarUrl}
-                alt={displayName}
-                className="w-full h-full object-cover"
-              />
+              {safeAvatar ? (
+                <img
+                  src={safeAvatar}
+                  alt={displayName}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <span>{initials}</span>
+              )}
             </div>
             <div className="min-w-0 flex-1">
               <div className="text-[13px] font-semibold text-ink truncate leading-tight">
                 {displayName}
               </div>
               <div className="flex items-center gap-1.5 text-[11px] text-muted leading-tight mt-0.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0" />
-                <span className="truncate">LinkedIn connected</span>
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    linkedinConnected ? "bg-emerald-600" : "bg-amber-500"
+                  }`}
+                />
+                <span className="truncate">
+                  {linkedinConnected ? "LinkedIn connected" : "LinkedIn not connected"}
+                </span>
               </div>
             </div>
             <svg
@@ -117,25 +138,43 @@ export function WorkspaceSidebar({
               </div>
               <div className="px-3 py-2 bg-surface/80 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <img
-                    src={avatarUrl}
-                    alt={displayName}
-                    className="w-7 h-7 rounded-full object-cover shrink-0 border border-rule"
-                  />
+                  {safeAvatar ? (
+                    <img
+                      src={safeAvatar}
+                      alt={displayName}
+                      className="w-7 h-7 rounded-full object-cover shrink-0 border border-rule"
+                    />
+                  ) : (
+                    <span className="w-7 h-7 rounded-full bg-ink text-paper text-[10px] font-semibold flex items-center justify-center shrink-0">
+                      {initials}
+                    </span>
+                  )}
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-ink truncate">
                       {displayName}
                     </div>
                     <div className="text-[10.5px] text-muted truncate">
-                      linkedin.com/in/{linkedinSlug}
+                      {linkedinConnected
+                        ? linkedinSlug
+                          ? `linkedin.com/in/${linkedinSlug}`
+                          : "Connected via bundle.social"
+                        : "Not connected yet"}
                     </div>
                   </div>
                 </div>
-                <span className="text-xs font-semibold text-ink shrink-0">
-                  ✓
-                </span>
+                {linkedinConnected ? (
+                  <span className="text-xs font-semibold text-ink shrink-0">
+                    ✓
+                  </span>
+                ) : null}
               </div>
               <div className="mt-1 pt-1 border-t border-rule px-2 space-y-0.5">
+                <a
+                  href={`/api/linkedin/connect?returnTo=${encodeURIComponent(pathname || "/brain")}`}
+                  className="block w-full text-left px-2 py-1.5 rounded-lg text-xs font-medium text-cobalt hover:bg-surface/70 transition-colors"
+                >
+                  {linkedinConnected ? "Reconnect LinkedIn →" : "Connect LinkedIn →"}
+                </a>
                 <Link
                   href="/brain"
                   onClick={() => setMenuOpen(false)}
@@ -443,7 +482,16 @@ export function WorkspaceSidebar({
           <Link href="/onboarding" className="hover:text-ink transition-colors">
             ← Onboarding
           </Link>
-          <span className="font-mono text-[10px]">bundle.social ✓</span>
+          {linkedinConnected ? (
+            <span className="font-mono text-[10px] text-emerald-700">LinkedIn ✓</span>
+          ) : (
+            <a
+              href={`/api/linkedin/connect?returnTo=${encodeURIComponent(pathname || "/brain")}`}
+              className="font-medium text-[10px] text-cobalt hover:underline"
+            >
+              Connect LinkedIn →
+            </a>
+          )}
         </div>
       </div>
 

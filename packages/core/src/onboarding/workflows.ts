@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { R2_KEYS } from "@brandtopost/config";
-import { TASK_IDS, VoiceProfileV6Schema, type TaskId } from "@brandtopost/contracts";
+import {
+  BrandSynthesisSchema,
+  TASK_IDS,
+  VoiceProfileV6Schema,
+  type BrandSynthesis,
+  type TaskId,
+} from "@brandtopost/contracts";
 import {
   findGlobalCachedCreatorVoice,
   getExistingWorkspaceCoreState,
@@ -13,7 +19,7 @@ import {
   type StarterPostCardRecord,
 } from "@brandtopost/db";
 import { inspectAndCleanCaption } from "@brandtopost/lint";
-import { createLogger } from "@brandtopost/observability";
+import { createLogger, getCorrelationId } from "@brandtopost/observability";
 import {
   broadcastWorkspaceRealtimeEvent,
   getProviders,
@@ -195,30 +201,70 @@ export async function runOnboardingLinkedInScanWorkflow(input: {
 }): Promise<void> {
   const providers = getProviders();
   try {
+    await hydrateWorkspaceFromPostgres(input.workspaceId);
     const state = getOrCreateOnboardingState({
       workspaceId: input.workspaceId,
       ownerUserId: input.workspaceId,
-      fullName: "Arjun Mehta",
+      fullName: "Founder",
     });
-    const slug = state.linkedinAccount?.linkedinSlug ?? "arjunmehta";
+    const slug = state.linkedinAccount?.linkedinSlug?.trim() ?? "";
     const url =
-      input.linkedinProfileUrl ?? `https://www.linkedin.com/in/${slug}`;
+      input.linkedinProfileUrl ??
+      (slug ? `https://www.linkedin.com/in/${slug}` : "");
 
-    const scraped = await providers.linkedInScraper.scrapeCreatorPosts(url, 34);
+    if (!url && providers.mode === "live") {
+      const updated = updateOnboardingState(input.workspaceId, (draft) => {
+        draft.linkedinScanStatus = "skipped";
+      });
+      broadcastWorkspaceRealtimeEvent({
+        workspaceId: input.workspaceId,
+        table: "onboarding_runs",
+        payload: { linkedinScanStatus: updated.linkedinScanStatus },
+      });
+      return;
+    }
+
+    const targetUrl = url || "https://www.linkedin.com/in/arjunmehta";
+    const scraped = await providers.linkedInScraper.scrapeCreatorPosts(targetUrl, 34);
+    await hydrateWorkspaceFromPostgres(input.workspaceId);
+    const realCount =
+      providers.mode === "live"
+        ? scraped.posts.length
+        : Math.max(scraped.posts.length, 34);
+
     const updated = updateOnboardingState(input.workspaceId, (draft) => {
       draft.linkedinScanStatus = "ready";
-      draft.analyzedPostsCount = Math.max(scraped.posts.length, 34);
+      draft.analyzedPostsCount = realCount;
     });
 
     if (getExistingWorkspaceCoreState(input.workspaceId)) {
       updateWorkspaceCoreState(input.workspaceId, (wsDraft) => {
-        wsDraft.brain.analyzedPostsCount = Math.max(
-          wsDraft.brain.analyzedPostsCount + 2,
-          updated.analyzedPostsCount
-        );
+        wsDraft.linkedinConnected = true;
+        wsDraft.brain.analyzedPostsCount = updated.analyzedPostsCount;
+        if (scraped.profile.headline && !wsDraft.brain.headline) {
+          wsDraft.brain.headline = scraped.profile.headline;
+        }
+        if (
+          scraped.profile.avatarUrl &&
+          !scraped.profile.avatarUrl.includes("pravatar.cc")
+        ) {
+          wsDraft.brain.avatarUrl = scraped.profile.avatarUrl;
+        }
+        const topPosts = [...scraped.posts]
+          .sort((a, b) => b.likesCount + b.commentsCount * 2 - (a.likesCount + a.commentsCount * 2))
+          .slice(0, 2);
+        if (!wsDraft.brain.exemplar1 && topPosts[0]?.bodyText) {
+          wsDraft.brain.exemplar1 = topPosts[0].bodyText;
+        }
+        if (!wsDraft.brain.exemplar2 && topPosts[1]?.bodyText) {
+          wsDraft.brain.exemplar2 = topPosts[1].bodyText;
+        }
         const ownVoice = wsDraft.styles.find((s) => s.id === "own");
         if (ownVoice) {
           ownVoice.tag = `${wsDraft.brain.analyzedPostsCount} posts synced`;
+          if (topPosts[0]?.bodyText) {
+            ownVoice.samplePost = topPosts[0].bodyText;
+          }
         }
       });
     }
@@ -233,6 +279,7 @@ export async function runOnboardingLinkedInScanWorkflow(input: {
     });
   } catch (err) {
     logger.warn({ err }, "LinkedIn scan failed; degrading gracefully to Step 5+6 cold-start");
+    await hydrateWorkspaceFromPostgres(input.workspaceId);
     const updated = updateOnboardingState(input.workspaceId, (draft) => {
       draft.linkedinScanStatus = "failed";
     });
@@ -242,6 +289,21 @@ export async function runOnboardingLinkedInScanWorkflow(input: {
       payload: { linkedinScanStatus: updated.linkedinScanStatus },
     });
   }
+}
+
+function deriveCleanBrandName(pageTitle: string | undefined, websiteUrl: string): string {
+  const domain = cleanDomainFromUrl(websiteUrl, "brandtopost.com");
+  const firstSegment = (pageTitle ?? "")
+    .split(/[|\u2014\u2013]| - /)
+    .map((s) => s.trim())
+    .find((s) => s.length >= 2 && s.length <= 40);
+  if (firstSegment) {
+    return firstSegment;
+  }
+  const firstPart = domain.split(".")[0] ?? "Brand";
+  return firstPart.length > 1
+    ? firstPart.charAt(0).toUpperCase() + firstPart.slice(1)
+    : firstPart;
 }
 
 export async function runOnboardingBrandCrawlWorkflow(input: {
@@ -261,11 +323,34 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
       pageTextSnippet: primaryPageMarkdown.slice(0, 3500),
     });
 
+    let synthesized: BrandSynthesis | null = null;
+    try {
+      const synthRes = await providers.llmGateway.generateStructured({
+        task: "brain_synthesizer",
+        promptId: "brand-dna-crawl",
+        schema: BrandSynthesisSchema,
+        variables: {
+          websiteUrl: input.websiteUrl,
+          title: crawled.domAssets.title,
+          description: crawled.domAssets.description ?? "",
+          coreOfferSummary: extracted.coreOfferSummary,
+          pageTextSnippet: primaryPageMarkdown.slice(0, 4500),
+        },
+        workspaceId: input.workspaceId,
+        correlationId: getCorrelationId(),
+      });
+      synthesized = synthRes.data;
+    } catch (synthErr) {
+      logger.warn({ synthErr }, "Brand synthesis LLM enrichment skipped; using visual + summary extraction");
+    }
+
     // Re-hydrate from Postgres right before mutating so any Step 5/6 edits saved while
     // the crawl was running are preserved instead of overwritten by an older snapshot.
     await hydrateWorkspaceFromPostgres(input.workspaceId);
 
     const extractedSummary = extracted.coreOfferSummary?.trim() ?? "";
+    const cleanBrandName = deriveCleanBrandName(crawled.domAssets.title, input.websiteUrl);
+    const cleanDomain = cleanDomainFromUrl(input.websiteUrl, "brand.com");
 
     const updated = updateOnboardingState(input.workspaceId, (draft) => {
       draft.siteCrawlStatus = "ready";
@@ -275,28 +360,72 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
         draft.extractedOfferSummary = extractedSummary.slice(0, 380);
       } else if (!draft.extractedOfferSummary) {
         const cfg = ICP_CATALOG[draft.icpRole];
-        const domain = cleanDomainFromUrl(input.websiteUrl, cfg.sitePlaceholder);
-        draft.extractedOfferSummary = `Pulled from ${domain}: helping ${cfg.label.toLowerCase()} buyers get results with authentic operator voice.`;
+        draft.extractedOfferSummary = `Pulled from ${cleanDomain}: helping ${cfg.label.toLowerCase()} buyers get results with authentic operator voice.`;
       }
     });
 
     if (getExistingWorkspaceCoreState(input.workspaceId)) {
       updateWorkspaceCoreState(input.workspaceId, (wsDraft) => {
         wsDraft.brand.crawlStatus = "ready";
+        wsDraft.brand.lastSyncedAtIso = new Date().toISOString();
         wsDraft.brand.websiteUrl = input.websiteUrl;
+        wsDraft.brand.brandName = cleanBrandName;
         wsDraft.brand.primaryHex = extracted.primaryHex;
-        const domain = cleanDomainFromUrl(input.websiteUrl, "brandtopost.com");
-        const firstPart = domain.split(".")[0] ?? "Brand";
-        if (firstPart.length > 1) {
-          wsDraft.brand.brandName =
-            firstPart.charAt(0).toUpperCase() + firstPart.slice(1);
+        wsDraft.brand.extractedDisplayFont = extracted.displayFont;
+        wsDraft.brand.extractedBodyFont = extracted.bodyFont;
+        if (!wsDraft.brand.logoSvgR2Key && extracted.selectedLogoUrl) {
+          wsDraft.brand.logoDataUrl = extracted.selectedLogoUrl;
         }
         if (extractedSummary.length > 0) {
-          wsDraft.brand.brandDocs.overview = extractedSummary.slice(0, 600);
+          wsDraft.brand.categoryOneLiner = extractedSummary.slice(0, 500);
         }
-        for (const page of wsDraft.brand.crawledPages) {
-          page.status = "Indexed ✓";
+        if (synthesized) {
+          if (synthesized.overview && !wsDraft.brand.whyNow) {
+            wsDraft.brand.whyNow = synthesized.overview.slice(0, 500);
+          }
+          if (synthesized.offers && !wsDraft.brand.elevatorPitch) {
+            wsDraft.brand.elevatorPitch = synthesized.offers.slice(0, 800);
+          }
+          if (synthesized.proofStats && !wsDraft.brand.foundingOrigin) {
+            wsDraft.brand.foundingOrigin = synthesized.proofStats.slice(0, 800);
+          }
+          if (synthesized.overview) {
+            wsDraft.brand.brandDocs["brand/overview.md"] = `# ${cleanBrandName} Positioning\n\n${synthesized.overview}\n\n${extractedSummary}`.trim();
+          }
+          if (synthesized.offers) {
+            wsDraft.brand.brandDocs["brand/offers.md"] = `# ${cleanBrandName} Offers & Services\n\n${synthesized.offers}`;
+          }
+          if (synthesized.icp) {
+            wsDraft.brand.brandDocs["brand/icps.md"] = `# ${cleanBrandName} Target Buyers\n\n${synthesized.icp}`;
+          }
+          if (synthesized.battlecards) {
+            wsDraft.brand.brandDocs["brand/competitors.md"] = `# ${cleanBrandName} Positioning & Differentiation\n\n${synthesized.battlecards}`;
+          }
+        } else if (extractedSummary.length > 0) {
+          wsDraft.brand.brandDocs["brand/overview.md"] = `# ${cleanBrandName}\n\n${extractedSummary}`;
         }
+
+        const realPages = crawled.pages.map((p) => {
+          let pagePath = "/";
+          try {
+            pagePath = new URL(p.url).pathname || "/";
+          } catch {
+            pagePath = "/";
+          }
+          return {
+            path: pagePath,
+            scope: crawled.domAssets.title || cleanDomain,
+            tokens: Math.max(1, Math.round(p.markdown.length / 4)).toLocaleString(),
+            status: "Indexed ✓",
+          };
+        });
+        const mergedPages = wsDraft.brand.crawledPages.filter(
+          (existing) =>
+            !realPages.some((rp) => rp.path === existing.path) &&
+            existing.path !== "/voice-capture" &&
+            existing.path !== "/mcp"
+        );
+        wsDraft.brand.crawledPages = [...realPages, ...mergedPages];
       });
     }
 
@@ -316,6 +445,11 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
     const updated = updateOnboardingState(input.workspaceId, (draft) => {
       draft.siteCrawlStatus = "failed";
     });
+    if (getExistingWorkspaceCoreState(input.workspaceId)) {
+      updateWorkspaceCoreState(input.workspaceId, (wsDraft) => {
+        wsDraft.brand.crawlStatus = "failed";
+      });
+    }
     broadcastWorkspaceRealtimeEvent({
       workspaceId: input.workspaceId,
       table: "onboarding_runs",

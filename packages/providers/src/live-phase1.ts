@@ -27,37 +27,108 @@ export class BundleSocialPublisherAdapter implements SocialPublisherPort {
   async createAuthUrl(input: { workspaceId: string; redirectUri: string }) {
     return withTimeoutAndRetry(
       async (signal) => {
-        const res = await fetch("https://api.bundle.social/api/v1/social-account/connect", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-api-key": this.credentials.apiKey,
-          },
-          body: JSON.stringify({
-            organizationId: this.credentials.orgId,
-            type: "LINKEDIN",
-            redirectUrl: input.redirectUri,
-            state: input.workspaceId,
-          }),
+        const apiKey = this.credentials.apiKey;
+        const teamName = `btp-${input.workspaceId.slice(0, 8)}`;
+
+        // 1. Find existing team for this workspace or create a fresh one
+        let teamId = "";
+        const listRes = await fetch("https://api.bundle.social/api/v1/team/", {
+          headers: { "x-api-key": apiKey },
           signal,
         });
-        if (!res.ok) {
-          throw classifyHttpStatus(res.status, "bundle_social");
+        if (!listRes.ok) {
+          const errBody = await listRes.text().catch(() => "");
+          throw new ProviderError({
+            category: listRes.status === 401 || listRes.status === 403 ? "USER_ACTION_REQUIRED" : "TRANSIENT",
+            code: "BUNDLE_SOCIAL_LIST_TEAMS_FAILED",
+            message: `bundle.social GET /team failed (${listRes.status}): ${errBody.slice(0, 200)}`,
+            retryable: listRes.status >= 500,
+          });
         }
-        const json = (await res.json()) as { url?: string; teamId?: string };
-        if (!json.url || !json.teamId) {
+        const listJson = (await listRes.json()) as {
+          items?: Array<{ id?: string; name?: string }>;
+        };
+        const existingTeam = listJson.items?.find((t) => t.name === teamName && t.id);
+        if (existingTeam?.id) {
+          teamId = existingTeam.id;
+        } else {
+          const createRes = await fetch("https://api.bundle.social/api/v1/team/", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-api-key": apiKey,
+            },
+            body: JSON.stringify({ name: teamName }),
+            signal,
+          });
+          if (!createRes.ok) {
+            const errBody = await createRes.text().catch(() => "");
+            throw new ProviderError({
+              category: createRes.status === 401 || createRes.status === 403 ? "USER_ACTION_REQUIRED" : "PERMANENT",
+              code: "BUNDLE_SOCIAL_CREATE_TEAM_FAILED",
+              message: `bundle.social POST /team failed (${createRes.status}): ${errBody.slice(0, 200)}`,
+              retryable: createRes.status >= 500,
+            });
+          }
+          const createdTeam = (await createRes.json()) as { id?: string };
+          if (!createdTeam.id) {
+            throw new ProviderError({
+              category: "PERMANENT",
+              code: "BUNDLE_SOCIAL_INVALID_TEAM_RESPONSE",
+              message: "bundle.social POST /team did not return id",
+              retryable: false,
+            });
+          }
+          teamId = createdTeam.id;
+        }
+
+        // 2. Append teamId to redirectUri so our callback knows which team completed OAuth
+        const sep = input.redirectUri.includes("?") ? "&" : "?";
+        const redirectWithTeam = `${input.redirectUri}${sep}teamId=${encodeURIComponent(teamId)}`;
+
+        const portalRes = await fetch(
+          "https://api.bundle.social/api/v1/social-account/create-portal-link",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-api-key": apiKey,
+            },
+            body: JSON.stringify({
+              teamId,
+              socialAccountTypes: ["LINKEDIN"],
+              redirectUrl: redirectWithTeam,
+              userName: "BrandToPost",
+              language: "en",
+              hidePoweredBy: true,
+              expiresIn: 30,
+            }),
+            signal,
+          }
+        );
+        if (!portalRes.ok) {
+          const errBody = await portalRes.text().catch(() => "");
+          throw new ProviderError({
+            category: portalRes.status === 401 || portalRes.status === 403 ? "USER_ACTION_REQUIRED" : "PERMANENT",
+            code: "BUNDLE_SOCIAL_PORTAL_LINK_FAILED",
+            message: `bundle.social create-portal-link failed (${portalRes.status}): ${errBody.slice(0, 200)}`,
+            retryable: portalRes.status >= 500,
+          });
+        }
+        const json = (await portalRes.json()) as { url?: string };
+        if (!json.url) {
           throw new ProviderError({
             category: "PERMANENT",
             code: "BUNDLE_SOCIAL_INVALID_AUTH_RESPONSE",
-            message: "bundle.social did not return url and teamId",
+            message: "bundle.social create-portal-link did not return url",
             retryable: false,
           });
         }
-        return { url: json.url, externalTeamId: json.teamId };
+        return { url: json.url, externalTeamId: teamId };
       },
       {
         operationName: "bundle_social_create_auth_url",
-        timeoutMs: 8000,
+        timeoutMs: 12000,
         workspaceId: input.workspaceId,
       }
     );
@@ -80,13 +151,18 @@ export class BundleSocialPublisherAdapter implements SocialPublisherPort {
           socialAccounts?: Array<{
             id?: string;
             type?: string;
+            platform?: string;
             externalId?: string;
+            channelId?: string;
             username?: string;
             displayName?: string;
             avatarUrl?: string;
+            bio?: string;
           }>;
         };
-        const li = raw.socialAccounts?.find((a) => a.type === "LINKEDIN");
+        const li = raw.socialAccounts?.find(
+          (a) => (a.type ?? a.platform ?? "").toUpperCase() === "LINKEDIN"
+        );
         if (!li?.id) {
           throw new ProviderError({
             category: "USER_ACTION_REQUIRED",
@@ -95,18 +171,25 @@ export class BundleSocialPublisherAdapter implements SocialPublisherPort {
             retryable: false,
           });
         }
+        const validAvatar =
+          li.avatarUrl && /^https?:\/\//i.test(li.avatarUrl)
+            ? li.avatarUrl
+            : undefined;
+        const rawUsername = (li.username ?? "").trim();
+        const derivedSlug = rawUsername.replace(/^@/, "");
         return ConnectedLinkedInAccountSchema.parse({
           externalTeamId: input.externalTeamId,
           externalAccountId: li.id,
-          linkedinUrn: li.externalId,
-          linkedinSlug: li.username ?? "linkedin-member",
-          displayName: li.displayName ?? "LinkedIn Member",
-          avatarUrl: li.avatarUrl,
+          linkedinUrn: li.externalId ?? li.channelId,
+          linkedinSlug: derivedSlug,
+          displayName: (li.displayName ?? "").trim() || "LinkedIn Member",
+          headline: li.bio?.trim() || undefined,
+          avatarUrl: validAvatar,
         });
       },
       {
         operationName: "bundle_social_complete_auth",
-        timeoutMs: 8000,
+        timeoutMs: 10000,
         workspaceId: input.workspaceId,
       }
     );

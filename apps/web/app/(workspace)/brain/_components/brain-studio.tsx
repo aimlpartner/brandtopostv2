@@ -67,8 +67,10 @@ const STORY_CATEGORIES: BrainStoryCategory[] = [
 
 export function BrainStudio({
   initialState,
+  linkedinConnected = false,
 }: {
   initialState: WorkspaceCoreState;
+  linkedinConnected?: boolean;
 }) {
   const router = useRouter();
   const [ws, setWs] = useState<WorkspaceCoreState>(initialState);
@@ -343,6 +345,30 @@ export function BrainStudio({
   };
 
   const activeRulesCount = ws.brain.hardRules.filter((r) => r.active).length;
+  const safeAvatarUrl =
+    ws.brain.avatarUrl && !ws.brain.avatarUrl.includes("pravatar.cc")
+      ? ws.brain.avatarUrl
+      : "";
+  const ownerInitials =
+    (displayName || ws.brain.displayName || "ME")
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase())
+      .join("")
+      .slice(0, 2) || "ME";
+  const personalDnaFields = [
+    Boolean(displayName.trim()),
+    Boolean(headline.trim()),
+    Boolean(bio.trim()),
+    Boolean(currentChapter.trim()),
+    ws.brain.activeGoals.length > 0,
+    ws.brain.stories.length > 0 || Boolean(exemplar1.trim()),
+  ].filter(Boolean).length;
+  const personalDnaPct = Math.round((personalDnaFields / 6) * 100);
+  const hasVoiceFingerprint =
+    ws.brain.analyzedPostsCount > 0 ||
+    Boolean(ws.brain.exemplar1.trim()) ||
+    Boolean(ws.brain.exemplar2.trim());
 
   return (
     <section className="flex flex-col h-full overflow-hidden relative">
@@ -352,9 +378,11 @@ export function BrainStudio({
             My Brain
           </h1>
           <span className="text-xs text-muted truncate">
-            {ws.brain.displayName} · {ws.brain.analyzedPostsCount} LinkedIn
-            posts analyzed · 7 chapters · Always active (works with or without a
-            brand)
+            {ws.brain.displayName} ·{" "}
+            {linkedinConnected
+              ? `${ws.brain.analyzedPostsCount} LinkedIn posts analyzed`
+              : "LinkedIn not connected"}{" "}
+            · 7 chapters
           </span>
         </div>
         <div className="flex items-center gap-2.5 shrink-0">
@@ -364,14 +392,23 @@ export function BrainStudio({
           >
             Update via voice
           </Link>
-          <button
-            type="button"
-            disabled={isPending}
-            onClick={handleSyncLinkedIn}
-            className="px-3 py-1.5 bg-white border border-rule hover:border-ink text-xs font-medium rounded-lg text-ink transition-colors disabled:opacity-60"
-          >
-            Sync LinkedIn posts
-          </button>
+          {linkedinConnected ? (
+            <button
+              type="button"
+              disabled={isPending}
+              onClick={handleSyncLinkedIn}
+              className="px-3 py-1.5 bg-white border border-rule hover:border-ink text-xs font-medium rounded-lg text-ink transition-colors disabled:opacity-60"
+            >
+              Sync LinkedIn posts
+            </button>
+          ) : (
+            <a
+              href="/api/linkedin/connect?returnTo=/brain"
+              className="px-3 py-1.5 bg-linkedin hover:bg-cobalt text-white text-xs font-medium rounded-lg transition-colors"
+            >
+              Connect LinkedIn →
+            </a>
+          )}
         </div>
       </header>
 
@@ -381,14 +418,20 @@ export function BrainStudio({
           <div className="space-y-4">
             <div className="flex items-center gap-2.5 pb-3.5 border-b border-rule">
               <div className="relative shrink-0">
-                <img
-                  src={ws.brain.avatarUrl}
-                  alt={ws.brain.displayName}
-                  className="w-9 h-9 rounded-full object-cover bg-surface border border-rule"
-                />
+                {safeAvatarUrl ? (
+                  <img
+                    src={safeAvatarUrl}
+                    alt={ws.brain.displayName}
+                    className="w-9 h-9 rounded-full object-cover bg-surface border border-rule"
+                  />
+                ) : (
+                  <span className="w-9 h-9 rounded-full bg-ink text-paper text-xs font-semibold flex items-center justify-center">
+                    {ownerInitials}
+                  </span>
+                )}
                 <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-white flex items-center justify-center shadow-sm">
                   <svg
-                    className="w-3 h-3 text-linkedin"
+                    className={`w-3 h-3 ${linkedinConnected ? "text-linkedin" : "text-muted"}`}
                     viewBox="0 0 24 24"
                     fill="currentColor"
                   >
@@ -401,7 +444,7 @@ export function BrainStudio({
                   {ws.brain.displayName}
                 </div>
                 <div className="font-mono text-[10px] text-emerald-700 truncate">
-                  Personal DNA: 96%
+                  Personal DNA: {personalDnaPct}%
                 </div>
               </div>
             </div>
@@ -499,11 +542,17 @@ export function BrainStudio({
                 {/* Profile Snapshot Row */}
                 <div className="pb-6 border-b border-rule flex flex-col sm:flex-row sm:items-center justify-between gap-5">
                   <div className="flex items-center gap-4 min-w-0 flex-1">
-                    <img
-                      src={ws.brain.avatarUrl}
-                      alt={displayName}
-                      className="w-14 h-14 rounded-full object-cover border border-rule shrink-0"
-                    />
+                    {safeAvatarUrl ? (
+                      <img
+                        src={safeAvatarUrl}
+                        alt={displayName}
+                        className="w-14 h-14 rounded-full object-cover border border-rule shrink-0"
+                      />
+                    ) : (
+                      <span className="w-14 h-14 rounded-full bg-ink text-paper text-lg font-semibold flex items-center justify-center shrink-0">
+                        {ownerInitials}
+                      </span>
+                    )}
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <input
@@ -513,16 +562,28 @@ export function BrainStudio({
                           onBlur={() => persistIdentity()}
                           className="text-base font-semibold text-ink bg-transparent border-b border-transparent focus:border-ink focus:outline-none"
                         />
-                        <span className="font-mono text-[11px] text-muted">
-                          linkedin.com/in/{ws.brain.linkedinSlug}
-                        </span>
+                        {linkedinConnected ? (
+                          <span className="font-mono text-[11px] text-muted">
+                            {ws.brain.linkedinSlug
+                              ? `linkedin.com/in/${ws.brain.linkedinSlug}`
+                              : "LinkedIn connected ✓"}
+                          </span>
+                        ) : (
+                          <a
+                            href="/api/linkedin/connect?returnTo=/brain"
+                            className="text-[11px] font-medium text-cobalt hover:underline"
+                          >
+                            Connect LinkedIn profile →
+                          </a>
+                        )}
                       </div>
                       <input
                         type="text"
                         value={headline}
                         onChange={(e) => setHeadline(e.target.value)}
                         onBlur={() => persistIdentity()}
-                        className="w-full text-[13px] text-ink-soft bg-transparent border-b border-transparent focus:border-ink focus:outline-none"
+                        placeholder="Add your role or LinkedIn headline (e.g., Founder @ Acme)"
+                        className="w-full text-[13px] text-ink-soft bg-transparent border-b border-rule/50 focus:border-ink focus:outline-none"
                       />
                     </div>
                   </div>
@@ -530,25 +591,25 @@ export function BrainStudio({
                     <div>
                       <span className="text-muted">Archetype:</span>{" "}
                       <span className="font-medium text-ink">
-                        {ws.brain.archetype}
+                        {ws.brain.archetype || "Not set"}
                       </span>
                     </div>
                     <div>
                       <span className="text-muted">Language:</span>{" "}
                       <span className="font-medium text-ink">
-                        {ws.brain.language}
+                        {ws.brain.language || "English"}
                       </span>
                     </div>
                     <div>
                       <span className="text-muted">Location:</span>{" "}
                       <span className="font-medium text-ink">
-                        {ws.brain.location}
+                        {ws.brain.location || "—"}
                       </span>
                     </div>
                     <div>
                       <span className="text-muted">Cadence:</span>{" "}
                       <span className="font-medium text-ink">
-                        {ws.brain.cadence}
+                        {ws.brain.cadence || "Flexible"}
                       </span>
                     </div>
                   </div>
@@ -565,7 +626,8 @@ export function BrainStudio({
                       value={bio}
                       onChange={(e) => setBio(e.target.value)}
                       onBlur={() => persistIdentity()}
-                      className="w-full text-[13.5px] text-ink leading-relaxed bg-transparent border-b border-transparent focus:border-ink focus:outline-none resize-none"
+                      placeholder="Write 2–3 sentences about your background and what you care about..."
+                      className="w-full text-[13.5px] text-ink leading-relaxed bg-transparent border-b border-rule/50 focus:border-ink focus:outline-none resize-none"
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -577,31 +639,50 @@ export function BrainStudio({
                       value={currentChapter}
                       onChange={(e) => setCurrentChapter(e.target.value)}
                       onBlur={() => persistIdentity()}
-                      className="w-full text-[13.5px] text-ink-soft leading-relaxed bg-transparent border-b border-transparent focus:border-ink focus:outline-none resize-none"
+                      placeholder="What are you building, testing, or figuring out right now?"
+                      className="w-full text-[13.5px] text-ink-soft leading-relaxed bg-transparent border-b border-rule/50 focus:border-ink focus:outline-none resize-none"
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                      Earned Credentials &amp; Scar Tissue (Why People Listen)
+                    <div className="flex items-center justify-between">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                        Earned Credentials &amp; Scar Tissue (Why People Listen)
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCredentials((prev) => [...prev, ""])
+                        }
+                        className="text-[11px] font-medium text-cobalt hover:underline"
+                      >
+                        + Add line
+                      </button>
                     </div>
-                    <ul className="space-y-1.5 text-[13px] text-ink-soft">
-                      {credentials.map((cred, idx) => (
-                        <li key={idx} className="flex items-start gap-1.5">
-                          <span className="text-muted pt-0.5">•</span>
-                          <input
-                            type="text"
-                            value={cred}
-                            onChange={(e) => {
-                              const next = [...credentials];
-                              next[idx] = e.target.value;
-                              setCredentials(next);
-                            }}
-                            onBlur={() => persistIdentity()}
-                            className="w-full bg-transparent border-b border-transparent focus:border-ink focus:outline-none text-ink-soft"
-                          />
-                        </li>
-                      ))}
-                    </ul>
+                    {credentials.length === 0 ? (
+                      <p className="text-xs text-muted py-2">
+                        No credentials added yet — click &ldquo;+ Add line&rdquo; to add lived proof points.
+                      </p>
+                    ) : (
+                      <ul className="space-y-1.5 text-[13px] text-ink-soft">
+                        {credentials.map((cred, idx) => (
+                          <li key={idx} className="flex items-start gap-1.5">
+                            <span className="text-muted pt-0.5">•</span>
+                            <input
+                              type="text"
+                              value={cred}
+                              placeholder="e.g., Scaled product to 500 customers..."
+                              onChange={(e) => {
+                                const next = [...credentials];
+                                next[idx] = e.target.value;
+                                setCredentials(next);
+                              }}
+                              onBlur={() => persistIdentity()}
+                              className="w-full bg-transparent border-b border-rule/50 focus:border-ink focus:outline-none text-ink-soft"
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                   <div className="space-y-2.5">
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
@@ -635,57 +716,78 @@ export function BrainStudio({
 
                 {/* Career Chapters Table */}
                 <div className="pt-6 border-t border-rule space-y-3">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                    Career Chapters &amp; Turning Points (AI Story Context)
+                  <div className="flex items-center justify-between">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                      Career Chapters &amp; Turning Points (AI Story Context)
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCareerChapters((prev) => [
+                          ...prev,
+                          { period: "Now", role: "Current Role", lesson: "" },
+                        ])
+                      }
+                      className="text-[11px] font-medium text-cobalt hover:underline"
+                    >
+                      + Add chapter
+                    </button>
                   </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs border-collapse">
-                      <thead>
-                        <tr className="border-b border-rule text-muted">
-                          <th className="py-2.5 pr-4 font-medium w-28">
-                            Period
-                          </th>
-                          <th className="py-2.5 px-4 font-medium w-52">
-                            Chapter / Role
-                          </th>
-                          <th className="py-2.5 pl-4 font-medium text-ink">
-                            What Actually Happened &amp; Lesson Earned
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-rule/70 text-[13px]">
-                        {careerChapters.map((row, idx) => (
-                          <tr key={`${row.period}-${idx}`}>
-                            <td className="py-3 pr-4 font-mono text-xs text-muted">
-                              {row.period}
-                            </td>
-                            <td className="py-3 px-4 font-medium text-ink">
-                              {row.role}
-                            </td>
-                            <td className="py-3 pl-4 text-ink-soft">
-                              <input
-                                type="text"
-                                value={row.lesson}
-                                onChange={(e) => {
-                                  const next = [...careerChapters];
-                                  const target = next[idx];
-                                  if (target) {
-                                    next[idx] = {
-                                      ...target,
-                                      lesson: e.target.value,
-                                    };
-                                    setCareerChapters(next);
-                                  }
-                                }}
-                                onBlur={() => persistIdentity()}
-                                className="w-full bg-transparent border-b border-transparent focus:border-ink focus:outline-none text-ink-soft"
-                              />
-                            </td>
+                  {careerChapters.length === 0 ? (
+                    <div className="py-5 text-xs text-muted border-y border-rule/70">
+                      No career chapters added yet — add turning points so AI drafts draw from your real journey.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className="border-b border-rule text-muted">
+                            <th className="py-2.5 pr-4 font-medium w-28">
+                              Period
+                            </th>
+                            <th className="py-2.5 px-4 font-medium w-52">
+                              Chapter / Role
+                            </th>
+                            <th className="py-2.5 pl-4 font-medium text-ink">
+                              What Actually Happened &amp; Lesson Earned
+                            </th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody className="divide-y divide-rule/70 text-[13px]">
+                          {careerChapters.map((row, idx) => (
+                            <tr key={`${row.period}-${idx}`}>
+                              <td className="py-3 pr-4 font-mono text-xs text-muted">
+                                {row.period}
+                              </td>
+                              <td className="py-3 px-4 font-medium text-ink">
+                                {row.role}
+                              </td>
+                              <td className="py-3 pl-4 text-ink-soft">
+                                <input
+                                  type="text"
+                                  value={row.lesson}
+                                  placeholder="What happened & what did you learn?"
+                                  onChange={(e) => {
+                                    const next = [...careerChapters];
+                                    const target = next[idx];
+                                    if (target) {
+                                      next[idx] = {
+                                        ...target,
+                                        lesson: e.target.value,
+                                      };
+                                      setCareerChapters(next);
+                                    }
+                                  }}
+                                  onBlur={() => persistIdentity()}
+                                  className="w-full bg-transparent border-b border-rule/50 focus:border-ink focus:outline-none text-ink-soft"
+                                />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
 
                 <div className="pt-4 flex justify-end">
@@ -723,263 +825,106 @@ export function BrainStudio({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-5">
-                  <div className="space-y-3.5">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                      Natural Speaking &amp; Writing Calibration
+                {!hasVoiceFingerprint ? (
+                  <div className="rounded-xl border border-rule bg-white p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-semibold text-ink">
+                        Your Voice Fingerprint is not calibrated yet
+                      </div>
+                      <p className="text-xs text-muted mt-1 max-w-xl">
+                        Connect your LinkedIn account to analyze your past posts automatically, or paste 1–2 reference posts you wrote below and click &ldquo;Re-compile from exemplars&rdquo;.
+                      </p>
                     </div>
-                    <div className="space-y-3 text-xs">
-                      <div>
-                        <div className="flex justify-between text-ink-soft mb-1">
-                          <span>Polished Corporate</span>
-                          <span className="font-medium text-ink">
-                            Blunt &amp; Conversational (86%)
-                          </span>
-                        </div>
-                        <div className="h-1.5 bg-surface rounded-full overflow-hidden">
-                          <div className="h-full bg-ink w-[86%]" />
-                        </div>
-                      </div>
-                      <div>
-                        <div className="flex justify-between text-ink-soft mb-1">
-                          <span>Abstract Theory</span>
-                          <span className="font-medium text-ink">
-                            Concrete Lived Numbers (92%)
-                          </span>
-                        </div>
-                        <div className="h-1.5 bg-surface rounded-full overflow-hidden">
-                          <div className="h-full bg-ink w-[92%]" />
-                        </div>
-                      </div>
-                      <div>
-                        <div className="flex justify-between text-ink-soft mb-1">
-                          <span>Soft &amp; Neutral</span>
-                          <span className="font-medium text-ink">
-                            Sharp Point of View (76%)
-                          </span>
-                        </div>
-                        <div className="h-1.5 bg-surface rounded-full overflow-hidden">
-                          <div className="h-full bg-ink w-[76%]" />
-                        </div>
-                      </div>
-                      <div>
-                        <div className="flex justify-between text-ink-soft mb-1">
-                          <span>Long Dense Essays</span>
-                          <span className="font-medium text-ink">
-                            Tight Mobile Pacing (88%)
-                          </span>
-                        </div>
-                        <div className="h-1.5 bg-surface rounded-full overflow-hidden">
-                          <div className="h-full bg-ink w-[88%]" />
-                        </div>
-                      </div>
-                    </div>
+                    {!linkedinConnected ? (
+                      <a
+                        href="/api/linkedin/connect?returnTo=/brain"
+                        className="px-4 py-2 bg-linkedin hover:bg-cobalt text-white text-xs font-medium rounded-lg shrink-0 transition-colors"
+                      >
+                        Connect LinkedIn →
+                      </a>
+                    ) : null}
                   </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-5">
+                      <div className="space-y-3.5">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                          Natural Speaking &amp; Writing Calibration
+                        </div>
+                        <div className="space-y-3 text-xs">
+                          <div>
+                            <div className="flex justify-between text-ink-soft mb-1">
+                              <span>Polished Corporate</span>
+                              <span className="font-medium text-ink">
+                                Blunt &amp; Conversational (86%)
+                              </span>
+                            </div>
+                            <div className="h-1.5 bg-surface rounded-full overflow-hidden">
+                              <div className="h-full bg-ink w-[86%]" />
+                            </div>
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-ink-soft mb-1">
+                              <span>Abstract Theory</span>
+                              <span className="font-medium text-ink">
+                                Concrete Lived Numbers (92%)
+                              </span>
+                            </div>
+                            <div className="h-1.5 bg-surface rounded-full overflow-hidden">
+                              <div className="h-full bg-ink w-[92%]" />
+                            </div>
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-ink-soft mb-1">
+                              <span>Soft &amp; Neutral</span>
+                              <span className="font-medium text-ink">
+                                Sharp Point of View (76%)
+                              </span>
+                            </div>
+                            <div className="h-1.5 bg-surface rounded-full overflow-hidden">
+                              <div className="h-full bg-ink w-[76%]" />
+                            </div>
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-ink-soft mb-1">
+                              <span>Long Dense Essays</span>
+                              <span className="font-medium text-ink">
+                                Tight Mobile Pacing (88%)
+                              </span>
+                            </div>
+                            <div className="h-1.5 bg-surface rounded-full overflow-hidden">
+                              <div className="h-full bg-ink w-[88%]" />
+                            </div>
+                          </div>
+                        </div>
+                      </div>
 
-                  <div className="space-y-3">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                      Hook &amp; Rhythm Rules (Paired Do / Don&apos;t)
-                    </div>
-                    <ul className="space-y-2 text-[13px] text-ink-soft">
-                      <li>
-                        <strong className="text-ink">Do:</strong> Open cold
-                        inside the exact scene or claim within 12 words.
-                      </li>
-                      <li>
-                        <strong className="text-ink">Do:</strong> Use natural
-                        contractions (&ldquo;don&apos;t&rdquo;,
-                        &ldquo;we&apos;re&rdquo;, &ldquo;isn&apos;t&rdquo;) and
-                        digits (6, 31%, 180ms).
-                      </li>
-                      <li>
-                        <strong className="text-ink">Do:</strong> Alternate
-                        crisp 1-line beats with occasional 2-line nuance blocks.
-                      </li>
-                      <li>
-                        <strong className="text-red-800">Don&apos;t:</strong>{" "}
-                        Never open with warm-up throat-clearing (&ldquo;Last
-                        week I was thinking about...&rdquo;).
-                      </li>
-                      <li>
-                        <strong className="text-red-800">Don&apos;t:</strong>{" "}
-                        Never end with engagement-bait (&ldquo;Agree? Drop a
-                        comment below!&rdquo;).
-                      </li>
-                    </ul>
-                  </div>
-                </div>
-
-                {/* Quantitative Mobile Layout Spec Table */}
-                <div className="pt-6 border-t border-rule space-y-3">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                    Quantitative LinkedIn Mobile Layout Signature (50 chars /
-                    mobile line)
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs border-collapse">
-                      <thead>
-                        <tr className="border-b border-rule text-muted">
-                          <th className="py-2 pr-4 font-medium">Dimension</th>
-                          <th className="py-2 px-3 font-medium">Min</th>
-                          <th className="py-2 px-3 font-medium text-ink">
-                            Typical Avg
-                          </th>
-                          <th className="py-2 px-3 font-medium">Max</th>
-                          <th className="py-2 pl-4 font-medium">
-                            Structural Behavior
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-rule/70 text-[13px]">
-                        <tr>
-                          <td className="py-2.5 pr-4 font-medium text-ink">
-                            Post Length (chars)
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-xs text-muted">
-                            540
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-xs font-semibold text-ink">
-                            780
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-xs text-muted">
-                            1,040
-                          </td>
-                          <td className="py-2.5 pl-4 text-ink-soft">
-                            Tight operator breakdowns — zero filler padding
-                          </td>
-                        </tr>
-                        <tr>
-                          <td className="py-2.5 pr-4 font-medium text-ink">
-                            Paragraph Blocks
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-xs text-muted">
-                            6
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-xs font-semibold text-ink">
-                            9
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-xs text-muted">
-                            13
-                          </td>
-                          <td className="py-2.5 pl-4 text-ink-soft">
-                            Consistent empty-line rhythm between ideas
-                          </td>
-                        </tr>
-                        <tr>
-                          <td className="py-2.5 pr-4 font-medium text-ink">
-                            Opening Hook Block
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-xs text-muted">
-                            38 ch
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-xs font-semibold text-ink">
-                            52 ch (1–2 lines)
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-xs text-muted">
-                            74 ch
-                          </td>
-                          <td className="py-2.5 pl-4 text-ink-soft">
-                            Always fits cleanly above LinkedIn&apos;s
-                            &ldquo;...more&rdquo; fold
-                          </td>
-                        </tr>
-                        <tr>
-                          <td className="py-2.5 pr-4 font-medium text-ink">
-                            Prose Line Split
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-xs text-ink">
-                            1-line: 62%
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-xs text-ink">
-                            2-line: 29%
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-xs text-muted">
-                            3+ line: 9%
-                          </td>
-                          <td className="py-2.5 pl-4 text-ink-soft">
-                            Punchy rhythm; never dense 5-line walls of text
-                          </td>
-                        </tr>
-                        <tr>
-                          <td className="py-2.5 pr-4 font-medium text-ink">
-                            Formatting Signals
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-xs text-ink">
-                            Lists: 44%
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-xs text-emerald-700">
-                            Emojis: 0%
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-xs text-emerald-700">
-                            Em dashes: 0%
-                          </td>
-                          <td className="py-2.5 pl-4 text-ink-soft">
-                            Clean numbered lists (1. 2. 3.) — never rocket icons
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                {/* Signature Rhetorical Moves */}
-                <div className="pt-6 border-t border-rule space-y-3">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                    My Signature Rhetorical Moves
-                  </div>
-                  <div className="divide-y divide-rule/70 border-y border-rule text-[13px]">
-                    <div className="py-3 grid grid-cols-1 md:grid-cols-12 gap-3">
-                      <div className="md:col-span-3 font-semibold text-ink">
-                        Myth → Metric Flip
-                      </div>
-                      <div className="md:col-span-3 text-muted text-xs pt-0.5">
-                        Contrarian takes
-                      </div>
-                      <div className="md:col-span-6 text-ink-soft">
-                        State the mainstream advice in line 1, then immediately
-                        counter it with a real observed number on line 2.
+                      <div className="space-y-3">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                          Hook &amp; Rhythm Rules (Paired Do / Don&apos;t)
+                        </div>
+                        <ul className="space-y-2 text-[13px] text-ink-soft">
+                          <li>
+                            <strong className="text-ink">Do:</strong> Open cold
+                            inside the exact scene or claim within 12 words.
+                          </li>
+                          <li>
+                            <strong className="text-ink">Do:</strong> Use natural
+                            contractions and concrete digits instead of vague claims.
+                          </li>
+                          <li>
+                            <strong className="text-ink">Do:</strong> Alternate
+                            crisp 1-line beats with occasional 2-line nuance blocks.
+                          </li>
+                          <li>
+                            <strong className="text-red-800">Don&apos;t:</strong>{" "}
+                            Never open with warm-up throat-clearing or end with engagement bait.
+                          </li>
+                        </ul>
                       </div>
                     </div>
-                    <div className="py-3 grid grid-cols-1 md:grid-cols-12 gap-3">
-                      <div className="md:col-span-3 font-semibold text-ink">
-                        Cold Room Scene Drop
-                      </div>
-                      <div className="md:col-span-3 text-muted text-xs pt-0.5">
-                        Call &amp; work stories
-                      </div>
-                      <div className="md:col-span-6 text-ink-soft">
-                        Start directly inside a real moment (&ldquo;A founder
-                        showed me 14 untouched drafts...&rdquo;) with zero
-                        preamble.
-                      </div>
-                    </div>
-                    <div className="py-3 grid grid-cols-1 md:grid-cols-12 gap-3">
-                      <div className="md:col-span-3 font-semibold text-ink">
-                        Unsexy 3-Step Fix
-                      </div>
-                      <div className="md:col-span-3 text-muted text-xs pt-0.5">
-                        Tactical breakdowns
-                      </div>
-                      <div className="md:col-span-6 text-ink-soft">
-                        Name the bottleneck clearly → 3 tight numbered actions →
-                        end on the underlying engineering/GTM principle.
-                      </div>
-                    </div>
-                    <div className="py-3 grid grid-cols-1 md:grid-cols-12 gap-3">
-                      <div className="md:col-span-3 font-semibold text-ink">
-                        Quiet Principle Close
-                      </div>
-                      <div className="md:col-span-3 text-muted text-xs pt-0.5">
-                        All post endings
-                      </div>
-                      <div className="md:col-span-6 text-ink-soft">
-                        Close with one clean, quotable sentence that respects
-                        the reader&apos;s intelligence — no begging for
-                        comments.
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                  </>
+                )}
 
                 {/* Verbatim Reference Exemplar Posts */}
                 <div className="pt-6 border-t border-rule space-y-3">
@@ -999,27 +944,27 @@ export function BrainStudio({
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-[13px]">
                     <div className="p-4 rounded-xl bg-white border border-rule space-y-2">
                       <div className="flex items-center justify-between text-[11px] text-muted font-mono">
-                        <span>EXEMPLAR #01 · CONTRARIAN</span>
-                        <span className="text-emerald-700">4.2× outlier</span>
+                        <span>EXEMPLAR #01</span>
                       </div>
                       <textarea
                         rows={8}
                         value={exemplar1}
                         onChange={(e) => setExemplar1(e.target.value)}
                         onBlur={handleSaveExemplars}
+                        placeholder="Paste a real post that represents your voice..."
                         className="w-full text-ink leading-relaxed bg-transparent focus:outline-none resize-none"
                       />
                     </div>
                     <div className="p-4 rounded-xl bg-white border border-rule space-y-2">
                       <div className="flex items-center justify-between text-[11px] text-muted font-mono">
-                        <span>EXEMPLAR #02 · TACTICAL HOW-TO</span>
-                        <span className="text-emerald-700">3.4× outlier</span>
+                        <span>EXEMPLAR #02</span>
                       </div>
                       <textarea
                         rows={8}
                         value={exemplar2}
                         onChange={(e) => setExemplar2(e.target.value)}
                         onBlur={handleSaveExemplars}
+                        placeholder="Paste a second reference post..."
                         className="w-full text-ink leading-relaxed bg-transparent focus:outline-none resize-none"
                       />
                     </div>
@@ -1101,41 +1046,47 @@ export function BrainStudio({
                   </form>
 
                   <div className="divide-y divide-rule/70 border-y border-rule text-[13px]">
-                    {ws.brain.contrarianTakes.map((item) => (
-                      <div
-                        key={item.id}
-                        className="py-3.5 grid grid-cols-1 md:grid-cols-12 gap-3 items-start"
-                      >
-                        <div className="md:col-span-5 text-muted">
-                          <span className="text-[10px] font-mono uppercase tracking-wider text-muted block mb-0.5">
-                            Mainstream Myth
-                          </span>
-                          <span>&ldquo;{item.myth}&rdquo;</span>
-                        </div>
-                        <div className="md:col-span-6 text-ink font-medium">
-                          <span className="text-[10px] font-mono uppercase tracking-wider text-cobalt block mb-0.5">
-                            My Stance
-                          </span>
-                          <span>{item.stance}</span>
-                        </div>
-                        <div className="md:col-span-1 flex justify-end">
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveTake(item.id)}
-                            className="text-xs text-muted hover:text-red-700"
-                            title="Remove take"
-                          >
-                            ✕
-                          </button>
-                        </div>
+                    {ws.brain.contrarianTakes.length === 0 ? (
+                      <div className="py-6 text-center text-xs text-muted">
+                        No contrarian takes added yet. Add a mainstream cliché and your real stance above.
                       </div>
-                    ))}
+                    ) : (
+                      ws.brain.contrarianTakes.map((item) => (
+                        <div
+                          key={item.id}
+                          className="py-3.5 grid grid-cols-1 md:grid-cols-12 gap-3 items-start"
+                        >
+                          <div className="md:col-span-5 text-muted">
+                            <span className="text-[10px] font-mono uppercase tracking-wider text-muted block mb-0.5">
+                              Mainstream Myth
+                            </span>
+                            <span>&ldquo;{item.myth}&rdquo;</span>
+                          </div>
+                          <div className="md:col-span-6 text-ink font-medium">
+                            <span className="text-[10px] font-mono uppercase tracking-wider text-cobalt block mb-0.5">
+                              My Stance
+                            </span>
+                            <span>{item.stance}</span>
+                          </div>
+                          <div className="md:col-span-1 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveTake(item.id)}
+                              className="text-xs text-muted hover:text-red-700"
+                              title="Remove take"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
                   </div>
                 </div>
 
                 {/* Operating Principles */}
-                <div className="pt-6 border-t border-rule grid grid-cols-1 md:grid-cols-2 gap-8">
-                  <div className="space-y-3">
+                {ws.brain.operatingPrinciples.length > 0 ? (
+                  <div className="pt-6 border-t border-rule space-y-3">
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
                       Personal Operating Principles (Hills I Stand On)
                     </div>
@@ -1148,41 +1099,7 @@ export function BrainStudio({
                       ))}
                     </div>
                   </div>
-
-                  <div className="space-y-3">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-red-800">
-                      Topics I Refuse to Touch
-                    </div>
-                    <ul className="space-y-2 text-[13px] text-ink-soft">
-                      <li>
-                        <strong className="text-ink">
-                          ✕ Outrage &amp; culture-war politics
-                        </strong>{" "}
-                        — Zero relevance to building great work or products.
-                      </li>
-                      <li>
-                        <strong className="text-ink">
-                          ✕ Performative hustle theater
-                        </strong>{" "}
-                        — No 4 AM ice-bath morning routines or fake grindset
-                        quotes.
-                      </li>
-                      <li>
-                        <strong className="text-ink">
-                          ✕ Vague-posting about teammates or clients
-                        </strong>{" "}
-                        — Never punch down or subtweet unnamed people.
-                      </li>
-                      <li>
-                        <strong className="text-ink">
-                          ✕ Hollow &ldquo;I&apos;m humbled to share&rdquo;
-                          humblebrags
-                        </strong>{" "}
-                        — Share actual results plainly or don&apos;t post them.
-                      </li>
-                    </ul>
-                  </div>
-                </div>
+                ) : null}
 
                 <div className="pt-4 flex justify-between">
                   <button
@@ -1285,37 +1202,43 @@ export function BrainStudio({
 
                 {/* Dynamic Story Bank */}
                 <div className="divide-y divide-rule/70 border-b border-rule">
-                  {ws.brain.stories.map((story) => (
-                    <div
-                      key={story.id}
-                      className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                    >
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="px-2 py-0.5 rounded bg-surface text-[10.5px] font-medium text-ink">
-                            {story.category}
-                          </span>
-                          <span className="font-mono text-xs font-semibold text-emerald-700">
-                            {story.detail}
-                          </span>
-                        </div>
-                        <div className="text-[13.5px] font-semibold text-ink">
-                          {story.title}
-                        </div>
-                        <div className="text-xs text-ink-soft">
-                          Lesson: {story.lesson}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={isPending}
-                        onClick={() => handleDraftFromStory(story.id)}
-                        className="px-3.5 py-1.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-medium text-ink shrink-0 transition-colors"
-                      >
-                        Draft post →
-                      </button>
+                  {ws.brain.stories.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-muted">
+                      No stories saved yet. Capture a real call moment, win, or mistake above — or record a 2-minute note in Voice Capture.
                     </div>
-                  ))}
+                  ) : (
+                    ws.brain.stories.map((story) => (
+                      <div
+                        key={story.id}
+                        className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="px-2 py-0.5 rounded bg-surface text-[10.5px] font-medium text-ink">
+                              {story.category}
+                            </span>
+                            <span className="font-mono text-xs font-semibold text-emerald-700">
+                              {story.detail}
+                            </span>
+                          </div>
+                          <div className="text-[13.5px] font-semibold text-ink">
+                            {story.title}
+                          </div>
+                          <div className="text-xs text-ink-soft">
+                            Lesson: {story.lesson}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => handleDraftFromStory(story.id)}
+                          className="px-3.5 py-1.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-medium text-ink shrink-0 transition-colors"
+                        >
+                          Draft post →
+                        </button>
+                      </div>
+                    ))
+                  )}
                 </div>
 
                 <div className="pt-4 flex justify-between">
@@ -1355,157 +1278,64 @@ export function BrainStudio({
 
                 <div className="space-y-4">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                    My 4 Personal Content Pillars (Target Weekly Mix)
+                    My Personal Content Pillars
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-6">
-                    {ws.brain.pillars.map((pillar) => (
-                      <div
-                        key={pillar.code}
-                        className="space-y-2 pb-4 border-b border-rule/70"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-sm font-semibold text-ink">
-                            {pillar.code} · {pillar.title}
-                          </span>
-                          <span className="font-mono text-xs text-cobalt font-semibold">
-                            {pillar.weightPct}%
-                          </span>
-                        </div>
-                        <div className="h-1 bg-surface rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-ink"
-                            style={{ width: `${pillar.weightPct}%` }}
+                  {ws.brain.pillars.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-muted border-y border-rule">
+                      No custom pillars configured yet. Your active LinkedIn goals ({ws.brain.activeGoals.join(", ") || "none set"}) guide post themes automatically.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-6">
+                      {ws.brain.pillars.map((pillar) => (
+                        <div
+                          key={pillar.code}
+                          className="space-y-2 pb-4 border-b border-rule/70"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-sm font-semibold text-ink">
+                              {pillar.code} · {pillar.title}
+                            </span>
+                            <span className="font-mono text-xs text-cobalt font-semibold">
+                              {pillar.weightPct}%
+                            </span>
+                          </div>
+                          <div className="h-1 bg-surface rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-ink"
+                              style={{ width: `${pillar.weightPct}%` }}
+                            />
+                          </div>
+                          <textarea
+                            rows={2}
+                            defaultValue={pillar.description}
+                            onBlur={(e) =>
+                              handleUpdatePillar(pillar.code, e.target.value)
+                            }
+                            className="w-full text-[13px] text-ink-soft leading-relaxed bg-transparent focus:outline-none focus:border-b focus:border-ink resize-none"
                           />
                         </div>
-                        <textarea
-                          rows={2}
-                          defaultValue={pillar.description}
-                          onBlur={(e) =>
-                            handleUpdatePillar(pillar.code, e.target.value)
-                          }
-                          className="w-full text-[13px] text-ink-soft leading-relaxed bg-transparent focus:outline-none focus:border-b focus:border-ink resize-none"
-                        />
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
-                {/* Who I Write For */}
-                <div className="pt-4 border-t border-rule space-y-4">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                    Who I Write For (My Core Readers)
-                  </div>
-                  <div className="divide-y divide-rule/70 border-y border-rule text-[13px]">
-                    <div className="py-4 grid grid-cols-1 md:grid-cols-12 gap-4">
-                      <div className="md:col-span-4">
-                        <div className="font-semibold text-ink">
-                          Early-Stage Founders &amp; Solo Builders
-                        </div>
-                        <div className="text-xs text-muted mt-0.5">
-                          Pre-seed to Series A · Bootstrapped
-                        </div>
-                      </div>
-                      <div className="md:col-span-4 text-ink-soft">
-                        <strong className="text-ink">
-                          What makes them bookmark:
-                        </strong>{" "}
-                        Honest before/after numbers, real teardowns, and
-                        shortcuts that save weeks of trial-and-error.
-                      </div>
-                      <div className="md:col-span-4 text-ink-soft">
-                        <strong className="text-ink">
-                          What makes them DM:
-                        </strong>{" "}
-                        Seeing a problem they hit this exact week explained more
-                        clearly than they could explain it themselves.
-                      </div>
+                {ws.brain.activeGoals.length > 0 ? (
+                  <div className="pt-4 border-t border-rule space-y-2.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                      Active LinkedIn Goals
                     </div>
-                    <div className="py-4 grid grid-cols-1 md:grid-cols-12 gap-4">
-                      <div className="md:col-span-4">
-                        <div className="font-semibold text-ink">
-                          Product, Engineering &amp; GTM Leads
-                        </div>
-                        <div className="text-xs text-muted mt-0.5">
-                          Hands-on ICs &amp; Heads of function
-                        </div>
-                      </div>
-                      <div className="md:col-span-4 text-ink-soft">
-                        <strong className="text-ink">
-                          What makes them bookmark:
-                        </strong>{" "}
-                        Concrete engineering or conversion workflows they can
-                        apply to their own sprint tomorrow morning.
-                      </div>
-                      <div className="md:col-span-4 text-ink-soft">
-                        <strong className="text-ink">
-                          What makes them DM:
-                        </strong>{" "}
-                        Comparing playbooks, asking follow-up questions on
-                        architecture, or exploring collaboration.
-                      </div>
-                    </div>
-                    <div className="py-4 grid grid-cols-1 md:grid-cols-12 gap-4">
-                      <div className="md:col-span-4">
-                        <div className="font-semibold text-ink">
-                          Independent Consultants &amp; Operators
-                        </div>
-                        <div className="text-xs text-muted mt-0.5">
-                          Fractional execs · Solo advisors
-                        </div>
-                      </div>
-                      <div className="md:col-span-4 text-ink-soft">
-                        <strong className="text-ink">
-                          What makes them bookmark:
-                        </strong>{" "}
-                        Clear positioning frameworks and anti-slop writing
-                        habits that attract warm retainers.
-                      </div>
-                      <div className="md:col-span-4 text-ink-soft">
-                        <strong className="text-ink">
-                          What makes them DM:
-                        </strong>{" "}
-                        Respecting the craft — reaching out for partnerships,
-                        referrals, or tool recommendations.
-                      </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {ws.brain.activeGoals.map((goal) => (
+                        <span
+                          key={goal}
+                          className="px-2.5 py-1 rounded-full bg-surface border border-rule text-xs text-ink"
+                        >
+                          {goal}
+                        </span>
+                      ))}
                     </div>
                   </div>
-                </div>
-
-                {/* Personal Anti-Audience */}
-                <div className="pt-4 border-t border-rule space-y-2.5">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-red-800">
-                    ✕ Who I Explicitly Do NOT Write For
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[13px] text-ink-soft">
-                    <div className="py-2 border-b border-rule/70">
-                      <strong className="text-ink">
-                        ✕ Engagement-Pod Chasers
-                      </strong>{" "}
-                      — Never optimizing for reciprocal &ldquo;Great
-                      post!&rdquo; comments.
-                    </div>
-                    <div className="py-2 border-b border-rule/70">
-                      <strong className="text-ink">
-                        ✕ Viral Template Collectors
-                      </strong>{" "}
-                      — Never pandering to &ldquo;Comment PLAYBOOK to get my
-                      PDF&rdquo; crowds.
-                    </div>
-                    <div className="py-2 border-b border-rule/70">
-                      <strong className="text-ink">
-                        ✕ Corporate Buzzword Committees
-                      </strong>{" "}
-                      — Never watering down clear opinions to appease everyone.
-                    </div>
-                    <div className="py-2 border-b border-rule/70">
-                      <strong className="text-ink">
-                        ✕ Passive Doom-Scrollers
-                      </strong>{" "}
-                      — Writing for practitioners who build and decide, not
-                      entertainment likes.
-                    </div>
-                  </div>
-                </div>
+                ) : null}
 
                 <div className="pt-4 flex justify-between">
                   <button
@@ -1743,23 +1573,25 @@ export function BrainStudio({
                         LinkedIn Post History (Official bundle.social Sync)
                       </span>
                       <span className="font-mono text-muted">
-                        {ws.brain.analyzedPostsCount} posts · updated 1h ago
+                        {linkedinConnected
+                          ? `${ws.brain.analyzedPostsCount} posts analyzed`
+                          : "Not connected"}
                       </span>
                     </div>
                     <div className="py-2.5 flex items-center justify-between">
                       <span className="font-medium text-ink">
-                        Browser Voice Interviews &amp; Phone Notes
+                        Saved Stories &amp; Proof Vault
                       </span>
                       <span className="font-mono text-muted">
-                        4 transcripts indexed
+                        {ws.brain.stories.length} stories saved
                       </span>
                     </div>
                     <div className="py-2.5 flex items-center justify-between">
                       <span className="font-medium text-ink">
-                        Saved LinkedIn Outlier Swipes
+                        Personal Markdown Memory Files
                       </span>
                       <span className="font-mono text-muted">
-                        2 structural templates
+                        {Object.keys(ws.brain.memoryFiles).length} files
                       </span>
                     </div>
                     <div className="py-2.5 flex items-center justify-between">
@@ -1767,7 +1599,7 @@ export function BrainStudio({
                         MCP External Read/Write Access (Claude / ChatGPT)
                       </span>
                       <span className="font-mono text-emerald-700">
-                        Connected · OAuth PKCE
+                        Ready · OAuth PKCE
                       </span>
                     </div>
                   </div>

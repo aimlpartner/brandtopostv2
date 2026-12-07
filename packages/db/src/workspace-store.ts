@@ -84,6 +84,9 @@ export interface BrandDnaStateData {
   brandName: string;
   websiteUrl: string;
   crawlStatus: "idle" | "crawling" | "ready" | "failed";
+  lastSyncedAtIso?: string | null;
+  extractedDisplayFont?: string;
+  extractedBodyFont?: string;
   primaryHex: string;
   logoSvgR2Key: string | null;
   logoDataUrl: string | null;
@@ -127,6 +130,7 @@ export interface WorkspaceCoreState {
   plan: "free" | "pro" | "team";
   activeStyleId: string;
   timezone: string;
+  linkedinConnected?: boolean;
   visualsUsed: number;
   visualsLimit: number;
   swipesCount: number;
@@ -637,6 +641,198 @@ export function getOrCreateWorkspaceCoreState(input: {
       : [];
 
   const liveMode = isLivePostgresMode();
+
+  if (liveMode) {
+    const rawDisplayName =
+      ob?.linkedinAccount?.displayName ??
+      (ob?.fullName && ob.fullName !== "Arjun Mehta" ? ob.fullName : input.fullName);
+    const resolvedDisplayName =
+      rawDisplayName && rawDisplayName !== "Arjun Mehta" ? rawDisplayName : "Founder";
+    const ownerInitials = resolvedDisplayName
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase())
+      .join("")
+      .slice(0, 2) || "ME";
+    const hasLinkedIn = Boolean(ob?.linkedinAccount?.externalAccountId);
+    const realAvatarUrl =
+      ob?.linkedinAccount?.avatarUrl &&
+      !ob.linkedinAccount.avatarUrl.includes("pravatar.cc")
+        ? ob.linkedinAccount.avatarUrl
+        : "";
+    const cleanDomainFromSite = (ob?.websiteUrl ?? "")
+      .replace(/^https?:\/\//i, "")
+      .replace(/^www\./i, "")
+      .replace(/\/.*$/, "");
+    const derivedBrandRoot = cleanDomainFromSite.split(".")[0] ?? "";
+    const derivedBrandName =
+      derivedBrandRoot.length > 1
+        ? derivedBrandRoot.charAt(0).toUpperCase() + derivedBrandRoot.slice(1)
+        : derivedBrandRoot;
+
+    const liveStyles: WritingStyleEntry[] = DEFAULT_WRITING_STYLES.map((s) => {
+      const cloned = structuredClone(s);
+      if (cloned.id === "own") {
+        cloned.initials = ownerInitials;
+        cloned.avatarUrl = realAvatarUrl;
+        cloned.tag = hasLinkedIn
+          ? `${ob?.analyzedPostsCount ?? 0} posts synced`
+          : "Not synced yet";
+        cloned.sourceMeta = hasLinkedIn
+          ? "Synced from your LinkedIn history & voice notes · schema v6"
+          : "Connect LinkedIn or record a voice note to calibrate · schema v6";
+        cloned.samplePost = "";
+      }
+      return cloned;
+    });
+
+    const initialStories: BrainStoryItem[] = [];
+    if (ob?.spokenAnswer1 && ob.spokenAnswer1.trim().length > 0) {
+      initialStories.push({
+        id: randomUUID(),
+        category: "Call Story",
+        title: ob.spokenAnswer1.trim(),
+        detail: ob.spokenAnswer2?.trim() || "Onboarding voice kickoff",
+        lesson: ob.voiceTakeOverride?.trim() || ob.spokenAnswer2?.trim() || "Captured during onboarding",
+      });
+    }
+
+    const mappedCrawlStatus: BrandDnaStateData["crawlStatus"] =
+      ob?.siteCrawlStatus === "running"
+        ? "crawling"
+        : ob?.siteCrawlStatus === "ready"
+          ? "ready"
+          : ob?.siteCrawlStatus === "failed"
+            ? "failed"
+            : "idle";
+
+    const liveCreated: WorkspaceCoreState = {
+      workspaceId: input.workspaceId,
+      ownerUserId: input.ownerUserId,
+      plan: "free",
+      activeStyleId: ob?.selectedVoiceId ?? "own",
+      timezone: "Asia/Kolkata",
+      linkedinConnected: hasLinkedIn,
+      visualsUsed: 0,
+      visualsLimit: 5,
+      swipesCount: 0,
+      scheduledCount: 0,
+      draftPrefill: null,
+      brain: {
+        displayName: resolvedDisplayName,
+        linkedinSlug: ob?.linkedinAccount?.linkedinSlug ?? "",
+        avatarUrl: realAvatarUrl,
+        headline: ob?.linkedinAccount?.headline ?? "",
+        archetype: ob?.selectedVibes?.[0] ?? "",
+        language: "English",
+        location: "",
+        cadence: "",
+        bio: "",
+        currentChapter: ob?.spokenAnswer1?.trim() ?? "",
+        credentials: [],
+        activeGoals: ob?.selectedGoals ? [...ob.selectedGoals] : [],
+        careerChapters: [],
+        analyzedPostsCount: hasLinkedIn ? (ob?.analyzedPostsCount ?? 0) : 0,
+        exemplar1: "",
+        exemplar2: "",
+        contrarianTakes: [],
+        operatingPrinciples: [],
+        pillars: [],
+        hardRules: [
+          {
+            id: "no_emojis",
+            label: "Forbid all emojis",
+            desc: "Zero emojis anywhere in hooks, bullets, or closings",
+            active: true,
+          },
+          {
+            id: "no_em_dash",
+            label: "Forbid em dashes (—)",
+            desc: "Replace all AI-telltale em dashes with clean periods, commas, or colons",
+            active: true,
+          },
+          {
+            id: "no_hashtags",
+            label: "Forbid keyword #hashtags",
+            desc: "Strip #B2BSaaS #Leadership spam from post footers automatically",
+            active: true,
+          },
+          {
+            id: "always_numerals",
+            label: "Always write numerals",
+            desc: 'Write 6, 31%, 180ms instead of spelling out "six" or "thirty-one percent"',
+            active: true,
+          },
+          {
+            id: "max_3_lines",
+            label: "Max 3 lines per paragraph block",
+            desc: "Enforce LinkedIn mobile scannability at 50 chars/line wrap",
+            active: true,
+          },
+          {
+            id: "no_engagement_bait",
+            label: "Block engagement-bait closings",
+            desc: 'Never end with "Agree? Drop a comment below!" or "P.S. Repost this"',
+            active: true,
+          },
+          {
+            id: "no_throat_clearing",
+            label: "Strip warm-up throat-clearing intros",
+            desc: 'Delete "In today\'s fast-paced world..." and open directly in the scene',
+            active: true,
+          },
+          {
+            id: "zero_invented_metrics",
+            label: "Zero invented personal metrics",
+            desc: "Only cite numbers present in Story Vault or current prompt input",
+            active: true,
+          },
+        ],
+        bannedPhrases: [
+          "Delve",
+          "Tapestry",
+          "Game-changer",
+          "Thrilled to announce",
+          "In today's landscape",
+          "Let's dive in",
+          "Unleash",
+          "Unlock your potential",
+        ],
+        naturalIdioms: [],
+        memoryFiles: {},
+        stories: initialStories,
+      },
+      brand: {
+        companyBrandEnabled: ob ? ob.hasCompanyBrand : false,
+        brandName: derivedBrandName,
+        websiteUrl: ob?.websiteUrl ?? "",
+        crawlStatus: mappedCrawlStatus,
+        lastSyncedAtIso: null,
+        primaryHex: ob?.primaryHex ?? "#134E8E",
+        logoSvgR2Key: null,
+        logoDataUrl: null,
+        categoryOneLiner: ob?.extractedOfferSummary ?? "",
+        whyNow: "",
+        elevatorPitch: "",
+        foundingOrigin: "",
+        crawledPages: [],
+        softCtas: "",
+        firstCommentCtas: "",
+        verifiedStats: [],
+        brandDocs: {},
+      },
+      styles: [
+        ...liveStyles,
+        ...selectedExtraArchetype,
+        ...importedCustomStyles,
+      ],
+      version: 1,
+    };
+
+    map.set(input.workspaceId, liveCreated);
+    return structuredClone(liveCreated);
+  }
+
   const created: WorkspaceCoreState = {
     workspaceId: input.workspaceId,
     ownerUserId: input.ownerUserId,
@@ -1027,12 +1223,15 @@ export function updateWorkspaceCoreState(
   mutator: (draft: WorkspaceCoreState) => void
 ): WorkspaceCoreState {
   const map = getWsMap();
+  const fallbackName =
+    getExistingOnboardingState(workspaceId)?.fullName ??
+    (isLivePostgresMode() ? "Founder" : "Arjun Mehta");
   const current =
     map.get(workspaceId) ??
     getOrCreateWorkspaceCoreState({
       workspaceId,
       ownerUserId: workspaceId,
-      fullName: "Arjun Mehta",
+      fullName: fallbackName,
     });
 
   const next = structuredClone(current);

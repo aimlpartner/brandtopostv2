@@ -1,4 +1,7 @@
-import { getOrCreateWorkspaceCoreState } from "@brandtopost/db";
+import {
+  getExistingOnboardingState,
+  getOrCreateWorkspaceCoreState,
+} from "@brandtopost/db";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentSessionUser } from "@/lib/session";
@@ -15,8 +18,17 @@ async function BrainPageServer() {
     ownerUserId: user.userId,
     fullName: user.fullName,
   });
+  const ob = getExistingOnboardingState(user.workspaceId);
+  const linkedinConnected = Boolean(
+    ob?.linkedinAccount?.externalAccountId || state.linkedinConnected
+  );
 
-  return <BrainStudio initialState={state} />;
+  return (
+    <BrainStudio
+      initialState={state}
+      linkedinConnected={linkedinConnected}
+    />
+  );
 }
 
 export default function BrainPage() {

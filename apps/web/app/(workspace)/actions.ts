@@ -13,6 +13,7 @@ import {
 import {
   buildCompiledVoiceFromSpec,
   findGlobalCachedCreatorVoice,
+  getExistingOnboardingState,
   getOrCreateWorkspaceCoreState,
   updateWorkspaceCoreState,
   type BrainStoryCategory,
@@ -89,15 +90,15 @@ const CareerChapterRowSchema = z.object({
 
 const UpdateBrainIdentitySchema = z.object({
   displayName: z.string().trim().min(1).max(100),
-  headline: z.string().trim().min(1).max(260),
-  archetype: z.string().trim().min(1).max(80).optional(),
-  language: z.string().trim().min(1).max(60).optional(),
-  location: z.string().trim().min(1).max(80).optional(),
-  cadence: z.string().trim().min(1).max(60).optional(),
-  bio: z.string().trim().min(1).max(1200),
-  currentChapter: z.string().trim().min(1).max(1200),
+  headline: z.string().trim().max(260),
+  archetype: z.string().trim().max(80).optional(),
+  language: z.string().trim().max(60).optional(),
+  location: z.string().trim().max(80).optional(),
+  cadence: z.string().trim().max(60).optional(),
+  bio: z.string().trim().max(1200),
+  currentChapter: z.string().trim().max(1200),
   credentials: z.array(z.string().trim().min(1).max(240)).max(12),
-  activeGoals: z.array(z.string().trim().min(1).max(120)).min(1).max(8),
+  activeGoals: z.array(z.string().trim().min(1).max(120)).max(8),
   careerChapters: z.array(CareerChapterRowSchema).max(10),
 });
 
@@ -485,12 +486,18 @@ export async function syncLinkedInBrainAction(): Promise<WorkspaceCoreState> {
         ownerUserId: user.userId,
         fullName: user.fullName,
       });
+      const ob = getExistingOnboardingState(user.workspaceId);
+      const slug = ob?.linkedinAccount?.linkedinSlug || current.brain.linkedinSlug;
+
+      if (providers.mode === "live" && !ob?.linkedinAccount && !slug) {
+        return current;
+      }
 
       await providers.jobQueue.enqueue(
         TASK_IDS.onboardingScanLinkedin,
         {
           workspaceId: user.workspaceId,
-          linkedinSlug: current.brain.linkedinSlug,
+          ...(slug ? { linkedinProfileUrl: `https://www.linkedin.com/in/${slug}` } : {}),
           correlationId: getCorrelationId(),
         },
         {
@@ -498,17 +505,22 @@ export async function syncLinkedInBrainAction(): Promise<WorkspaceCoreState> {
         }
       );
 
-      const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
-        draft.brain.analyzedPostsCount += 2;
-        const ownStyle = draft.styles.find((s) => s.id === "own");
-        if (ownStyle) {
-          ownStyle.tag = `${draft.brain.analyzedPostsCount} posts synced`;
-        }
-      });
+      if (providers.mode === "fake") {
+        const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
+          draft.brain.analyzedPostsCount += 2;
+          const ownStyle = draft.styles.find((s) => s.id === "own");
+          if (ownStyle) {
+            ownStyle.tag = `${draft.brain.analyzedPostsCount} posts synced`;
+          }
+        });
+        revalidatePath("/brain");
+        revalidatePath("/styles");
+        return next;
+      }
 
       revalidatePath("/brain");
       revalidatePath("/styles");
-      return next;
+      return current;
     }
   );
 }
@@ -659,12 +671,12 @@ export async function addCrawledBrandPageAction(
 
 const UpdateBrandOverviewSchema = z.object({
   brandName: z.string().trim().min(1).max(80).optional(),
-  categoryOneLiner: z.string().trim().min(3).max(600),
-  whyNow: z.string().trim().min(3).max(600),
-  elevatorPitch: z.string().trim().min(3).max(1000),
-  foundingOrigin: z.string().trim().min(3).max(1000),
-  softCtas: z.string().trim().min(1).max(800),
-  firstCommentCtas: z.string().trim().min(1).max(800),
+  categoryOneLiner: z.string().trim().max(600),
+  whyNow: z.string().trim().max(600),
+  elevatorPitch: z.string().trim().max(1000),
+  foundingOrigin: z.string().trim().max(1000),
+  softCtas: z.string().trim().max(800),
+  firstCommentCtas: z.string().trim().max(800),
 });
 
 export async function updateBrandOverviewAction(

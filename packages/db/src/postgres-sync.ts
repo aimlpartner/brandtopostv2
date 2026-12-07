@@ -51,6 +51,7 @@ export interface LiveSessionUserHint {
 
 interface LivePersistedWorkspaceSnapshot {
   savedAtMs: number;
+  liveCleanV2?: boolean;
   userEmail?: string;
   userFullName?: string;
   userAvatarUrl?: string;
@@ -67,6 +68,253 @@ interface LivePersistedWorkspaceSnapshot {
   mcpClients?: McpRegisteredClientRecord[];
   mcpAuthCodes?: McpAuthorizationCodeRecord[];
   mcpTokens?: McpTokenRecord[];
+}
+
+export function sanitizeLegacyDummySnapshot(
+  workspaceId: string,
+  snap: LivePersistedWorkspaceSnapshot
+): LivePersistedWorkspaceSnapshot {
+  if (snap.liveCleanV2) {
+    return snap;
+  }
+
+  const next = structuredClone(snap);
+  const ob = next.onboarding;
+  const hasRealLinkedIn = Boolean(ob?.linkedinAccount?.externalAccountId);
+
+  if (ob) {
+    if (ob.linkedinAccount?.linkedinSlug === "arjunmehta") {
+      ob.linkedinAccount = null;
+    }
+    if (!ob.linkedinAccount && ob.linkedinScanStatus === "running") {
+      ob.linkedinScanStatus = "idle";
+    }
+    if (ob.siteCrawlStatus === "running") {
+      ob.siteCrawlStatus = "idle";
+    }
+    if (!ob.linkedinAccount) {
+      ob.analyzedPostsCount = 0;
+    }
+    if (ob.websiteUrl === "https://brandtopost.com" && ob.crawledPagesCount === 9) {
+      ob.websiteUrl = "";
+      ob.crawledPagesCount = 0;
+    }
+  }
+
+  if (next.core) {
+    next.core.linkedinConnected = hasRealLinkedIn;
+    next.core.scheduledCount = next.posts
+      ? next.posts.filter((p) => p.status === "scheduled").length
+      : 0;
+    const b = next.core.brain;
+    if (b.displayName === "Arjun Mehta") {
+      b.displayName = ob?.fullName && ob.fullName !== "Arjun Mehta" ? ob.fullName : next.userFullName || "Founder";
+    }
+    if (b.linkedinSlug === "arjunmehta" && !hasRealLinkedIn) {
+      b.linkedinSlug = "";
+    }
+    if (b.avatarUrl?.includes("pravatar.cc")) {
+      b.avatarUrl = ob?.linkedinAccount?.avatarUrl ?? "";
+    }
+    if (b.headline.startsWith("Product Builder & B2B Operator · Writing honest lessons")) {
+      b.headline = ob?.linkedinAccount?.headline ?? "";
+    }
+    if (b.bio.startsWith("Spent 8 years building B2B software as an engineer")) {
+      b.bio = "";
+    }
+    if (b.currentChapter.startsWith("Auditing real founder & operator workflows")) {
+      b.currentChapter = ob?.spokenAnswer1?.trim() ?? "";
+    }
+    if (b.location === "San Francisco · Remote") b.location = "";
+    if (b.cadence === "3–4 posts / wk") b.cadence = "";
+    if (b.archetype === "Pragmatic Builder") b.archetype = ob?.selectedVibes?.[0] ?? "";
+    if (b.credentials.some((c) => c.includes("Audited 20+ B2B founder LinkedIn accounts"))) {
+      b.credentials = [];
+    }
+    if (b.careerChapters.some((ch) => ch.role === "First Failed Startup")) {
+      b.careerChapters = [];
+    }
+    if (!hasRealLinkedIn) {
+      b.analyzedPostsCount = 0;
+    }
+    if (b.exemplar1.includes("Everyone tells founders to post daily AI templates")) {
+      b.exemplar1 = "";
+    }
+    if (b.exemplar2.includes("How we cut a 4-second search query down to 180ms")) {
+      b.exemplar2 = "";
+    }
+    if (b.contrarianTakes.some((t) => t.myth.includes("viral AI templates to hack LinkedIn reach"))) {
+      b.contrarianTakes = [];
+    }
+    if (b.operatingPrinciples.some((o) => o.title === "Specificity beats frequency.")) {
+      b.operatingPrinciples = [];
+    }
+    if (b.pillars.some((p) => p.title === "Anti-Slop Writing & Distribution")) {
+      b.pillars = [];
+    }
+    if (b.stories.some((s) => s.title.includes("14 untouched ChatGPT drafts"))) {
+      b.stories = [];
+    }
+    if (b.memoryFiles["identity/founder.md"]?.startsWith("# Arjun Mehta")) {
+      b.memoryFiles = {};
+    }
+
+    const br = next.core.brand;
+    const isRealBrandToPost = br.websiteUrl.includes("brandtopost.com");
+    if (!isRealBrandToPost) {
+      if (br.brandName === "BrandToPost") {
+        const cleanDom = br.websiteUrl.replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/.*$/, "");
+        const root = cleanDom.split(".")[0] ?? "";
+        br.brandName = root.length > 1 ? root.charAt(0).toUpperCase() + root.slice(1) : "";
+      }
+      if (br.crawlStatus === "crawling") {
+        br.crawlStatus = "idle";
+      }
+      if (br.categoryOneLiner.startsWith("Voice-first LinkedIn Personal & Brand Content OS")) {
+        br.categoryOneLiner = ob?.extractedOfferSummary ?? "";
+      }
+      if (br.whyNow.startsWith("LinkedIn feeds are flooded with generic ChatGPT templates")) {
+        br.whyNow = "";
+      }
+      if (br.elevatorPitch.startsWith("BrandToPost separates your personal Founder Voice")) {
+        br.elevatorPitch = "";
+      }
+      if (br.foundingOrigin.startsWith("After auditing 20 B2B founder accounts")) {
+        br.foundingOrigin = "";
+      }
+      if (br.softCtas.includes("2-minute voice workflow")) br.softCtas = "";
+      if (br.firstCommentCtas.includes("brandtopost.com")) br.firstCommentCtas = "";
+      if (br.crawledPages.some((p) => p.path === "/voice-capture" || p.path === "/mcp")) {
+        br.crawledPages = [];
+      }
+      if (br.verifiedStats.some((s) => s.metric === "6 inbound demos / 7d")) {
+        br.verifiedStats = [];
+      }
+      if (br.brandDocs["brand/overview.md"]?.startsWith("# BrandToPost Positioning")) {
+        br.brandDocs = {};
+      }
+    }
+
+    for (const style of next.core.styles) {
+      if (style.id === "own") {
+        if (style.avatarUrl?.includes("pravatar.cc")) {
+          style.avatarUrl = b.avatarUrl;
+        }
+        if (!hasRealLinkedIn && /\d+ posts synced/.test(style.tag)) {
+          style.tag = "Not synced yet";
+        }
+        if (style.samplePost.includes("Everyone tells founders to post daily AI templates")) {
+          style.samplePost = "";
+        }
+      }
+    }
+  }
+
+  if (next.analytics && next.analytics.posts.some((p) => p.externalPostId.startsWith("li_post_demo_"))) {
+    next.analytics = {
+      workspaceId,
+      externalAccountId: ob?.linkedinAccount?.externalAccountId ?? "",
+      lastSyncedAtIso: "",
+      syncCount: 0,
+      ranges: {
+        "7d": {
+          label: "7d",
+          peakLabel: "No synced posts yet",
+          kpis: [
+            { title: "Impressions (7d)", value: "0", sub: "Connect LinkedIn to sync", positive: false },
+            { title: "Engagement Rate", value: "0%", sub: "0 likes · 0 comments", positive: false },
+            { title: "Profile Visits", value: "0", sub: "Synced from published posts", positive: false },
+            { title: "Posts Published", value: "0", sub: "0 via app", positive: false },
+          ],
+          bars: [
+            { label: "Mon", val: 0, peak: false },
+            { label: "Tue", val: 0, peak: false },
+            { label: "Wed", val: 0, peak: false },
+            { label: "Thu", val: 0, peak: false },
+            { label: "Fri", val: 0, peak: false },
+            { label: "Sat", val: 0, peak: false },
+            { label: "Sun", val: 0, peak: false },
+          ],
+        },
+        "30d": {
+          label: "30d",
+          peakLabel: "No synced posts yet",
+          kpis: [
+            { title: "Impressions (30d)", value: "0", sub: "Connect LinkedIn to sync", positive: false },
+            { title: "Engagement Rate", value: "0%", sub: "0 likes · 0 comments", positive: false },
+            { title: "Profile Visits", value: "0", sub: "Synced from published posts", positive: false },
+            { title: "Posts Published", value: "0", sub: "0 via app", positive: false },
+          ],
+          bars: [],
+        },
+        "90d": {
+          label: "90d",
+          peakLabel: "No synced posts yet",
+          kpis: [
+            { title: "Impressions (90d)", value: "0", sub: "Connect LinkedIn to sync", positive: false },
+            { title: "Engagement Rate", value: "0%", sub: "0 likes · 0 comments", positive: false },
+            { title: "Profile Visits", value: "0", sub: "Synced from published posts", positive: false },
+            { title: "Posts Published", value: "0", sub: "0 via app", positive: false },
+          ],
+          bars: [],
+        },
+      },
+      formatBreakdown: [],
+      topPatternInsight: {
+        leadBold: "No synced posts yet:",
+        bodyText: "Connect LinkedIn and publish your first posts to track real ",
+        highlightStat: "impressions & outlier reach",
+        tailText: ".",
+      },
+      posts: [],
+    };
+  }
+
+  if (next.voiceTeam) {
+    const vt = next.voiceTeam;
+    vt.recordings = vt.recordings.filter(
+      (r) => r.title !== "Q4 pricing shift rant" && r.title !== "Rohan (CTO) · Latency fix"
+    );
+    if (vt.callSchedule.phoneE164 === "+14158904321") {
+      vt.callSchedule.enabled = false;
+      vt.callSchedule.phoneE164 = "";
+      vt.callSchedule.phoneVerified = false;
+      vt.callSchedule.tcpaConsented = false;
+      vt.callSchedule.callMinutesUsedThisMonth = 0;
+      vt.callSchedule.callMinutesLimit = 10;
+      vt.callSchedule.nextCallAtIso = null;
+      vt.callSchedule.consents = [];
+      vt.callSchedule.verifications = [];
+    }
+    const hadDummyTeam = vt.teamMembers.some(
+      (m) => m.email === "rohan@brandtopost.com" || m.email === "meera@brandtopost.com" || m.email === "arjun@brandtopost.com"
+    );
+    if (hadDummyTeam) {
+      vt.teamMembers = vt.teamMembers
+        .filter((m) => m.email !== "rohan@brandtopost.com" && m.email !== "meera@brandtopost.com")
+        .map((m) => ({
+          ...m,
+          email: m.email === "arjun@brandtopost.com" ? "" : m.email,
+          avatarUrl: m.avatarUrl?.includes("pravatar.cc") ? "" : m.avatarUrl,
+          linkedinUrl: m.linkedinUrl.includes("arjunmehta") ? "" : m.linkedinUrl,
+          voiceNotes: m.voiceNotes.includes("Blunt operator stories, plain digits") ? "" : m.voiceNotes,
+        }));
+    }
+    if (vt.activeCampaign.masterUpdate.startsWith("BrandToPost 1.0 launches")) {
+      vt.activeCampaign.masterUpdate = "";
+      vt.activeCampaign.drafts = [];
+    }
+  }
+
+  if (next.inspiration) {
+    next.inspiration.posts = next.inspiration.posts.filter((p) => !p.id.startsWith("insp-"));
+    next.inspiration.followedSlugs = Array.from(
+      new Set(next.inspiration.posts.filter((p) => p.following).map((p) => p.creatorSlug))
+    );
+  }
+
+  next.liveCleanV2 = true;
+  return next;
 }
 
 interface GlobalStorePointers {
@@ -326,6 +574,7 @@ function buildSnapshotFromMemory(
 
   return {
     savedAtMs: Date.now(),
+    liveCleanV2: true,
     userEmail: userMeta?.email,
     userFullName: userMeta?.fullName,
     userAvatarUrl: userMeta?.avatarUrl,
@@ -821,7 +1070,12 @@ export async function hydrateWorkspaceFromPostgres(
 
       const localAt = getHydratedAtMap().get(workspaceId) ?? 0;
       if (rawSnap && rawSnap.savedAtMs >= localAt) {
-        applySnapshotToMemory(workspaceId, rawSnap);
+        const wasLegacy = !rawSnap.liveCleanV2;
+        const cleanSnap = sanitizeLegacyDummySnapshot(workspaceId, rawSnap);
+        applySnapshotToMemory(workspaceId, cleanSnap);
+        if (wasLegacy) {
+          scheduleWorkspacePostgresSync(workspaceId);
+        }
       }
 
       const resolvedName =

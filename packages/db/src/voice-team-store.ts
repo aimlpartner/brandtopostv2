@@ -9,9 +9,13 @@ import type {
   VisualFormat,
   VoiceSessionMode,
 } from "@brandtopost/contracts";
+import { getExistingOnboardingState } from "./onboarding-store";
 import type { PostComposerType } from "./posts-store";
 import { getOrCreateWorkspaceCoreState } from "./workspace-store";
-import { scheduleWorkspacePostgresSync } from "./postgres-sync";
+import {
+  isLivePostgresMode,
+  scheduleWorkspacePostgresSync,
+} from "./postgres-sync";
 
 export { VOICE_INTERVIEW_PROMPTS, type VoiceInterviewPrompt };
 
@@ -296,14 +300,85 @@ export function markWebhookEventProcessed(
 function buildInitialVoiceAndTeamSeed(
   workspaceId: string
 ): VoiceAndTeamWorkspaceState {
+  const liveMode = isLivePostgresMode();
+  const ob = getExistingOnboardingState(workspaceId);
   const core = getOrCreateWorkspaceCoreState({
     workspaceId,
     ownerUserId: workspaceId,
-    fullName: "Arjun Mehta",
+    fullName: ob?.fullName ?? (liveMode ? "Founder" : "Arjun Mehta"),
   });
-  const founderName = core.brain.displayName || "Arjun Mehta";
-  const founderFirst = founderName.split(" ")[0] ?? "Arjun";
+  const founderName = core.brain.displayName || (liveMode ? "Founder" : "Arjun Mehta");
+  const founderFirst = founderName.split(" ")[0] ?? "Founder";
+  const founderInitials =
+    founderName
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase())
+      .join("")
+      .slice(0, 2) || "ME";
   const nowIso = new Date().toISOString();
+
+  if (liveMode) {
+    const ownerAvatar =
+      core.brain.avatarUrl && !core.brain.avatarUrl.includes("pravatar.cc")
+        ? core.brain.avatarUrl
+        : "";
+    const ownerLinkedin = core.brain.linkedinSlug
+      ? `https://linkedin.com/in/${core.brain.linkedinSlug}`
+      : "";
+
+    return {
+      workspaceId,
+      recordings: [],
+      callSchedule: {
+        workspaceId,
+        enabled: false,
+        phoneE164: "",
+        phoneVerified: false,
+        tcpaConsented: false,
+        localCallTime: "08:15",
+        activeDays: [1, 2, 3, 4, 5],
+        retryDelayMins: 30,
+        localPublishTime: "09:30",
+        publishMode: "auto",
+        autoVisual: true,
+        nextCallAtIso: null,
+        callAttemptsToday: 0,
+        callMinutesUsedThisMonth: 0,
+        callMinutesLimit: 10,
+        lastCallBanner: null,
+        consents: [],
+        verifications: [],
+        version: 1,
+        updatedAtIso: nowIso,
+      },
+      teamMembers: [
+        {
+          id: randomUUID(),
+          workspaceId,
+          fullName: founderName,
+          firstName: founderFirst,
+          roleTitle: "Owner",
+          angleLabel: "Personal angle",
+          email: "",
+          avatarUrl: ownerAvatar,
+          initials: founderInitials,
+          avatarBg: "#121210",
+          linkedinUrl: ownerLinkedin,
+          voiceNotes: "",
+          selected: true,
+        },
+      ],
+      activeCampaign: {
+        id: randomUUID(),
+        workspaceId,
+        masterUpdate: "",
+        campaignShareToken: "",
+        drafts: [],
+        createdAtIso: nowIso,
+      },
+    };
+  }
 
   const rec1Id = randomUUID();
   const rec2Id = randomUUID();

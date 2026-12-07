@@ -1,5 +1,8 @@
 import {
+  getExistingOnboardingState,
   getOrCreateWorkspaceCoreState,
+  getOrCreateWorkspaceInspirationState,
+  getOrCreateWorkspacePosts,
   getWorkspaceMonthlyUsageSummary,
 } from "@brandtopost/db";
 import { redirect } from "next/navigation";
@@ -24,17 +27,33 @@ async function AuthenticatedWorkspaceShell({
     ownerUserId: user.userId,
     fullName: user.fullName,
   });
+  const ob = getExistingOnboardingState(user.workspaceId);
+  const posts = getOrCreateWorkspacePosts(user.workspaceId);
+  const inspiration = getOrCreateWorkspaceInspirationState(user.workspaceId);
   const usage = getWorkspaceMonthlyUsageSummary(user.workspaceId);
+
+  const linkedinConnected = Boolean(
+    ob?.linkedinAccount?.externalAccountId || ws.linkedinConnected
+  );
+  const scheduledCount = posts.filter(
+    (p) => p.status === "scheduled" || p.status === "planned"
+  ).length;
+  const swipesCount = inspiration.posts.filter((p) => p.saved).length;
+  const safeAvatarUrl =
+    ws.brain.avatarUrl && !ws.brain.avatarUrl.includes("pravatar.cc")
+      ? ws.brain.avatarUrl
+      : "";
 
   return (
     <>
       <WorkspaceSidebar
         displayName={ws.brain.displayName}
         linkedinSlug={ws.brain.linkedinSlug}
-        avatarUrl={ws.brain.avatarUrl}
+        linkedinConnected={linkedinConnected}
+        avatarUrl={safeAvatarUrl}
         companyBrandEnabled={ws.brand.companyBrandEnabled}
-        swipesCount={ws.swipesCount}
-        scheduledCount={ws.scheduledCount}
+        swipesCount={swipesCount}
+        scheduledCount={scheduledCount}
         plan={usage.plan}
         visualsUsed={usage.visualsUsed}
         visualsLimit={usage.visualsLimit}
