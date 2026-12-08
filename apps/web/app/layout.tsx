@@ -24,9 +24,14 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "BrandToPost — Voice & Brand Signals to LinkedIn",
+  title: "BrandToPost — Turn 2-Minute Voice Notes into LinkedIn Posts",
   description:
-    "Turn 2-minute voice interviews, lived stories, and brand DNA into Native-grade LinkedIn posts and vector PDFs.",
+    "A voice-first LinkedIn workspace that learns your voice, stories, and brand context—turning raw spoken thoughts into publish-ready posts and editorial visuals.",
+  icons: {
+    icon: "/b2plogo-icon.png",
+    shortcut: "/b2plogo-icon.png",
+    apple: "/b2plogo.png",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -69,9 +69,16 @@ export default function LoginPage(props: {
       <header className="max-w-5xl w-full mx-auto flex items-center justify-between">
         <a
           href="/"
-          className="text-xs font-semibold tracking-[0.2em] uppercase text-ink"
+          className="flex items-center gap-2.5 text-xs font-semibold tracking-[0.2em] uppercase text-ink"
         >
-          BrandToPost
+          <img
+            src="/b2plogo.png"
+            alt="BrandToPost logo"
+            width={24}
+            height={24}
+            className="w-6 h-6 object-contain shrink-0"
+          />
+          <span>BrandToPost</span>
         </a>
         <span className="text-[11px] font-mono text-muted">
           LinkedIn Personal Brand OS
@@ -81,6 +88,13 @@ export default function LoginPage(props: {
       <main className="flex-1 flex items-center justify-center py-10">
         <div className="w-full max-w-md bg-white border border-rule rounded-2xl p-7 space-y-6">
           <div className="space-y-1.5 text-center">
+            <img
+              src="/b2plogo.png"
+              alt="BrandToPost"
+              width={44}
+              height={44}
+              className="w-11 h-11 mx-auto mb-3 object-contain"
+            />
             <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-cobalt">
               Welcome Back
             </span>

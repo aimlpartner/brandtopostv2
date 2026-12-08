@@ -348,6 +348,13 @@ export function OnboardingFlow({
       <header className="w-full border-b border-rule/80 bg-paper/95 sticky top-0 z-30">
         <div className="max-w-5xl mx-auto px-6 h-12 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
+            <img
+              src="/b2plogo.png"
+              alt="BrandToPost logo"
+              width={24}
+              height={24}
+              className="w-6 h-6 object-contain shrink-0"
+            />
             <span className="text-xs font-semibold tracking-[0.2em] uppercase text-ink">
               BrandToPost
             </span>

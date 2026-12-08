@@ -21,7 +21,7 @@
 }
 
 body {
-  background-color: #F7F6F2;
+  background-color: #FFFFFF;
   color: #121210;
   -webkit-font-smoothing: antialiased;
 }
@@ -200,6 +200,10 @@ body {
 }
 
 @layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]),
   a[href],
@@ -260,6 +264,21 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .landing-wave-bar,
+  .landing-card-swap,
+  .landing-photo-drift,
+  .landing-voice-float,
+  .landing-story-fill,
+  .auto-sim-bar {
+    animation: none !important;
+  }
+  .landing-ink-underline {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
+  }
   button:not(:disabled):active,
   [role="button"]:not([aria-disabled="true"]):active,
   input[type="submit"]:not(:disabled):active,
@@ -267,4 +286,154 @@ body {
   .nav-item:active {
     transform: none;
   }
+}
+
+.landing-warm-wash {
+  background: #FFFFFF;
+}
+
+@keyframes landingWave {
+  0%, 100% {
+    transform: scaleY(0.55);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scaleY(1.15);
+    opacity: 1;
+  }
+}
+
+.landing-wave-bar {
+  transform-origin: center;
+  animation: landingWave 1.25s ease-in-out infinite;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .reveal-base {
+    transition:
+      opacity 780ms cubic-bezier(0.22, 1, 0.36, 1),
+      transform 780ms cubic-bezier(0.22, 1, 0.36, 1),
+      clip-path 1200ms cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: opacity, transform;
+  }
+  .reveal-up:not(.reveal-visible) {
+    opacity: 0;
+    transform: translateY(26px);
+  }
+  .reveal-left:not(.reveal-visible) {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+  .reveal-right:not(.reveal-visible) {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  .reveal-scale:not(.reveal-visible) {
+    opacity: 0;
+    transform: translateY(18px) scale(0.975);
+  }
+  .reveal-unroll:not(.reveal-visible) {
+    opacity: 0.15;
+    clip-path: inset(0 100% 0 0);
+  }
+  .reveal-unroll.reveal-visible {
+    opacity: 1;
+    clip-path: inset(0 0% 0 0);
+  }
+}
+
+@keyframes inkUnderlineDraw {
+  from {
+    stroke-dashoffset: 240;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.landing-ink-underline {
+  stroke-dasharray: 240;
+  stroke-dashoffset: 240;
+  animation: inkUnderlineDraw 950ms cubic-bezier(0.22, 1, 0.36, 1) 280ms forwards;
+}
+
+@keyframes heroCardSwap {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.landing-card-swap {
+  animation: heroCardSwap 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes heroPhotoDrift {
+  0% {
+    transform: scale(1);
+  }
+  100% {
+    transform: scale(1.05);
+  }
+}
+
+.landing-photo-drift {
+  animation: heroPhotoDrift 6.5s ease-out forwards;
+}
+
+@keyframes voiceBubbleFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.landing-voice-float {
+  animation: voiceBubbleFloat 5.2s ease-in-out infinite;
+}
+
+@keyframes storyFill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.landing-story-fill {
+  transform-origin: left;
+  animation: storyFill 5.5s linear forwards;
+}
+
+.hero-stage-hover:hover .landing-story-fill {
+  animation-play-state: paused;
+}
+
+@keyframes autoSimFill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.auto-sim-bar {
+  transform-origin: left;
+  animation: autoSimFill var(--sim-duration, 4.8s) linear forwards;
+}
+
+.sim-pause-hover:hover .auto-sim-bar {
+  animation-play-state: paused;
 }
