@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { GEMINI_MODELS, getEnv } from "@brandtopost/config";
-import { UsPhoneE164Schema } from "@brandtopost/contracts";
+import { getUsPhoneValidationError } from "@brandtopost/contracts";
 import { classifyHttpStatus, ProviderError, withTimeoutAndRetry } from "./errors";
 import type {
   AsyncTranscriberPort,
@@ -21,31 +21,39 @@ function hmacSha256(key: string | Buffer, data: string): Buffer {
   return createHmac("sha256", key).update(data).digest();
 }
 
-export function signLiveKitRoomToken(input: {
+export interface LiveKitServerTokenInput {
   apiKey: string;
   apiSecret: string;
-  roomName: string;
-  identity: string;
-  metadataJson: string;
+  identity?: string;
+  roomName?: string;
   ttlSec?: number;
-}): string {
+  video?: Record<string, unknown>;
+  sip?: { admin?: boolean; call?: boolean };
+  agent?: boolean;
+  metadataJson?: string;
+}
+
+export function signLiveKitServerToken(input: LiveKitServerTokenInput): string {
   const nowSec = Math.floor(Date.now() / 1000);
-  const ttlSec = input.ttlSec ?? 900;
+  const ttlSec = input.ttlSec ?? 300;
   const header = { alg: "HS256", typ: "JWT" };
-  const payload = {
+  const payload: Record<string, unknown> = {
     iss: input.apiKey,
-    sub: input.identity,
+    sub: input.identity ?? "btp_server",
     nbf: nowSec - 5,
     exp: nowSec + ttlSec,
     jti: randomUUID(),
-    metadata: input.metadataJson,
-    video: {
-      roomJoin: true,
-      room: input.roomName,
-      canPublish: true,
-      canSubscribe: true,
-      canPublishData: true,
-    },
+    ...(input.metadataJson !== undefined ? { metadata: input.metadataJson } : {}),
+    ...(input.video
+      ? {
+          video: {
+            ...(input.roomName ? { room: input.roomName } : {}),
+            ...input.video,
+          },
+        }
+      : {}),
+    ...(input.sip ? { sip: input.sip } : {}),
+    ...(input.agent !== undefined ? { agent: input.agent } : {}),
   };
 
   const encodedHeader = base64UrlEncode(JSON.stringify(header));
@@ -57,11 +65,225 @@ export function signLiveKitRoomToken(input: {
   return `${signingInput}.${sig}`;
 }
 
+export function signLiveKitRoomToken(input: {
+  apiKey: string;
+  apiSecret: string;
+  roomName: string;
+  identity: string;
+  metadataJson: string;
+  ttlSec?: number;
+}): string {
+  return signLiveKitServerToken({
+    apiKey: input.apiKey,
+    apiSecret: input.apiSecret,
+    identity: input.identity,
+    roomName: input.roomName,
+    metadataJson: input.metadataJson,
+    ttlSec: input.ttlSec ?? 900,
+    video: {
+      roomJoin: true,
+      room: input.roomName,
+      canPublish: true,
+      canSubscribe: true,
+      canPublishData: true,
+    },
+  });
+}
+
 function toHttpLiveKitHost(wsOrHttpUrl: string): string {
   return wsOrHttpUrl
     .replace(/^wss:\/\//i, "https://")
     .replace(/^ws:\/\//i, "http://")
     .replace(/\/$/, "");
+}
+
+const PLACEHOLDER_TRUNK_REGEX =
+  /placeholder|changeme|replace|your[_-]?trunk|xxx|dummy|fake|demo|test/i;
+const VALID_TRUNK_ID_REGEX = /^ST_[A-Za-z0-9_-]{6,}$/;
+
+export function isPlaceholderLiveKitSipTrunkId(
+  raw: string | undefined
+): boolean {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return true;
+  if (PLACEHOLDER_TRUNK_REGEX.test(trimmed)) return true;
+  return !VALID_TRUNK_ID_REGEX.test(trimmed);
+}
+
+export interface LiveKitSipConfigStatus {
+  configured: boolean;
+  issueCode?:
+    | "CREDENTIALS_MISSING"
+    | "TRUNK_MISSING"
+    | "TRUNK_PLACEHOLDER"
+    | "TRUNK_INVALID_FORMAT";
+  message?: string;
+  agentNameConfigured: boolean;
+}
+
+export function getLiveKitSipConfigStatus(): LiveKitSipConfigStatus {
+  const env = getEnv();
+  const wsUrl = (env.LIVEKIT_URL ?? "").trim();
+  const apiKey = (env.LIVEKIT_API_KEY ?? "").trim();
+  const apiSecret = (env.LIVEKIT_API_SECRET ?? "").trim();
+  const trunkId = (env.LIVEKIT_US_SIP_TRUNK_ID ?? "").trim();
+  const agentNameConfigured = Boolean((env.LIVEKIT_AGENT_NAME ?? "").trim());
+
+  if (!wsUrl || !apiKey || !apiSecret) {
+    return {
+      configured: false,
+      issueCode: "CREDENTIALS_MISSING",
+      message:
+        "LiveKit URL, API key, or API secret is missing. Configure LiveKit Cloud credentials to place calls.",
+      agentNameConfigured,
+    };
+  }
+
+  if (!trunkId) {
+    return {
+      configured: false,
+      issueCode: "TRUNK_MISSING",
+      message:
+        "LIVEKIT_US_SIP_TRUNK_ID is missing. Create a US outbound SIP trunk in LiveKit Cloud and set LIVEKIT_US_SIP_TRUNK_ID=ST_... in your environment variables.",
+      agentNameConfigured,
+    };
+  }
+
+  if (PLACEHOLDER_TRUNK_REGEX.test(trunkId)) {
+    return {
+      configured: false,
+      issueCode: "TRUNK_PLACEHOLDER",
+      message:
+        "LiveKit outbound US SIP trunk is still set to a placeholder. Create an outbound SIP trunk in LiveKit Cloud (connected to Twilio, Telnyx, or Plivo) and set LIVEKIT_US_SIP_TRUNK_ID=ST_... in your environment variables.",
+      agentNameConfigured,
+    };
+  }
+
+  if (!VALID_TRUNK_ID_REGEX.test(trunkId)) {
+    return {
+      configured: false,
+      issueCode: "TRUNK_INVALID_FORMAT",
+      message:
+        "LIVEKIT_US_SIP_TRUNK_ID must be a valid LiveKit outbound trunk ID starting with ST_.",
+      agentNameConfigured,
+    };
+  }
+
+  return {
+    configured: true,
+    agentNameConfigured,
+  };
+}
+
+function parseLiveKitTwirpError(status: number, rawBody: string): ProviderError {
+  let twirpCode = "";
+  let twirpMsg = "";
+  let sipStatusCode: string | number | undefined;
+  let sipStatusText = "";
+
+  try {
+    const parsed = JSON.parse(rawBody) as {
+      code?: unknown;
+      msg?: unknown;
+      meta?: Record<string, unknown>;
+    };
+    if (typeof parsed.code === "string") {
+      twirpCode = parsed.code.trim().toLowerCase();
+    }
+    if (typeof parsed.msg === "string") {
+      twirpMsg = parsed.msg.trim();
+    }
+    if (parsed.meta && typeof parsed.meta === "object") {
+      const codeVal = parsed.meta.sip_status_code;
+      if (typeof codeVal === "number" || typeof codeVal === "string") {
+        sipStatusCode = codeVal;
+      }
+      if (typeof parsed.meta.sip_status === "string") {
+        sipStatusText = parsed.meta.sip_status.trim();
+      }
+    }
+  } catch {
+    const cleanText = rawBody.replace(/\s+/g, " ").trim().slice(0, 180);
+    if (cleanText && !cleanText.startsWith("<")) {
+      twirpMsg = cleanText;
+    }
+  }
+
+  const sipDetail =
+    sipStatusCode !== undefined
+      ? ` (SIP ${sipStatusCode}${sipStatusText ? ` ${sipStatusText}` : ""})`
+      : sipStatusText
+        ? ` (${sipStatusText})`
+        : "";
+  const combinedDetail = twirpMsg
+    ? `${twirpMsg}${sipDetail}`
+    : `HTTP ${status}${sipDetail}`;
+
+  if (
+    status === 401 ||
+    status === 403 ||
+    twirpCode === "unauthenticated" ||
+    twirpCode === "permission_denied"
+  ) {
+    return new ProviderError({
+      category: "USER_ACTION_REQUIRED",
+      code: "LIVEKIT_SIP_AUTH_FAILED",
+      message: `LiveKit SIP authorization failed: ${combinedDetail}`,
+      retryable: false,
+    });
+  }
+
+  if (status === 404 || twirpCode === "not_found") {
+    return new ProviderError({
+      category: "USER_ACTION_REQUIRED",
+      code: "LIVEKIT_SIP_TRUNK_NOT_FOUND",
+      message: `LiveKit outbound SIP trunk was not found (${combinedDetail}). Verify LIVEKIT_US_SIP_TRUNK_ID in LiveKit Cloud.`,
+      retryable: false,
+    });
+  }
+
+  if (status === 429 || twirpCode === "resource_exhausted") {
+    return new ProviderError({
+      category: "QUOTA",
+      code: "LIVEKIT_SIP_RATE_LIMITED",
+      message: `LiveKit SIP rate limit exceeded: ${combinedDetail}`,
+      retryable: true,
+      retryAfterMs: 2000,
+    });
+  }
+
+  if (
+    status === 400 ||
+    status === 409 ||
+    status === 412 ||
+    status === 422 ||
+    twirpCode === "invalid_argument" ||
+    twirpCode === "failed_precondition" ||
+    sipStatusCode !== undefined
+  ) {
+    return new ProviderError({
+      category: "USER_ACTION_REQUIRED",
+      code: "LIVEKIT_SIP_CALL_REJECTED",
+      message: `LiveKit SIP rejected call: ${combinedDetail}`,
+      retryable: false,
+    });
+  }
+
+  if (status >= 500 || status === 408) {
+    return new ProviderError({
+      category: "TRANSIENT",
+      code: `LIVEKIT_SIP_UPSTREAM_${status}`,
+      message: `LiveKit SIP temporary failure: ${combinedDetail}`,
+      retryable: true,
+    });
+  }
+
+  return new ProviderError({
+    category: "PERMANENT",
+    code: `LIVEKIT_SIP_BAD_REQUEST_${status}`,
+    message: `LiveKit SIP error: ${combinedDetail}`,
+    retryable: false,
+  });
 }
 
 export class LiveKitVoiceAgentAdapter implements VoiceAgentPort {
@@ -72,6 +294,8 @@ export class LiveKitVoiceAgentAdapter implements VoiceAgentPort {
       apiKey: env.LIVEKIT_API_KEY ?? "",
       apiSecret: env.LIVEKIT_API_SECRET ?? "",
       sipTrunkId: env.LIVEKIT_US_SIP_TRUNK_ID ?? "",
+      agentName: (env.LIVEKIT_AGENT_NAME ?? "").trim(),
+      appUrl: env.NEXT_PUBLIC_APP_URL,
     };
   }
 
@@ -119,64 +343,152 @@ export class LiveKitVoiceAgentAdapter implements VoiceAgentPort {
       phoneE164: string;
       callAttemptId: string;
       contextSummary: string;
+      workspaceId?: string;
+      founderName?: string;
+      mode?: "daily_phone_call" | "phone_verification";
+      verificationCode?: string;
     },
     idempotencyKey: string
   ) {
-    const phoneCheck = UsPhoneE164Schema.safeParse(input.phoneE164);
-    if (!phoneCheck.success) {
+    const phoneErr = getUsPhoneValidationError(input.phoneE164);
+    if (phoneErr) {
       throw new ProviderError({
-        category: "PERMANENT",
+        category: "USER_ACTION_REQUIRED",
         code: "NON_US_PHONE_BLOCKED",
-        message: "Outbound AI calls are restricted to US +1 E.164 numbers",
+        message: phoneErr,
+        retryable: false,
+      });
+    }
+
+    const sipStatus = getLiveKitSipConfigStatus();
+    if (!sipStatus.configured) {
+      throw new ProviderError({
+        category: "USER_ACTION_REQUIRED",
+        code: "LIVEKIT_SIP_TRUNK_NOT_CONFIGURED",
+        message:
+          sipStatus.message ??
+          "LiveKit outbound US SIP trunk is not configured.",
         retryable: false,
       });
     }
 
     const creds = this.credentials;
     const roomName = `btp_sip_${input.callAttemptId}`;
-    const adminJwt = signLiveKitRoomToken({
-      apiKey: creds.apiKey,
-      apiSecret: creds.apiSecret,
+    const roomMetadata = JSON.stringify({
+      mode: input.mode ?? "daily_phone_call",
+      workspaceId: input.workspaceId ?? "",
+      sessionId: input.callAttemptId,
+      callAttemptId: input.callAttemptId,
       roomName,
-      identity: "btp_sip_dispatcher",
-      metadataJson: JSON.stringify({
-        callAttemptId: input.callAttemptId,
-        model: GEMINI_MODELS.liveVoice,
-        contextSummary: input.contextSummary,
-      }),
-      ttlSec: 300,
+      phoneE164: input.phoneE164,
+      founderName: input.founderName ?? "Founder",
+      ...(input.verificationCode
+        ? { verificationCode: input.verificationCode }
+        : {}),
+      model: GEMINI_MODELS.liveVoice,
+      contextSummary: input.contextSummary,
+      webhookUrl: `${creds.appUrl.replace(/\/$/, "")}/api/webhooks/livekit`,
     });
 
     return withTimeoutAndRetry(
       async (signal) => {
         const host = toHttpLiveKitHost(creds.wsUrl);
+
+        // Best-effort room pre-creation so agent workers can read room metadata immediately
+        try {
+          const roomJwt = signLiveKitServerToken({
+            apiKey: creds.apiKey,
+            apiSecret: creds.apiSecret,
+            identity: "btp_room_creator",
+            roomName,
+            ttlSec: 120,
+            video: { roomCreate: true, roomAdmin: true, room: roomName },
+          });
+          await fetch(`${host}/twirp/livekit.RoomService/CreateRoom`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${roomJwt}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              name: roomName,
+              empty_timeout: 120,
+              max_participants: 4,
+              metadata: roomMetadata,
+            }),
+            signal,
+          });
+        } catch {
+          // Non-fatal: CreateSIPParticipant creates the room automatically if needed
+        }
+
+        if (creds.agentName) {
+          const dispatchJwt = signLiveKitServerToken({
+            apiKey: creds.apiKey,
+            apiSecret: creds.apiSecret,
+            identity: "btp_agent_dispatcher",
+            roomName,
+            ttlSec: 120,
+            video: { roomAdmin: true, room: roomName },
+          });
+          const dispatchRes = await fetch(
+            `${host}/twirp/livekit.AgentDispatchService/CreateDispatch`,
+            {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${dispatchJwt}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                room: roomName,
+                agent_name: creds.agentName,
+                metadata: roomMetadata,
+              }),
+              signal,
+            }
+          );
+          if (!dispatchRes.ok) {
+            const errText = await dispatchRes.text().catch(() => "");
+            throw parseLiveKitTwirpError(dispatchRes.status, errText);
+          }
+        }
+
+        const sipCallJwt = signLiveKitServerToken({
+          apiKey: creds.apiKey,
+          apiSecret: creds.apiSecret,
+          identity: "btp_sip_dispatcher",
+          roomName,
+          ttlSec: 300,
+          video: { roomJoin: true, roomAdmin: true, room: roomName },
+          sip: { call: true },
+        });
+
         const res = await fetch(
           `${host}/twirp/livekit.SIP/CreateSIPParticipant`,
           {
             method: "POST",
             headers: {
-              Authorization: `Bearer ${adminJwt}`,
+              Authorization: `Bearer ${sipCallJwt}`,
               "Content-Type": "application/json",
               "Idempotency-Key": idempotencyKey,
             },
             body: JSON.stringify({
-              sip_trunk_id: creds.sipTrunkId,
+              sip_trunk_id: creds.sipTrunkId.trim(),
               sip_call_to: input.phoneE164,
               room_name: roomName,
               participant_identity: `phone_${input.callAttemptId.slice(0, 8)}`,
               participant_name: "Founder US Phone",
-              participant_metadata: JSON.stringify({
-                callAttemptId: input.callAttemptId,
-                model: GEMINI_MODELS.liveVoice,
-                contextSummary: input.contextSummary,
-              }),
+              participant_metadata: roomMetadata,
+              play_dialtone: false,
+              krisp_enabled: true,
             }),
             signal,
           }
         );
 
         if (!res.ok) {
-          throw classifyHttpStatus(res.status, "livekit_sip");
+          const errText = await res.text().catch(() => "");
+          throw parseLiveKitTwirpError(res.status, errText);
         }
 
         const json = (await res.json()) as {
@@ -196,14 +508,19 @@ export class LiveKitVoiceAgentAdapter implements VoiceAgentPort {
       },
       {
         operationName: "livekit_dispatch_us_sip_call",
-        timeoutMs: 10_000,
+        timeoutMs: 15_000,
         maxRetries: 1,
       }
     );
   }
 
   async dispatchVerificationCall(
-    input: { phoneE164: string; code: string },
+    input: {
+      phoneE164: string;
+      code: string;
+      workspaceId?: string;
+      founderName?: string;
+    },
     idempotencyKey: string
   ) {
     const attemptSeed = sha256Hex(`verify:${idempotencyKey}`);
@@ -212,6 +529,10 @@ export class LiveKitVoiceAgentAdapter implements VoiceAgentPort {
       {
         phoneE164: input.phoneE164,
         callAttemptId: syntheticUuid,
+        workspaceId: input.workspaceId,
+        founderName: input.founderName,
+        mode: "phone_verification",
+        verificationCode: input.code,
         contextSummary: `10-second BrandToPost US phone verification code: ${input.code}`,
       },
       idempotencyKey

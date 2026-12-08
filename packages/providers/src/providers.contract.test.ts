@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { resetEnvCache } from "@brandtopost/config";
 import {
   PlateSaliencyDtoSchema,
   PostDraftJsonSchema,
@@ -12,7 +13,10 @@ import {
   FakeBillingAdapter,
   FakeSocialPublisherAdapter,
   InngestLiveJobQueueAdapter,
+  isPlaceholderLiveKitSipTrunkId,
+  LiveKitVoiceAgentAdapter,
   ProviderError,
+  signLiveKitServerToken,
   verifyStripeWebhookSignatureHeader,
   withTimeoutAndRetry,
 } from "./index";
@@ -369,5 +373,123 @@ describe("@brandtopost/providers contract suite (PROVIDERS_MODE=fake)", () => {
     });
     expect(inlineRes.runId).toMatch(/^live_inline_/);
     expect(inlineRan).toBe(true);
+  });
+
+  it("signs LiveKit SIP server JWTs, rejects placeholder trunks, and parses Twirp errors", async () => {
+    const token = signLiveKitServerToken({
+      apiKey: "API_TEST_KEY",
+      apiSecret: "SECRET_TEST_VALUE",
+      identity: "btp_sip_dispatcher",
+      roomName: "btp_sip_room_1",
+      video: { roomJoin: true, roomAdmin: true, room: "btp_sip_room_1" },
+      sip: { call: true },
+    });
+    const payload = JSON.parse(
+      Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")
+    ) as { sip?: { call?: boolean }; video?: { roomJoin?: boolean } };
+    expect(payload.sip?.call).toBe(true);
+    expect(payload.video?.roomJoin).toBe(true);
+
+    expect(isPlaceholderLiveKitSipTrunkId("")).toBe(true);
+    expect(isPlaceholderLiveKitSipTrunkId("ST_placeholder")).toBe(true);
+    expect(isPlaceholderLiveKitSipTrunkId("ST_test_123456")).toBe(true);
+    expect(isPlaceholderLiveKitSipTrunkId("invalid_trunk")).toBe(true);
+    expect(isPlaceholderLiveKitSipTrunkId("ST_aBcD123456")).toBe(false);
+
+    const prevUrl = process.env.LIVEKIT_URL;
+    const prevKey = process.env.LIVEKIT_API_KEY;
+    const prevSecret = process.env.LIVEKIT_API_SECRET;
+    const prevTrunk = process.env.LIVEKIT_US_SIP_TRUNK_ID;
+    const prevAgent = process.env.LIVEKIT_AGENT_NAME;
+    const prevFetch = globalThis.fetch;
+
+    try {
+      process.env.LIVEKIT_URL = "wss://example.livekit.cloud";
+      process.env.LIVEKIT_API_KEY = "API_TEST_KEY";
+      process.env.LIVEKIT_API_SECRET = "SECRET_TEST_VALUE";
+      process.env.LIVEKIT_US_SIP_TRUNK_ID = "ST_placeholder";
+      delete process.env.LIVEKIT_AGENT_NAME;
+      resetEnvCache();
+
+      const adapter = new LiveKitVoiceAgentAdapter();
+      let fetchCalled = false;
+      globalThis.fetch = (async () => {
+        fetchCalled = true;
+        throw new Error("should not call network for placeholder trunk");
+      }) as typeof fetch;
+
+      await expect(
+        adapter.dispatchOutboundUsCall(
+          {
+            phoneE164: "+14158904321",
+            callAttemptId: "00000000-0000-4000-a000-000000000001",
+            contextSummary: "Test SIP call",
+          },
+          "idem_placeholder_check"
+        )
+      ).rejects.toMatchObject({
+        code: "LIVEKIT_SIP_TRUNK_NOT_CONFIGURED",
+        category: "USER_ACTION_REQUIRED",
+      });
+      expect(fetchCalled).toBe(false);
+
+      process.env.LIVEKIT_US_SIP_TRUNK_ID = "ST_validTrunk999";
+      resetEnvCache();
+
+      const calls: Array<{ url: string; auth: string }> = [];
+      globalThis.fetch = (async (input, init) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        calls.push({ url, auth: headers.get("Authorization") ?? "" });
+        if (url.endsWith("/twirp/livekit.RoomService/CreateRoom")) {
+          return new Response(JSON.stringify({ name: "btp_sip_room" }), {
+            status: 200,
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            code: "not_found",
+            msg: "outbound trunk not found",
+            meta: { sip_status_code: 404, sip_status: "Not Found" },
+          }),
+          { status: 404 }
+        );
+      }) as typeof fetch;
+
+      await expect(
+        adapter.dispatchOutboundUsCall(
+          {
+            phoneE164: "+14158904321",
+            callAttemptId: "00000000-0000-4000-a000-000000000002",
+            contextSummary: "Test SIP call",
+          },
+          "idem_twirp_err_check"
+        )
+      ).rejects.toMatchObject({
+        code: "LIVEKIT_SIP_TRUNK_NOT_FOUND",
+        category: "USER_ACTION_REQUIRED",
+      });
+
+      const sipCall = calls.find((c) => c.url.includes("CreateSIPParticipant"));
+      expect(sipCall).toBeDefined();
+      const sipJwt = sipCall!.auth.replace(/^Bearer\s+/, "");
+      const sipClaims = JSON.parse(
+        Buffer.from(sipJwt.split(".")[1]!, "base64url").toString("utf8")
+      ) as { sip?: { call?: boolean } };
+      expect(sipClaims.sip?.call).toBe(true);
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevUrl === undefined) delete process.env.LIVEKIT_URL;
+      else process.env.LIVEKIT_URL = prevUrl;
+      if (prevKey === undefined) delete process.env.LIVEKIT_API_KEY;
+      else process.env.LIVEKIT_API_KEY = prevKey;
+      if (prevSecret === undefined) delete process.env.LIVEKIT_API_SECRET;
+      else process.env.LIVEKIT_API_SECRET = prevSecret;
+      if (prevTrunk === undefined) delete process.env.LIVEKIT_US_SIP_TRUNK_ID;
+      else process.env.LIVEKIT_US_SIP_TRUNK_ID = prevTrunk;
+      if (prevAgent === undefined) delete process.env.LIVEKIT_AGENT_NAME;
+      else process.env.LIVEKIT_AGENT_NAME = prevAgent;
+      resetEnvCache();
+    }
   });
 });

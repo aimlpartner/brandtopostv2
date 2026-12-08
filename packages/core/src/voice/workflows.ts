@@ -2,8 +2,8 @@ import { randomInt, randomUUID } from "node:crypto";
 import { assembleSixLayerCaption } from "@brandtopost/ai";
 import { getEnv, PLAN_QUOTAS, R2_KEYS } from "@brandtopost/config";
 import {
+  getUsPhoneValidationError,
   TASK_IDS,
-  UsPhoneE164Schema,
   type DailyCallPublishMode,
   type LiveKitWebhookPayload,
   type PublicCallPreviewAction,
@@ -37,6 +37,7 @@ import { createLogger, getCorrelationId } from "@brandtopost/observability";
 import {
   broadcastWorkspaceRealtimeEvent,
   getProviders,
+  ProviderError,
 } from "@brandtopost/providers";
 import { evaluateCallMinutesQuotaForWorkspace } from "../billing/workflows";
 import { evaluateUsCallDispatchPolicy } from "../policies/call-policy";
@@ -64,13 +65,26 @@ export function formatDurationLabel(durationSec: number): string {
   return `${mins}m ${String(secs).padStart(2, "0")}s`;
 }
 
-export function normalizeUsPhoneToE164(rawInput: string): string | null {
+export type UsPhoneValidationResult =
+  | { ok: true; phoneE164: string }
+  | { ok: false; error: string };
+
+export function validateUsPhoneInput(rawInput: string): UsPhoneValidationResult {
   const trimmed = rawInput.trim();
-  if (!trimmed) return null;
+  if (!trimmed) {
+    return {
+      ok: false,
+      error: "Enter a 10-digit US (+1) phone number (e.g. (415) 890-4321).",
+    };
+  }
 
   // Reject explicit non-US international country codes immediately
   if (trimmed.startsWith("+") && !trimmed.startsWith("+1")) {
-    return null;
+    return {
+      ok: false,
+      error:
+        "BrandToPost supports strictly US (+1) phone numbers right now (e.g. (415) 890-4321).",
+    };
   }
 
   const digits = trimmed.replace(/\D/g, "");
@@ -81,8 +95,25 @@ export function normalizeUsPhoneToE164(rawInput: string): string | null {
     candidate = `+${digits}`;
   }
 
-  if (!candidate) return null;
-  return UsPhoneE164Schema.safeParse(candidate).success ? candidate : null;
+  if (!candidate) {
+    return {
+      ok: false,
+      error:
+        "Enter a valid 10-digit US (+1) phone number (e.g. (415) 890-4321).",
+    };
+  }
+
+  const validationErr = getUsPhoneValidationError(candidate);
+  if (validationErr) {
+    return { ok: false, error: validationErr };
+  }
+
+  return { ok: true, phoneE164: candidate };
+}
+
+export function normalizeUsPhoneToE164(rawInput: string): string | null {
+  const res = validateUsPhoneInput(rawInput);
+  return res.ok ? res.phoneE164 : null;
 }
 
 export function formatUsPhoneNational(phoneE164: string): string {
@@ -175,12 +206,15 @@ export async function runVoiceVerifyPhoneJobWorkflow(input: {
   phoneE164: string;
   code: string;
   idempotencyKey: string;
+  founderName?: string;
 }): Promise<{ dispatched: boolean; livekitCallId: string }> {
   const providers = getProviders();
   const res = await providers.voiceAgent.dispatchVerificationCall(
     {
       phoneE164: input.phoneE164,
       code: input.code,
+      workspaceId: input.workspaceId,
+      founderName: input.founderName,
     },
     input.idempotencyKey
   );
@@ -197,19 +231,26 @@ export async function startPhoneVerificationCallWorkflow(input: {
 }): Promise<{
   ok: boolean;
   error?: string;
+  errorCode?: string;
   phoneE164?: string;
   verificationId?: string;
+  livekitCallId?: string;
   devPreviewCode?: string;
 }> {
-  const normalized = normalizeUsPhoneToE164(input.rawPhone);
-  if (!normalized) {
+  const validated = validateUsPhoneInput(input.rawPhone);
+  if (!validated.ok) {
     return {
       ok: false,
-      error:
-        "Phase 1 supports US +1 numbers only (e.g. (415) 890-4321 or +14158904321).",
+      error: validated.error,
     };
   }
+  const normalized = validated.phoneE164;
 
+  const core = getOrCreateWorkspaceCoreState({
+    workspaceId: input.workspaceId,
+    ownerUserId: input.workspaceId,
+    fullName: "Founder",
+  });
   const providers = getProviders();
   const code = String(randomInt(1000, 9999));
   const codeHash = hashSecretToken(code);
@@ -232,6 +273,42 @@ export async function startPhoneVerificationCallWorkflow(input: {
   });
 
   const idempotencyKey = `verify:${input.workspaceId}:${verificationId}`;
+
+  if (providers.mode === "live") {
+    try {
+      const res = await runVoiceVerifyPhoneJobWorkflow({
+        workspaceId: input.workspaceId,
+        verificationId,
+        phoneE164: normalized,
+        code,
+        idempotencyKey,
+        founderName: core.brain.displayName,
+      });
+      return {
+        ok: true,
+        phoneE164: normalized,
+        verificationId,
+        livekitCallId: res.livekitCallId,
+      };
+    } catch (err) {
+      updateVoiceAndTeamState(input.workspaceId, (draft) => {
+        draft.callSchedule.verifications =
+          draft.callSchedule.verifications.filter(
+            (v) => v.id !== verificationId
+          );
+        draft.callSchedule.updatedAtIso = new Date().toISOString();
+      });
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : "Could not place verification call via LiveKit SIP.",
+        errorCode: err instanceof ProviderError ? err.code : undefined,
+      };
+    }
+  }
+
   await providers.jobQueue.enqueue(
     TASK_IDS.voiceVerifyPhone,
     {
@@ -249,7 +326,7 @@ export async function startPhoneVerificationCallWorkflow(input: {
     ok: true,
     phoneE164: normalized,
     verificationId,
-    devPreviewCode: providers.mode === "fake" ? code : undefined,
+    devPreviewCode: code,
   };
 }
 
@@ -336,14 +413,15 @@ export function saveDailyCallScheduleWorkflow(input: {
     fullName: "Arjun Mehta",
   });
 
-  const normalizedPhone = normalizeUsPhoneToE164(input.rawPhone);
-  if (!normalizedPhone) {
+  const phoneValidation = validateUsPhoneInput(input.rawPhone);
+  if (!phoneValidation.ok) {
     return {
       ok: false,
-      error: "Enter a valid US +1 phone number (e.g. (415) 890-4321).",
+      error: phoneValidation.error,
       state: current,
     };
   }
+  const normalizedPhone = phoneValidation.phoneE164;
 
   const callHour = Number.parseInt(input.localCallTime.split(":")[0] ?? "8", 10);
   if (callHour < 8 || callHour >= 21) {
@@ -516,6 +594,9 @@ export async function runVoiceDispatchCallWorkflow(input: {
     {
       phoneE164: input.phoneE164,
       callAttemptId: input.callAttemptId,
+      workspaceId: input.workspaceId,
+      founderName: core.brain.displayName,
+      mode: "daily_phone_call",
       contextSummary: `2-minute founder LinkedIn interview for ${core.brain.displayName}`,
     },
     input.idempotencyKey
@@ -525,6 +606,137 @@ export async function runVoiceDispatchCallWorkflow(input: {
     dispatched: true,
     livekitCallId: res.livekitCallId,
   };
+}
+
+export async function startLiveTestCallWorkflow(input: {
+  workspaceId: string;
+  nowUtc?: Date;
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  recordingId?: string;
+  livekitCallId?: string;
+}> {
+  const state = getOrCreateVoiceAndTeamState(input.workspaceId);
+  const core = getOrCreateWorkspaceCoreState({
+    workspaceId: input.workspaceId,
+    ownerUserId: input.workspaceId,
+    fullName: "Founder",
+  });
+  const sched = state.callSchedule;
+  const nowUtc = input.nowUtc ?? new Date();
+
+  if (!sched.phoneVerified) {
+    return {
+      ok: false,
+      error:
+        "Verify your +1 US phone number first via the 10-second verification call.",
+    };
+  }
+
+  const phoneCheck = validateUsPhoneInput(sched.phoneE164);
+  if (!phoneCheck.ok) {
+    return {
+      ok: false,
+      error: phoneCheck.error,
+    };
+  }
+
+  if (!sched.tcpaConsented) {
+    return {
+      ok: false,
+      error: "Check the TCPA automated AI call consent box first.",
+    };
+  }
+
+  const ledgerCallQuota = evaluateCallMinutesQuotaForWorkspace(
+    input.workspaceId,
+    nowUtc
+  );
+  const quotaLimit =
+    sched.callMinutesLimit || PLAN_QUOTAS.pro.monthlyCallMinutesLimit;
+  if (
+    !ledgerCallQuota.allowed ||
+    sched.callMinutesUsedThisMonth >= quotaLimit
+  ) {
+    return {
+      ok: false,
+      error: "Monthly AI call minutes quota reached. Upgrade to continue.",
+    };
+  }
+
+  const sessionId = randomUUID();
+  const formattedPhone = formatUsPhoneNational(phoneCheck.phoneE164);
+  const speaker = core.brain.displayName.split(" ")[0] || "Founder";
+
+  updateVoiceAndTeamState(input.workspaceId, (draft) => {
+    draft.recordings.unshift({
+      id: sessionId,
+      workspaceId: input.workspaceId,
+      mode: "daily_phone_call",
+      title: `Test call · ${formattedPhone}`,
+      speaker,
+      source: "Test call · LiveKit SIP",
+      prompts: [],
+      durationSec: 0,
+      durationLabel: "0s",
+      status: "in_progress",
+      dailyCallStatus: "dialing",
+      callAttemptNum: 1,
+      audioR2Key: null,
+      transcript: "",
+      angles: [],
+      linkedPostId: null,
+      previewCancelUrl: null,
+      createdAtIso: nowUtc.toISOString(),
+    });
+    draft.callSchedule.updatedAtIso = nowUtc.toISOString();
+  });
+
+  try {
+    const providers = getProviders();
+    const res = await providers.voiceAgent.dispatchOutboundUsCall(
+      {
+        phoneE164: phoneCheck.phoneE164,
+        callAttemptId: sessionId,
+        workspaceId: input.workspaceId,
+        founderName: core.brain.displayName,
+        mode: "daily_phone_call",
+        contextSummary: `2-minute founder LinkedIn test interview for ${core.brain.displayName}`,
+      },
+      `test-call:${input.workspaceId}:${sessionId}`
+    );
+
+    updateVoiceAndTeamState(input.workspaceId, (draft) => {
+      draft.callSchedule.callAttemptsToday += 1;
+      draft.callSchedule.lastCallBanner = `Dialing ${formattedPhone} via LiveKit SIP (call ${res.livekitCallId.slice(0, 14)}) — answer your phone to start the 2-minute interview.`;
+      draft.callSchedule.updatedAtIso = new Date().toISOString();
+    });
+
+    return {
+      ok: true,
+      recordingId: sessionId,
+      livekitCallId: res.livekitCallId,
+    };
+  } catch (err) {
+    updateVoiceAndTeamState(input.workspaceId, (draft) => {
+      const target = draft.recordings.find((r) => r.id === sessionId);
+      if (target) {
+        target.status = "failed";
+        target.dailyCallStatus = "failed";
+      }
+      draft.callSchedule.lastCallBanner = null;
+      draft.callSchedule.updatedAtIso = new Date().toISOString();
+    });
+
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Unable to place LiveKit SIP test call.",
+    };
+  }
 }
 
 export async function runDailyCallDispatcherCronWorkflow(input?: {

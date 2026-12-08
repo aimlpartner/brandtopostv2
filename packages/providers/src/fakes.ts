@@ -958,6 +958,10 @@ export class FakeVoiceAgentAdapter implements VoiceAgentPort {
       phoneE164: string;
       callAttemptId: string;
       contextSummary: string;
+      workspaceId?: string;
+      founderName?: string;
+      mode?: "daily_phone_call" | "phone_verification";
+      verificationCode?: string;
     },
     idempotencyKey: string
   ) {
@@ -982,7 +986,12 @@ export class FakeVoiceAgentAdapter implements VoiceAgentPort {
   }
 
   async dispatchVerificationCall(
-    input: { phoneE164: string; code: string },
+    input: {
+      phoneE164: string;
+      code: string;
+      workspaceId?: string;
+      founderName?: string;
+    },
     idempotencyKey: string
   ) {
     return this.dispatchOutboundUsCall(

@@ -21,12 +21,52 @@ export const HexColorSchema = z
   .string()
   .regex(/^#[0-9A-Fa-f]{6}$/, "Must be a 6-digit hex color (e.g. #134E8E)");
 
-export const UsPhoneE164Schema = z
-  .string()
-  .regex(
-    /^\+1[2-9]\d{9}$/,
-    "Phase 1 strictly supports US +1 E.164 phone numbers (+1XXXXXXXXXX)"
-  );
+export const RESERVED_US_AREA_CODES: ReadonlySet<string> = new Set([
+  "211",
+  "311",
+  "411",
+  "511",
+  "611",
+  "711",
+  "811",
+  "911",
+  "555",
+  "950",
+  "988",
+]);
+
+export function getUsPhoneValidationError(phoneE164: string): string | null {
+  if (!/^\+1\d{10}$/.test(phoneE164)) {
+    return "Strictly US (+1) E.164 phone numbers are supported (e.g. +14158904321).";
+  }
+
+  const areaCode = phoneE164.slice(2, 5);
+  const exchange = phoneE164.slice(5, 8);
+
+  if (areaCode[0] === "0" || areaCode[0] === "1") {
+    return "US area codes cannot start with 0 or 1.";
+  }
+
+  if (RESERVED_US_AREA_CODES.has(areaCode)) {
+    return `Area code ${areaCode} is reserved and not a dialable US phone number. Enter a valid 10-digit US (+1) number (e.g. (415) 890-4321).`;
+  }
+
+  if (exchange[0] === "0" || exchange[0] === "1") {
+    return "US phone exchange codes (digits 4–6) cannot start with 0 or 1.";
+  }
+
+  return null;
+}
+
+export const UsPhoneE164Schema = z.string().superRefine((val, ctx) => {
+  const err = getUsPhoneValidationError(val);
+  if (err) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: err,
+    });
+  }
+});
 
 export const IdempotencyKeySchema = z.string().min(8).max(255);
 

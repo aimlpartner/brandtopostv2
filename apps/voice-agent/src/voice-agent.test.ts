@@ -3,6 +3,7 @@ import {
   analyzeStoryCoverage,
   buildMandatoryAiDisclosureGreeting,
   cleanSpokenTranscript,
+  parseLiveKitVoiceRoomMetadata,
   processSpokenTurn,
   signLiveKitWebhookPayload,
   VOICE_AGENT_RUNTIME_MODEL,
@@ -117,5 +118,42 @@ describe("@brandtopost/voice-agent", () => {
       specificNumber: true,
       clearTakeaway: true,
     });
+  });
+
+  it("parses LiveKit outbound SIP room metadata cleanly for verification and daily calls", () => {
+    const verifyCfg = parseLiveKitVoiceRoomMetadata(
+      JSON.stringify({
+        mode: "phone_verification",
+        workspaceId: "ws-1",
+        callAttemptId: "attempt-1",
+        roomName: "btp_sip_attempt-1",
+        founderName: "Garvit",
+        phoneE164: "+14158904321",
+        verificationCode: "4829",
+      })
+    );
+    expect(verifyCfg).toEqual({
+      mode: "phone_verification",
+      workspaceId: "ws-1",
+      sessionId: "attempt-1",
+      roomName: "btp_sip_attempt-1",
+      founderName: "Garvit",
+      phoneE164: "+14158904321",
+      verificationCode: "4829",
+    });
+
+    const dailyCfg = parseLiveKitVoiceRoomMetadata(
+      JSON.stringify({
+        mode: "daily_phone_call",
+        workspaceId: "ws-2",
+        sessionId: "sess-2",
+        founderName: "MINIM",
+        phoneE164: "+14155552671",
+      })
+    );
+    expect(dailyCfg?.mode).toBe("daily_phone_call");
+    expect(dailyCfg?.sessionId).toBe("sess-2");
+    expect(parseLiveKitVoiceRoomMetadata("{bad-json")).toBeNull();
+    expect(parseLiveKitVoiceRoomMetadata(undefined)).toBeNull();
   });
 });

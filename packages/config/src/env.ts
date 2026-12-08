@@ -101,6 +101,7 @@ export const EnvSchema = z
     LIVEKIT_API_SECRET: optionalNonEmpty,
     LIVEKIT_US_SIP_TRUNK_ID: optionalNonEmpty,
     LIVEKIT_WEBHOOK_SECRET: optionalNonEmpty,
+    LIVEKIT_AGENT_NAME: optionalNonEmpty,
 
     // 9. Deepgram
     DEEPGRAM_API_KEY: optionalNonEmpty,

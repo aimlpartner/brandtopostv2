@@ -26,6 +26,80 @@ export interface VoiceInterviewConfig {
   questions?: string[];
 }
 
+const VALID_VOICE_MODES: ReadonlySet<VoiceAgentSessionMode> = new Set([
+  "onboarding_orb",
+  "browser_self",
+  "daily_phone_call",
+  "phone_verification",
+]);
+
+export function parseLiveKitVoiceRoomMetadata(
+  rawJson: string | undefined
+): VoiceInterviewConfig | null {
+  if (!rawJson || !rawJson.trim()) {
+    return null;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return null;
+  }
+
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return null;
+  }
+
+  const record = parsed as Record<string, unknown>;
+  const rawMode =
+    typeof record.mode === "string" &&
+    VALID_VOICE_MODES.has(record.mode as VoiceAgentSessionMode)
+      ? (record.mode as VoiceAgentSessionMode)
+      : "daily_phone_call";
+  const workspaceId =
+    typeof record.workspaceId === "string" ? record.workspaceId.trim() : "";
+  const sessionId =
+    typeof record.sessionId === "string" && record.sessionId.trim()
+      ? record.sessionId.trim()
+      : typeof record.callAttemptId === "string" && record.callAttemptId.trim()
+        ? record.callAttemptId.trim()
+        : undefined;
+  const roomName =
+    typeof record.roomName === "string" && record.roomName.trim()
+      ? record.roomName.trim()
+      : undefined;
+  const founderName =
+    typeof record.founderName === "string" && record.founderName.trim()
+      ? record.founderName.trim()
+      : "Founder";
+  const phoneE164 =
+    typeof record.phoneE164 === "string" && record.phoneE164.trim()
+      ? record.phoneE164.trim()
+      : undefined;
+  const verificationCode =
+    typeof record.verificationCode === "string" &&
+    /^\d{4,6}$/.test(record.verificationCode.trim())
+      ? record.verificationCode.trim()
+      : undefined;
+  const questions = Array.isArray(record.questions)
+    ? record.questions.filter(
+        (q): q is string => typeof q === "string" && q.trim().length > 0
+      )
+    : undefined;
+
+  return {
+    workspaceId,
+    ...(sessionId ? { sessionId } : {}),
+    ...(roomName ? { roomName } : {}),
+    founderName,
+    mode: rawMode,
+    ...(phoneE164 ? { phoneE164 } : {}),
+    ...(verificationCode ? { verificationCode } : {}),
+    ...(questions && questions.length > 0 ? { questions } : {}),
+  };
+}
+
 export interface StoryCoverageChecklist {
   realMoment: boolean;
   specificNumber: boolean;

@@ -14,6 +14,7 @@ import {
   sendTeammateDraftLinkWorkflow,
   upsertTeammateProfileWorkflow,
 } from "../team/workflows";
+import { getProviders } from "@brandtopost/providers";
 import {
   actOnPublicCallPreviewByToken,
   completeDailyCallAndAutopostWorkflow,
@@ -30,7 +31,9 @@ import {
   runPublishScheduledPostWorkflow,
   runVoiceFanOutPostsWorkflow,
   saveDailyCallScheduleWorkflow,
+  startLiveTestCallWorkflow,
   startPhoneVerificationCallWorkflow,
+  validateUsPhoneInput,
 } from "../index";
 
 describe("@brandtopost/core Phase 5 Voice, Daily Call, Magic Links & Team workflows", () => {
@@ -331,5 +334,89 @@ describe("@brandtopost/core Phase 5 Voice, Daily Call, Magic Links & Team workfl
 
     const wsPosts = getOrCreateWorkspacePosts(workspaceId);
     expect(wsPosts.some((p) => p.sourceKind === "team")).toBe(true);
+  });
+
+  it("validates reserved US area codes and reports live SIP verification & test-call errors cleanly", async () => {
+    const reservedCheck = validateUsPhoneInput("9883002336");
+    expect(reservedCheck.ok).toBe(false);
+    if (!reservedCheck.ok) {
+      expect(reservedCheck.error).toContain("988");
+    }
+
+    const workspaceId = randomUUID();
+    const providers = getProviders();
+    const mutableProviders = providers as unknown as {
+      mode: "fake" | "live";
+    };
+    const prevMode = providers.mode;
+    const prevVerify = providers.voiceAgent.dispatchVerificationCall.bind(
+      providers.voiceAgent
+    );
+    const prevOutbound = providers.voiceAgent.dispatchOutboundUsCall.bind(
+      providers.voiceAgent
+    );
+
+    try {
+      // 1. Live verification failure returns ok=false cleanly and prunes stale pending OTP
+      mutableProviders.mode = "live";
+      providers.voiceAgent.dispatchVerificationCall = async () => {
+        throw new Error("LiveKit outbound SIP trunk is still set to a placeholder.");
+      };
+
+      const verifyFail = await startPhoneVerificationCallWorkflow({
+        workspaceId,
+        rawPhone: "(415) 890-4329",
+      });
+      expect(verifyFail.ok).toBe(false);
+      expect(verifyFail.error).toContain("placeholder");
+      expect(
+        getOrCreateVoiceAndTeamState(
+          workspaceId
+        ).callSchedule.verifications.filter((v) => !v.verifiedAtIso)
+      ).toHaveLength(0);
+
+      // 2. Live verification + OTP confirmation followed by live test call success & failure handling
+      providers.voiceAgent.dispatchVerificationCall = prevVerify;
+      const verifyOk = await startPhoneVerificationCallWorkflow({
+        workspaceId,
+        rawPhone: "(415) 890-4329",
+      });
+      expect(verifyOk.ok).toBe(true);
+      expect(verifyOk.livekitCallId).toBeTruthy();
+
+      mutableProviders.mode = "fake";
+      const fakeOtp = await startPhoneVerificationCallWorkflow({
+        workspaceId,
+        rawPhone: "(415) 890-4329",
+      });
+      confirmPhoneVerificationCodeWorkflow({
+        workspaceId,
+        code: fakeOtp.devPreviewCode!,
+        tcpaConsented: true,
+      });
+
+      mutableProviders.mode = "live";
+      providers.voiceAgent.dispatchOutboundUsCall = async () => ({
+        livekitCallId: "PA_test_sip_call_123",
+      });
+      const liveTestOk = await startLiveTestCallWorkflow({ workspaceId });
+      expect(liveTestOk.ok).toBe(true);
+      expect(liveTestOk.livekitCallId).toBe("PA_test_sip_call_123");
+      const afterOk = getOrCreateVoiceAndTeamState(workspaceId);
+      expect(afterOk.recordings[0]?.dailyCallStatus).toBe("dialing");
+
+      providers.voiceAgent.dispatchOutboundUsCall = async () => {
+        throw new Error("SIP 486 Busy Here");
+      };
+      const liveTestFail = await startLiveTestCallWorkflow({ workspaceId });
+      expect(liveTestFail.ok).toBe(false);
+      expect(liveTestFail.error).toContain("486");
+      const afterFail = getOrCreateVoiceAndTeamState(workspaceId);
+      expect(afterFail.recordings[0]?.status).toBe("failed");
+    } finally {
+      mutableProviders.mode = prevMode;
+      providers.voiceAgent.dispatchVerificationCall = prevVerify;
+      providers.voiceAgent.dispatchOutboundUsCall = prevOutbound;
+    }
   });
 });
