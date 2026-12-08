@@ -3,11 +3,14 @@ import { describe, expect, it } from "vitest";
 import {
   demangleFontFamilyName,
   detectRasterImageMime,
+  discoverHighValueSiteLinks,
   extractCssAndDomBrandSignals,
   extractSiteMediaCandidates,
   isSafePublicHttpUrl,
+  mergeMultiPageMediaCandidates,
   parseCssColorToHex,
   samplePngDominantColors,
+  scoreSitePageUrl,
 } from "./brand-extract";
 
 function makeCrcTable(): Uint32Array {
@@ -264,5 +267,133 @@ describe("Website Brand Color & Font Extraction", () => {
       )
     ).toBe("image/webp");
     expect(detectRasterImageMime(Buffer.from("<svg xmlns=\"...\"></svg>"))).toBeNull();
+  });
+
+  it("scores & discovers high-value subpages while excluding cart/legal/auth and penalizing orphaned draft URLs", () => {
+    const html = `
+      <!doctype html>
+      <html>
+        <body>
+          <header>
+            <nav>
+              <a href="/">Home</a>
+              <a href="/work">Work</a>
+              <a href="/skills">Skills</a>
+              <a href="/company">Company</a>
+              <a href="/case-studies">Case Studies</a>
+              <a href="/contact">Contact</a>
+              <a href="/cart">Cart</a>
+            </nav>
+          </header>
+          <main>
+            <a href="https://www.weareminim.com/pricing">Pricing</a>
+            <a href="https://external-site.com/work">External</a>
+            <a href="/assets/brochure.pdf">Brochure</a>
+            <a href="/privacy-policy">Privacy</a>
+          </main>
+        </body>
+      </html>
+    `;
+
+    const ranked = discoverHighValueSiteLinks({
+      html,
+      pageUrl: "https://weareminim.com/",
+      sitemapUrls: [
+        "https://www.weareminim.com/our-work/iduma-website-e6gly",
+        "https://www.weareminim.com/new-page-1",
+        "https://www.weareminim.com/terms",
+        "https://www.weareminim.com/about",
+      ],
+      maxLinks: 10,
+    });
+
+    const paths = ranked.map((r) => new URL(r.url).pathname);
+    expect(paths).toContain("/work");
+    expect(paths).toContain("/case-studies");
+    expect(paths).toContain("/skills");
+    expect(paths).toContain("/company");
+    expect(paths).toContain("/pricing");
+    expect(paths).toContain("/about");
+
+    // Nav project/company links outrank contact & orphaned sitemap draft slugs
+    expect(paths.indexOf("/work")).toBeLessThan(paths.indexOf("/contact"));
+    expect(paths.indexOf("/company")).toBeLessThan(
+      paths.indexOf("/our-work/iduma-website-e6gly")
+    );
+    expect(
+      scoreSitePageUrl("https://www.weareminim.com/work", "Work", "nav")
+    ).toBeGreaterThan(
+      scoreSitePageUrl(
+        "https://www.weareminim.com/our-work/iduma-website-e6gly",
+        "",
+        "sitemap"
+      )
+    );
+
+    // Excludes cart, privacy, terms, pdf, external domains, and root itself
+    expect(paths).not.toContain("/cart");
+    expect(paths).not.toContain("/privacy-policy");
+    expect(paths).not.toContain("/terms");
+    expect(paths).not.toContain("/new-page-1");
+    expect(paths).not.toContain("/assets/brochure.pdf");
+    expect(ranked.some((r) => r.url.includes("external-site.com"))).toBe(false);
+  });
+
+  it("deduplicates same-basename Squarespace twins across pages and hides generic share icon when >=2 real photos exist", () => {
+    const page1 = [
+      {
+        url: "https://static1.squarespace.com/static/5e6/123/insta.png?format=1500w",
+        kind: "og_image" as const,
+        altText: "Site featured share image",
+        sourcePageUrl: "https://www.weareminim.com/",
+      },
+    ];
+    const page2 = [
+      {
+        url: "https://images.squarespace-cdn.com/content/v1/5e6/uuid-a/still_2.2.2-2.jpg?format=1500w",
+        kind: "photo" as const,
+        altText: "Commercial production still",
+        width: 1920,
+        height: 1080,
+        sourcePageUrl: "https://www.weareminim.com/skills",
+      },
+      {
+        url: "https://images.squarespace-cdn.com/content/v1/5e6/uuid-b/still_2.2.2-2.jpg?format=1000w",
+        kind: "photo" as const,
+        width: 1200,
+        height: 675,
+        sourcePageUrl: "https://www.weareminim.com/skills",
+      },
+      {
+        url: "https://images.squarespace-cdn.com/content/v1/5e6/uuid-c/frame_261.jpg?format=2500w",
+        kind: "photo" as const,
+        altText: "GORJANA",
+        width: 1920,
+        height: 1080,
+        sourcePageUrl: "https://www.weareminim.com/work",
+      },
+      {
+        url: "https://images.squarespace-cdn.com/content/v1/5e6/uuid-d/frame_770.jpg?format=2500w",
+        kind: "photo" as const,
+        altText: "Michelob Ultra",
+        width: 1757,
+        height: 988,
+        sourcePageUrl: "https://www.weareminim.com/work",
+      },
+    ];
+
+    const merged = mergeMultiPageMediaCandidates([page1, page2], 24);
+    expect(
+      merged.filter((c) => c.url.includes("still_2.2.2-2.jpg")).length
+    ).toBe(1);
+    expect(merged.some((c) => c.url.includes("frame_261.jpg"))).toBe(true);
+    expect(merged.some((c) => c.url.includes("frame_770.jpg"))).toBe(true);
+    expect(merged.some((c) => c.url.includes("insta.png"))).toBe(false);
+    expect(merged.every((c) => Boolean(c.sourcePageUrl))).toBe(true);
+
+    // Fallback: keeps og_image when < 2 real photos exist
+    const singleOgOnly = mergeMultiPageMediaCandidates([page1], 24);
+    expect(singleOgOnly).toHaveLength(1);
+    expect(singleOgOnly[0]?.url).toContain("insta.png");
   });
 });

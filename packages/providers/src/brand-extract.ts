@@ -1273,6 +1273,13 @@ function isNoisySiteMediaUrlOrTag(urlLower: string, tagAttrsLower: string): bool
     return true;
   }
   if (
+    /(verfif?ed[-_+ ]?agency|trust[-_+ ]?seal|award[-_+ ]?badge|clutch[-_+ ]?badge|certified[-_+ ]?badge)/i.test(
+      urlLower
+    )
+  ) {
+    return true;
+  }
+  if (
     /\/(clients|partners|press-logos|press|customers|sponsors|avatars|icons)\//i.test(
       urlLower
     ) ||
@@ -1295,6 +1302,43 @@ function isNoisySiteMediaUrlOrTag(urlLower: string, tagAttrsLower: string): bool
     return true;
   }
   return false;
+}
+
+const GENERIC_IMAGE_STEMS = new Set([
+  "image",
+  "photo",
+  "img",
+  "picture",
+  "hero",
+  "banner",
+  "cover",
+  "thumb",
+  "thumbnail",
+  "background",
+  "bg",
+  "default",
+  "untitled",
+  "screenshot",
+  "frame",
+  "still",
+  "asset",
+  "pic",
+  "post",
+  "slide",
+]);
+
+function getSameHostBasenameDedupKey(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    const filename = (parsed.pathname.split("/").pop() ?? "").toLowerCase();
+    const stem = filename.replace(/\.(jpe?g|png|webp|avif)$/i, "");
+    if (!stem || stem.length < 8 || GENERIC_IMAGE_STEMS.has(stem)) {
+      return null;
+    }
+    return `${parsed.hostname.toLowerCase()}::${filename}`;
+  } catch {
+    return null;
+  }
 }
 
 export function extractSiteMediaCandidates(input: {
@@ -1400,6 +1444,7 @@ export function extractSiteMediaCandidates(input: {
     const candidate: SiteMediaCandidate = {
       url: finalUrl,
       kind: opts.kind,
+      sourcePageUrl: input.pageUrl,
       ...(cleanAlt ? { altText: cleanAlt.slice(0, 200) } : {}),
       ...(opts.width ? { width: opts.width } : {}),
       ...(opts.height ? { height: opts.height } : {}),
@@ -1523,10 +1568,416 @@ export function extractSiteMediaCandidates(input: {
     }
   }
 
-  return Array.from(byDedupKey.values())
+  const dedupedByBasename = new Map<string, ScoredCandidate>();
+  const finalEntries: ScoredCandidate[] = [];
+
+  for (const entry of Array.from(byDedupKey.values()).sort(
+    (a, b) => b.score - a.score
+  )) {
+    const baseKey = getSameHostBasenameDedupKey(entry.candidate.url);
+    if (baseKey) {
+      const prev = dedupedByBasename.get(baseKey);
+      if (prev) {
+        if (entry.squarespaceWidth > prev.squarespaceWidth || entry.score > prev.score) {
+          const idx = finalEntries.indexOf(prev);
+          if (idx >= 0) finalEntries[idx] = entry;
+          dedupedByBasename.set(baseKey, entry);
+        }
+        continue;
+      }
+      dedupedByBasename.set(baseKey, entry);
+    }
+    finalEntries.push(entry);
+  }
+
+  return finalEntries.slice(0, maxItems).map((entry) => entry.candidate);
+}
+
+const GENERIC_OG_SHARE_RE =
+  /^(insta|social|og|share|meta|default|card|logo|icon|favicon|minim)\b/i;
+
+export function mergeMultiPageMediaCandidates(
+  lists: SiteMediaCandidate[][],
+  maxItems = 32
+): SiteMediaCandidate[] {
+  const rankCandidate = (c: SiteMediaCandidate): number => {
+    let score =
+      c.kind === "photo"
+        ? 60
+        : c.kind === "video_poster"
+          ? 52
+          : c.kind === "background"
+            ? 36
+            : 28;
+    const alt = c.altText?.trim() ?? "";
+    if (alt.length >= 4 && !/^(site featured share image|image|photo|img|picture)$/i.test(alt)) {
+      score += 14;
+    }
+    if ((c.width ?? 0) >= 600 || (c.height ?? 0) >= 400) {
+      score += 16;
+    }
+    return score;
+  };
+
+  const mergedByKey = new Map<string, SiteMediaCandidate>();
+  const seenBasenames = new Map<string, string>();
+
+  for (const list of lists) {
+    for (const cand of list) {
+      if (!cand?.url || !isSafePublicHttpUrl(cand.url)) continue;
+      const dedupKey = normalizeSiteMediaDedupKey(cand.url);
+      const baseKey = getSameHostBasenameDedupKey(cand.url);
+      const existingByUrl = mergedByKey.get(dedupKey);
+      const existingKeyByBase = baseKey ? seenBasenames.get(baseKey) : undefined;
+      const targetKey = existingByUrl
+        ? dedupKey
+        : existingKeyByBase ?? dedupKey;
+      const existing = mergedByKey.get(targetKey);
+      if (!existing || rankCandidate(cand) > rankCandidate(existing)) {
+        mergedByKey.set(targetKey, cand);
+        if (baseKey) seenBasenames.set(baseKey, targetKey);
+      }
+    }
+  }
+
+  const all = Array.from(mergedByKey.values()).sort(
+    (a, b) => rankCandidate(b) - rankCandidate(a)
+  );
+  const nonOgCount = all.filter((c) => c.kind !== "og_image").length;
+
+  const filtered =
+    nonOgCount >= 2
+      ? all.filter((c) => {
+          if (c.kind !== "og_image") return true;
+          try {
+            const filename = new URL(c.url).pathname.split("/").pop() ?? "";
+            const stem = filename.replace(/\.[a-z0-9]+$/i, "");
+            return !GENERIC_OG_SHARE_RE.test(stem);
+          } catch {
+            return true;
+          }
+        })
+      : all;
+
+  return filtered.slice(0, maxItems);
+}
+
+function normalizeApexHostname(hostname: string): string {
+  return hostname.trim().toLowerCase().replace(/^www\./, "");
+}
+
+function normalizePageUrlForCrawl(rawUrl: string, baseUrl: string): string | null {
+  try {
+    const resolved = new URL(rawUrl, baseUrl);
+    if (!isSafePublicHttpUrl(resolved.toString())) return null;
+    if (normalizeApexHostname(resolved.hostname) !== normalizeApexHostname(new URL(baseUrl).hostname)) {
+      return null;
+    }
+    resolved.hash = "";
+    const toDelete: string[] = [];
+    for (const key of resolved.searchParams.keys()) {
+      if (key.startsWith("utm_") || key === "fbclid" || key === "gclid" || key === "ref") {
+        toDelete.push(key);
+      }
+    }
+    for (const key of toDelete) resolved.searchParams.delete(key);
+    const cleanPath = resolved.pathname.replace(/\/+$/, "") || "/";
+    resolved.pathname = cleanPath;
+    return resolved.toString();
+  } catch {
+    return null;
+  }
+}
+
+const EXCLUDED_PAGE_EXT_RE =
+  /\.(pdf|zip|xml|json|png|jpe?g|webp|gif|svg|ico|mp4|mov|webm|mp3|wav|css|js|mjs|woff2?|ttf|eot|otf)$/i;
+
+const EXCLUDED_PAGE_PATH_RE =
+  /(^|\/)(cart|checkout|login|signin|sign-in|signup|sign-up|register|account|profile|privacy|privacy-policy|terms|terms-of-service|legal|cookie|cookies|gdpr|dmca|refund|returns|sitemap|search|wp-admin|wp-json|api|cdn-cgi|feed|rss|tag|author|thank-you|thanks|404|unsubscribe|new-page(?:-\d+)?|draft|test-page|sample-page)(\/|$)/i;
+
+const TIER_1_PATH_WORDS = new Set([
+  "work",
+  "our-work",
+  "projects",
+  "project",
+  "portfolio",
+  "case-studies",
+  "case-study",
+  "showcase",
+  "gallery",
+  "clients",
+  "customers",
+  "stories",
+  "reels",
+  "films",
+  "campaigns",
+]);
+const TIER_2_PATH_WORDS = new Set([
+  "product",
+  "products",
+  "features",
+  "platform",
+  "solutions",
+  "services",
+  "skills",
+  "capabilities",
+  "offers",
+  "studio",
+  "what-we-do",
+]);
+const TIER_3_PATH_WORDS = new Set([
+  "about",
+  "about-us",
+  "company",
+  "team",
+  "story",
+  "mission",
+  "who-we-are",
+  "culture",
+  "founders",
+  "leadership",
+]);
+const TIER_4_PATH_WORDS = new Set([
+  "pricing",
+  "plans",
+  "packages",
+  "compare",
+  "why-us",
+  "results",
+  "impact",
+  "approach",
+  "process",
+  "methodology",
+]);
+const TIER_5_PATH_WORDS = new Set([
+  "blog",
+  "journal",
+  "insights",
+  "resources",
+  "changelog",
+  "news",
+  "press",
+  "docs",
+]);
+const LOW_VALUE_PATH_WORDS = new Set([
+  "contact",
+  "contact-us",
+  "careers",
+  "jobs",
+  "faq",
+  "faqs",
+  "support",
+  "help",
+  "demo",
+  "book",
+]);
+
+export function isCollectionHubPath(pathname: string): boolean {
+  const segs = pathname
+    .toLowerCase()
+    .split("/")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return segs.some(
+    (s) =>
+      TIER_1_PATH_WORDS.has(s) ||
+      s === "products" ||
+      s === "services" ||
+      s === "solutions"
+  );
+}
+
+export function scoreSitePageUrl(
+  url: string,
+  anchorText?: string,
+  source: "nav" | "body" | "footer" | "sitemap" = "body"
+): number {
+  let pathname = "/";
+  try {
+    const p = new URL(url);
+    pathname = p.pathname.toLowerCase();
+  } catch {
+    return -1000;
+  }
+
+  if (EXCLUDED_PAGE_EXT_RE.test(pathname) || EXCLUDED_PAGE_PATH_RE.test(pathname)) {
+    return -1000;
+  }
+
+  let score =
+    source === "nav" ? 40 : source === "body" ? 20 : source === "footer" ? 10 : -10;
+
+  if (/-website-[a-z0-9]{4,}$/i.test(pathname) || /\/skillz$/i.test(pathname)) {
+    score -= 45;
+  }
+
+  const segs = pathname.split("/").filter(Boolean);
+  const textTokens = (anchorText ?? "")
+    .toLowerCase()
+    .split(/[^a-z0-9-]+/)
+    .filter(Boolean);
+
+  for (const seg of segs) {
+    if (TIER_1_PATH_WORDS.has(seg)) score += 55;
+    else if (TIER_2_PATH_WORDS.has(seg)) score += 42;
+    else if (TIER_3_PATH_WORDS.has(seg)) score += 36;
+    else if (TIER_4_PATH_WORDS.has(seg)) score += 28;
+    else if (TIER_5_PATH_WORDS.has(seg)) score += 16;
+    else if (LOW_VALUE_PATH_WORDS.has(seg)) score -= 18;
+  }
+
+  for (const tok of textTokens) {
+    if (TIER_1_PATH_WORDS.has(tok)) score += 20;
+    else if (TIER_2_PATH_WORDS.has(tok)) score += 14;
+    else if (TIER_3_PATH_WORDS.has(tok)) score += 12;
+    else if (TIER_4_PATH_WORDS.has(tok)) score += 8;
+    else if (LOW_VALUE_PATH_WORDS.has(tok)) score -= 8;
+  }
+
+  if (segs.length === 1) score += 14;
+  else if (segs.length === 2) score += 8;
+  else if (segs.length >= 4) score -= 12;
+
+  return score;
+}
+
+export function parseSitemapUrls(xml: string, baseUrl: string): string[] {
+  let rootHost = "";
+  try {
+    rootHost = normalizeApexHostname(new URL(baseUrl).hostname);
+  } catch {
+    return [];
+  }
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  const locMatches = xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi);
+  for (const m of locMatches) {
+    const raw = m[1]?.trim();
+    if (!raw) continue;
+    const normalized = normalizePageUrlForCrawl(raw, baseUrl);
+    if (!normalized) continue;
+    try {
+      const host = normalizeApexHostname(new URL(normalized).hostname);
+      if (host !== rootHost || seen.has(normalized)) continue;
+      seen.add(normalized);
+      urls.push(normalized);
+    } catch {
+      // ignore
+    }
+  }
+  return urls;
+}
+
+export function discoverHighValueSiteLinks(input: {
+  html: string;
+  pageUrl: string;
+  excludeUrls?: string[];
+  sitemapUrls?: string[];
+  maxLinks?: number;
+}): Array<{ url: string; anchorText: string; score: number; source: "nav" | "body" | "footer" | "sitemap" }> {
+  const maxLinks = input.maxLinks ?? 16;
+  const excludeSet = new Set<string>();
+  const addExclude = (u: string) => {
+    const norm = normalizePageUrlForCrawl(u, input.pageUrl);
+    if (norm) excludeSet.add(norm);
+    try {
+      const p = new URL(u, input.pageUrl);
+      const cleanPath = p.pathname.replace(/\/+$/, "") || "/";
+      if (cleanPath === "/" || cleanPath === "/home") {
+        p.pathname = "/";
+        p.hash = "";
+        excludeSet.add(p.toString());
+        p.pathname = "/home";
+        excludeSet.add(p.toString());
+      }
+    } catch {
+      // ignore
+    }
+  };
+  addExclude(input.pageUrl);
+  for (const ex of input.excludeUrls ?? []) {
+    addExclude(ex);
+  }
+
+  const headerNavRanges: Array<[number, number]> = [];
+  for (const m of input.html.matchAll(/<(?:header|nav)\b[\s\S]*?<\/(?:header|nav)>/gi)) {
+    if (m.index !== undefined) {
+      headerNavRanges.push([m.index, m.index + m[0].length]);
+    }
+  }
+  const footerRanges: Array<[number, number]> = [];
+  for (const m of input.html.matchAll(/<footer\b[\s\S]*?<\/footer>/gi)) {
+    if (m.index !== undefined) {
+      footerRanges.push([m.index, m.index + m[0].length]);
+    }
+  }
+
+  const inRange = (idx: number, ranges: Array<[number, number]>) =>
+    ranges.some(([start, end]) => idx >= start && idx <= end);
+
+  const bestByUrl = new Map<
+    string,
+    { url: string; anchorText: string; score: number; source: "nav" | "body" | "footer" | "sitemap" }
+  >();
+
+  const consider = (
+    rawHref: string,
+    anchorText: string,
+    source: "nav" | "body" | "footer" | "sitemap"
+  ) => {
+    if (
+      !rawHref ||
+      rawHref.startsWith("#") ||
+      /^(mailto:|tel:|javascript:|data:)/i.test(rawHref)
+    ) {
+      return;
+    }
+    const normalized = normalizePageUrlForCrawl(rawHref, input.pageUrl);
+    if (!normalized || excludeSet.has(normalized)) return;
+    try {
+      const p = new URL(normalized);
+      if (p.pathname === "/home" && excludeSet.has(`${p.origin}/`)) return;
+    } catch {
+      return;
+    }
+
+    const score = scoreSitePageUrl(normalized, anchorText, source);
+    if (score < -100) return;
+
+    const existing = bestByUrl.get(normalized);
+    if (!existing || score > existing.score) {
+      bestByUrl.set(normalized, {
+        url: normalized,
+        anchorText: anchorText.slice(0, 80),
+        score,
+        source,
+      });
+    }
+  };
+
+  for (const match of input.html.matchAll(
+    /<a\b([^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*)>([\s\S]*?)<\/a>/gi
+  )) {
+    const href = decodeHtmlAttrEntities(match[2] ?? match[3] ?? match[4] ?? "");
+    const innerText = decodeHtmlAttrEntities(
+      (match[5] ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")
+    );
+    const idx = match.index ?? 0;
+    const source: "nav" | "body" | "footer" = inRange(idx, headerNavRanges)
+      ? "nav"
+      : inRange(idx, footerRanges)
+        ? "footer"
+        : "body";
+    consider(href, innerText, source);
+  }
+
+  for (const smUrl of input.sitemapUrls ?? []) {
+    consider(smUrl, "", "sitemap");
+  }
+
+  return Array.from(bestByUrl.values())
     .sort((a, b) => b.score - a.score)
-    .slice(0, maxItems)
-    .map((entry) => entry.candidate);
+    .slice(0, maxLinks);
 }
 
 export async function probeSiteMediaCandidates(

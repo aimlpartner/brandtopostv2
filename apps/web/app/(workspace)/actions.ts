@@ -998,6 +998,7 @@ export async function refreshBrandMediaAssetsAction(
   addedCount: number;
   totalCount: number;
   crawledUrl: string;
+  pagesCrawledCount: number;
 }> {
   const input = RefreshBrandMediaAssetsSchema.parse(rawInput ?? {});
   const user = await requireAuthenticatedUser();
@@ -1021,6 +1022,7 @@ export async function refreshBrandMediaAssetsAction(
         addedCount: result.addedCount,
         totalCount: result.assets.length,
         crawledUrl: result.crawledUrl,
+        pagesCrawledCount: result.pagesCrawledCount,
       };
     }
   );

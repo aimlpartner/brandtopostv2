@@ -5,6 +5,8 @@ import { Suspense } from "react";
 import { getCurrentSessionUser } from "@/lib/session";
 import { CompanyBrandStudio } from "./_components/company-brand-studio";
 
+export const maxDuration = 60;
+
 async function CompanyPageServer({
   searchParams,
 }: {

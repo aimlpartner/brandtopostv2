@@ -14,6 +14,8 @@ import { revalidatePath } from "next/cache";
 import { NextResponse, type NextRequest } from "next/server";
 import { getCurrentSessionUser } from "@/lib/session";
 
+export const maxDuration = 60;
+
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_UPLOAD_COUNT_PER_WORKSPACE = 30;
 const MAX_FILES_PER_REQUEST = 10;

@@ -145,6 +145,7 @@ export const SiteMediaCandidateSchema = z.object({
     .default("photo"),
   width: z.number().int().positive().optional(),
   height: z.number().int().positive().optional(),
+  sourcePageUrl: z.string().url().optional(),
 });
 export type SiteMediaCandidate = z.infer<typeof SiteMediaCandidateSchema>;
 

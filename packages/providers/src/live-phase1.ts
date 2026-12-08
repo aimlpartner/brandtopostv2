@@ -10,9 +10,14 @@ import {
 } from "@brandtopost/contracts";
 import { classifyHttpStatus, ProviderError, withTimeoutAndRetry } from "./errors";
 import {
+  discoverHighValueSiteLinks,
   extractCssAndDomBrandSignals,
   extractSiteMediaCandidates,
   fetchExternalStylesheetsForHtml,
+  isCollectionHubPath,
+  isSafePublicHttpUrl,
+  mergeMultiPageMediaCandidates,
+  parseSitemapUrls,
   type CssColorToken,
   type ScreenshotPaletteEntry,
 } from "./brand-extract";
@@ -764,7 +769,9 @@ async function fetchDirectHtmlSummary(url: string): Promise<{
     kind: "photo" | "og_image" | "video_poster" | "background";
     width?: number;
     height?: number;
+    sourcePageUrl?: string;
   }>;
+  rawHtml?: string;
 } | null> {
   try {
     const res = await fetch(url, {
@@ -777,10 +784,232 @@ async function fetchDirectHtmlSummary(url: string): Promise<{
     if (!res.ok) return null;
     const html = await res.text();
     if (!html || html.length < 40) return null;
-    return await enrichHtmlDomSummaryWithCssAndPixels(html, url);
+    const enriched = await enrichHtmlDomSummaryWithCssAndPixels(html, url);
+    return { ...enriched, rawHtml: html };
   } catch {
     return null;
   }
+}
+
+async function fetchSafeHtmlDocument(
+  rawUrl: string,
+  timeoutMs = 5000
+): Promise<{ html: string; finalUrl: string } | null> {
+  let currentUrl = rawUrl.trim();
+  if (!isSafePublicHttpUrl(currentUrl)) return null;
+
+  for (let hop = 0; hop <= 2; hop += 1) {
+    try {
+      const res = await fetch(currentUrl, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; BrandToPostBot/1.0)",
+          Accept: "text/html,application/xhtml+xml",
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get("location");
+        if (!loc || hop === 2) return null;
+        let nextUrl: string;
+        try {
+          nextUrl = new URL(loc, currentUrl).toString();
+        } catch {
+          return null;
+        }
+        if (!isSafePublicHttpUrl(nextUrl)) return null;
+        currentUrl = nextUrl;
+        continue;
+      }
+
+      if (!res.ok) return null;
+      const ct = (res.headers.get("content-type") ?? "").toLowerCase();
+      if (ct && !ct.includes("text/html") && !ct.includes("application/xhtml")) {
+        return null;
+      }
+      const html = await res.text();
+      if (!html || html.length < 40 || html.length > 1_500_000) {
+        return null;
+      }
+      return { html, finalUrl: currentUrl };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export async function crawlAdditionalHighValuePages(input: {
+  rootUrl: string;
+  rootHtml: string;
+  rootLogoUrls?: string[];
+  maxTotalPages: number;
+  timeoutBudgetMs?: number;
+}): Promise<{
+  extraPages: Array<{ url: string; title?: string; markdown: string }>;
+  extraMediaCandidates: Array<{
+    url: string;
+    altText?: string;
+    kind: "photo" | "og_image" | "video_poster" | "background";
+    width?: number;
+    height?: number;
+    sourcePageUrl?: string;
+  }>;
+}> {
+  const cappedTotal = Math.max(1, Math.min(input.maxTotalPages, 12));
+  if (cappedTotal <= 1 || !input.rootHtml) {
+    return { extraPages: [], extraMediaCandidates: [] };
+  }
+
+  const deadlineMs = Date.now() + (input.timeoutBudgetMs ?? 16_000);
+  const targetExtras = cappedTotal - 1;
+  const excludeLogos = new Set(input.rootLogoUrls ?? []);
+
+  let sitemapUrls: string[] = [];
+  const initialLinks = discoverHighValueSiteLinks({
+    html: input.rootHtml,
+    pageUrl: input.rootUrl,
+    maxLinks: 24,
+  });
+  const substantiveCount = initialLinks.filter((l) => l.score > 10).length;
+
+  if (substantiveCount < 3 && Date.now() + 3500 < deadlineMs) {
+    try {
+      const origin = new URL(input.rootUrl).origin;
+      const smUrl = `${origin}/sitemap.xml`;
+      if (isSafePublicHttpUrl(smUrl)) {
+        const smRes = await fetch(smUrl, {
+          headers: { "User-Agent": "Mozilla/5.0 (compatible; BrandToPostBot/1.0)" },
+          signal: AbortSignal.timeout(3000),
+        });
+        if (smRes.ok) {
+          const xml = await smRes.text();
+          sitemapUrls = parseSitemapUrls(xml, input.rootUrl).slice(0, 40);
+        }
+      }
+    } catch {
+      // ignore sitemap errors
+    }
+  }
+
+  const hop1Ranked = discoverHighValueSiteLinks({
+    html: input.rootHtml,
+    pageUrl: input.rootUrl,
+    sitemapUrls,
+    maxLinks: 20,
+  });
+
+  const visitedUrls = new Set<string>([input.rootUrl]);
+  const extraPages: Array<{ url: string; title?: string; markdown: string }> = [];
+  const mediaLists: Array<
+    Array<{
+      url: string;
+      altText?: string;
+      kind: "photo" | "og_image" | "video_poster" | "background";
+      width?: number;
+      height?: number;
+      sourcePageUrl?: string;
+    }>
+  > = [];
+  const hubHtmls: Array<{ html: string; url: string }> = [];
+
+  const fetchBatch = async (urls: string[], perPageTimeoutMs: number) => {
+    const concurrency = 4;
+    for (
+      let i = 0;
+      i < urls.length && extraPages.length < targetExtras && Date.now() < deadlineMs;
+      i += concurrency
+    ) {
+      const remaining = targetExtras - extraPages.length;
+      const chunk = urls.slice(i, i + Math.min(concurrency, remaining));
+      const fetched = await Promise.all(
+        chunk.map(async (u) => {
+          visitedUrls.add(u);
+          const doc = await fetchSafeHtmlDocument(
+            u,
+            Math.min(perPageTimeoutMs, Math.max(1500, deadlineMs - Date.now()))
+          );
+          return doc ? { requestedUrl: u, ...doc } : null;
+        })
+      );
+
+      for (const item of fetched) {
+        if (!item) continue;
+        visitedUrls.add(item.finalUrl);
+        const dom = extractHtmlDomSummary(item.html, item.finalUrl);
+        for (const logo of dom.logoCandidates) excludeLogos.add(logo.url);
+
+        const pageMedia = extractSiteMediaCandidates({
+          html: item.html,
+          pageUrl: item.finalUrl,
+          excludeUrls: Array.from(excludeLogos),
+          maxItems: 16,
+        });
+        mediaLists.push(pageMedia);
+
+        if (dom.readableText.trim().length > 0 || pageMedia.length > 0) {
+          extraPages.push({
+            url: item.finalUrl,
+            title: dom.title,
+            markdown: dom.readableText,
+          });
+        }
+
+        try {
+          const p = new URL(item.finalUrl);
+          if (isCollectionHubPath(p.pathname)) {
+            hubHtmls.push({ html: item.html, url: item.finalUrl });
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+  };
+
+  // Hop 1: Fetch top homepage links (reserving room for Hop 2 project/case-study pages when hubs exist)
+  const hop1Urls = hop1Ranked
+    .slice(0, Math.min(targetExtras, 6))
+    .map((l) => l.url);
+  await fetchBatch(hop1Urls, 5000);
+
+  // Hop 2: Drill one level into collection hubs (/work, /projects, /case-studies, /products, etc.)
+  if (
+    extraPages.length < targetExtras &&
+    hubHtmls.length > 0 &&
+    deadlineMs - Date.now() > 3500
+  ) {
+    const hop2ByUrl = new Map<string, number>();
+    for (const hub of hubHtmls) {
+      const childLinks = discoverHighValueSiteLinks({
+        html: hub.html,
+        pageUrl: hub.url,
+        excludeUrls: Array.from(visitedUrls),
+        maxLinks: 12,
+      });
+      for (const link of childLinks) {
+        if (visitedUrls.has(link.url)) continue;
+        const prevScore = hop2ByUrl.get(link.url);
+        if (prevScore === undefined || link.score > prevScore) {
+          hop2ByUrl.set(link.url, link.score);
+        }
+      }
+    }
+    const hop2Urls = Array.from(hop2ByUrl.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, targetExtras - extraPages.length)
+      .map(([u]) => u);
+
+    if (hop2Urls.length > 0) {
+      await fetchBatch(hop2Urls, 4500);
+    }
+  }
+
+  return {
+    extraPages,
+    extraMediaCandidates: mergeMultiPageMediaCandidates(mediaLists, 32),
+  };
 }
 
 export class CloudflareBrowserRunAdapter implements BrowserRunPort {
@@ -862,9 +1091,10 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
 
   private async crawlViaFirecrawlFallback(
     url: string,
+    maxPages: number,
     screenshotPng: Buffer
   ): Promise<{
-    pages: Array<{ url: string; markdown: string }>;
+    pages: Array<{ url: string; title?: string; markdown: string }>;
     screenshotPng: Buffer;
     domAssets: DomAssetsDto;
   }> {
@@ -901,8 +1131,30 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
       fetchDirectHtmlSummary(url),
     ]);
 
+    const extra =
+      maxPages > 1 && directSummary?.rawHtml
+        ? await crawlAdditionalHighValuePages({
+            rootUrl: url,
+            rootHtml: directSummary.rawHtml,
+            rootLogoUrls: directSummary.logoCandidates.map((c) => c.url),
+            maxTotalPages: maxPages,
+          })
+        : { extraPages: [], extraMediaCandidates: [] };
+
+    const mergedMedia = mergeMultiPageMediaCandidates(
+      [directSummary?.mediaCandidates ?? [], extra.extraMediaCandidates],
+      32
+    );
+
     return {
-      pages: [{ url, markdown: body.data?.markdown || directSummary?.readableText || "" }],
+      pages: [
+        {
+          url,
+          title: directSummary?.title ?? body.data?.metadata?.title,
+          markdown: body.data?.markdown || directSummary?.readableText || "",
+        },
+        ...extra.extraPages,
+      ].slice(0, maxPages),
       screenshotPng,
       domAssets: {
         title: directSummary?.title ?? body.data?.metadata?.title ?? url,
@@ -910,7 +1162,7 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
         detectedFonts: directSummary?.detectedFonts ?? [],
         detectedHexColors: directSummary?.detectedHexColors ?? [],
         logoCandidates: directSummary?.logoCandidates ?? [],
-        mediaCandidates: directSummary?.mediaCandidates ?? [],
+        mediaCandidates: mergedMedia,
         displayFontCandidates: directSummary?.displayFontCandidates ?? [],
         bodyFontCandidates: directSummary?.bodyFontCandidates ?? [],
         fontStylesheetUrls: directSummary?.fontStylesheetUrls ?? [],
@@ -957,9 +1209,26 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
             url,
             screenshotPng
           );
+          const extra =
+            maxPages > 1
+              ? await crawlAdditionalHighValuePages({
+                  rootUrl: url,
+                  rootHtml: html,
+                  rootLogoUrls: summary.logoCandidates.map((c) => c.url),
+                  maxTotalPages: maxPages,
+                })
+              : { extraPages: [], extraMediaCandidates: [] };
+
+          const mergedMedia = mergeMultiPageMediaCandidates(
+            [summary.mediaCandidates, extra.extraMediaCandidates],
+            32
+          );
 
           return {
-            pages: [{ url, markdown: summary.readableText }].slice(0, maxPages),
+            pages: [
+              { url, title: summary.title, markdown: summary.readableText },
+              ...extra.extraPages,
+            ].slice(0, maxPages),
             screenshotPng,
             domAssets: {
               title: summary.title,
@@ -967,7 +1236,7 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
               detectedFonts: summary.detectedFonts,
               detectedHexColors: summary.detectedHexColors,
               logoCandidates: summary.logoCandidates,
-              mediaCandidates: summary.mediaCandidates,
+              mediaCandidates: mergedMedia,
               displayFontCandidates: summary.displayFontCandidates,
               bodyFontCandidates: summary.bodyFontCandidates,
               fontStylesheetUrls: summary.fontStylesheetUrls,
@@ -997,9 +1266,29 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
         const markdown = mdPayload.result || directSummary?.readableText || "";
         const titleFromMd = markdown.match(/title:\s*"([^"]+)"/i)?.[1];
         const descFromMd = markdown.match(/description:\s*"([^"]+)"/i)?.[1];
+        const extra =
+          maxPages > 1 && directSummary?.rawHtml
+            ? await crawlAdditionalHighValuePages({
+                rootUrl: url,
+                rootHtml: directSummary.rawHtml,
+                rootLogoUrls: directSummary.logoCandidates.map((c) => c.url),
+                maxTotalPages: maxPages,
+              })
+            : { extraPages: [], extraMediaCandidates: [] };
+        const mergedMedia = mergeMultiPageMediaCandidates(
+          [directSummary?.mediaCandidates ?? [], extra.extraMediaCandidates],
+          32
+        );
 
         return {
-          pages: [{ url, markdown }].slice(0, maxPages),
+          pages: [
+            {
+              url,
+              title: directSummary?.title ?? titleFromMd,
+              markdown,
+            },
+            ...extra.extraPages,
+          ].slice(0, maxPages),
           screenshotPng: emptyPng,
           domAssets: {
             title: directSummary?.title ?? titleFromMd ?? new URL(url).hostname,
@@ -1007,7 +1296,7 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
             detectedFonts: directSummary?.detectedFonts ?? [],
             detectedHexColors: directSummary?.detectedHexColors ?? [],
             logoCandidates: directSummary?.logoCandidates ?? [],
-            mediaCandidates: directSummary?.mediaCandidates ?? [],
+            mediaCandidates: mergedMedia,
             displayFontCandidates: directSummary?.displayFontCandidates ?? [],
             bodyFontCandidates: directSummary?.bodyFontCandidates ?? [],
             fontStylesheetUrls: directSummary?.fontStylesheetUrls ?? [],
@@ -1019,9 +1308,9 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
       },
       {
         operationName: "cf_browser_crawl_site",
-        timeoutMs: 30000,
+        timeoutMs: 45000,
         maxRetries: 1,
-        fallback: () => this.crawlViaFirecrawlFallback(url, emptyPng),
+        fallback: () => this.crawlViaFirecrawlFallback(url, maxPages, emptyPng),
       }
     );
   }

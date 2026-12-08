@@ -179,7 +179,7 @@ export interface BrowserRunPort {
     url: string,
     maxPages: number
   ): Promise<{
-    pages: Array<{ url: string; markdown: string }>;
+    pages: Array<{ url: string; title?: string; markdown: string }>;
     screenshotPng: Buffer;
     domAssets: DomAssetsDto;
   }>;

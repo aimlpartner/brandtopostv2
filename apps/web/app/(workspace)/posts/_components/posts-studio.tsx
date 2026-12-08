@@ -2101,8 +2101,8 @@ export function PostsStudio({
 
                             {allBrandAssets.length > 0 &&
                               (brandAssetMode === "selected" || brandAssetMode === "auto") && (
-                                <div className="grid grid-cols-4 gap-1.5 pt-0.5">
-                                  {allBrandAssets.slice(0, 8).map((asset) => {
+                                <div className="max-h-[196px] overflow-y-auto pr-0.5 grid grid-cols-4 gap-1.5 pt-0.5">
+                                  {allBrandAssets.slice(0, 24).map((asset) => {
                                     const isChosen =
                                       brandAssetMode === "selected" &&
                                       selectedBrandAssetId === asset.id;

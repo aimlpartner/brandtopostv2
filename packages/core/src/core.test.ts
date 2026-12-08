@@ -453,4 +453,63 @@ describe("@brandtopost/core state machines & TCPA policies", () => {
     );
     expect(postWithAsset.visualSpec?.bespokeHtmlComposed).toBe(true);
   });
+
+  it("mergeCrawledBrandMediaAssets tracks per-page sources, cleans image filename extensions in labels, and clears stale images only on re-crawled pages", () => {
+    const initial = mergeCrawledBrandMediaAssets(
+      [
+        {
+          id: "stale_home_og",
+          source: "website",
+          label: "Insta",
+          sourceUrl: "https://static1.squarespace.com/static/5e6/insta.png",
+          mimeType: "image/png",
+          kind: "og_image",
+          sourcePageUrl: "https://www.weareminim.com/",
+          enabled: true,
+          addedAtIso: "2026-12-08T09:00:00.000Z",
+        },
+        {
+          id: "custom_about_photo",
+          source: "website",
+          label: "Studio interior custom",
+          sourceUrl: "https://example.com/about-studio.jpg",
+          mimeType: "image/jpeg",
+          kind: "photo",
+          sourcePageUrl: "https://www.weareminim.com/custom-about",
+          enabled: true,
+          addedAtIso: "2026-12-08T09:05:00.000Z",
+        },
+      ],
+      [
+        {
+          url: "https://images.squarespace-cdn.com/content/v1/5e6/a/still_2.2.2-2.jpg?format=2500w",
+          altText: "still_2.2.2-2.jpg",
+          kind: "photo",
+          sourcePageUrl: "https://www.weareminim.com/skills",
+        },
+        {
+          url: "https://images.squarespace-cdn.com/content/v1/5e6/b/frame_261.jpg?format=2500w",
+          altText: "GORJANA",
+          kind: "photo",
+          sourcePageUrl: "https://www.weareminim.com/work",
+        },
+      ],
+      "https://www.weareminim.com/",
+      null,
+      ["https://www.weareminim.com/", "https://www.weareminim.com/work", "https://www.weareminim.com/skills"]
+    );
+
+    // Stale homepage og_image removed because "/" was in crawledPageUrls
+    expect(initial.some((a) => a.id === "stale_home_og")).toBe(false);
+    // Un-crawled custom subpage image preserved
+    expect(initial.some((a) => a.id === "custom_about_photo")).toBe(true);
+    // Labels cleaned & sourcePageUrl preserved per image
+    const skillsStill = initial.find((a) => a.sourceUrl?.includes("still_2.2.2-2.jpg"));
+    expect(skillsStill?.sourcePageUrl).toBe("https://www.weareminim.com/skills");
+    expect(skillsStill?.label).toBe("Skills · Still 2.2.2 2");
+    expect(skillsStill?.label).not.toContain(".jpg");
+    const gorjana = initial.find((a) => a.sourceUrl?.includes("frame_261.jpg"));
+    expect(gorjana?.label).toBe("GORJANA");
+    expect(gorjana?.sourcePageUrl).toBe("https://www.weareminim.com/work");
+  });
 });

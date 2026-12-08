@@ -21,6 +21,7 @@ import {
   saveGlobalCachedCreatorVoice,
   updateOnboardingState,
   updateWorkspaceCoreState,
+  type BrandDnaStateData,
   type BrandMediaAssetItem,
   type GlobalCachedCreatorVoice,
   type OnboardingWorkspaceState,
@@ -30,9 +31,11 @@ import { inspectAndCleanCaption } from "@brandtopost/lint";
 import { createLogger, getCorrelationId } from "@brandtopost/observability";
 import {
   broadcastWorkspaceRealtimeEvent,
+  crawlAdditionalHighValuePages,
   extractSiteMediaCandidates,
   getProviders,
   isSafePublicHttpUrl,
+  mergeMultiPageMediaCandidates,
   probeSiteMediaCandidates,
 } from "@brandtopost/providers";
 import {
@@ -361,36 +364,187 @@ function normalizeOriginPath(rawUrl: string | null | undefined): string {
   }
 }
 
-function deriveMediaAssetLabel(
-  url: string,
-  altText: string | undefined,
-  fallbackIndex: number
-): string {
-  const cleanAlt = altText?.trim().replace(/\s+/g, " ");
-  if (
-    cleanAlt &&
-    cleanAlt.length >= 3 &&
-    !/^(site featured share image|image|photo|img|picture)$/i.test(cleanAlt)
-  ) {
-    return cleanAlt.slice(0, 72);
-  }
+const CORE_GENERIC_IMAGE_STEMS = new Set([
+  "image",
+  "photo",
+  "img",
+  "picture",
+  "hero",
+  "banner",
+  "cover",
+  "thumb",
+  "thumbnail",
+  "background",
+  "bg",
+  "default",
+  "untitled",
+  "screenshot",
+  "frame",
+  "still",
+  "asset",
+  "pic",
+  "post",
+  "slide",
+]);
+
+function getSameHostBasenameKey(rawUrl: string): string | null {
   try {
-    const seg = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
-    const base = seg
-      .replace(/\.[a-z0-9]{2,5}$/i, "")
+    const p = new URL(rawUrl);
+    const file = (p.pathname.split("/").pop() ?? "").toLowerCase();
+    const stem = file.replace(/\.(jpe?g|png|webp|avif)$/i, "");
+    if (!stem || stem.length < 8 || CORE_GENERIC_IMAGE_STEMS.has(stem)) {
+      return null;
+    }
+    return `${p.hostname.toLowerCase()}::${file}`;
+  } catch {
+    return null;
+  }
+}
+
+function getPageScopeTag(sourcePageUrl: string | undefined): string | null {
+  if (!sourcePageUrl) return null;
+  try {
+    const segs = new URL(sourcePageUrl).pathname
+      .split("/")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const last = segs[segs.length - 1];
+    if (!last || last.toLowerCase() === "home") return null;
+    const pretty = last
       .replace(/[-_]+/g, " ")
       .replace(/\s+/g, " ")
       .trim();
-    if (base.length >= 3 && !/^[0-9a-f]{16,}$/i.test(base)) {
-      return (base.charAt(0).toUpperCase() + base.slice(1)).slice(0, 72);
-    }
+    if (!pretty) return null;
+    return pretty.charAt(0).toUpperCase() + pretty.slice(1);
   } catch {
-    // ignore malformed URL
+    return null;
   }
-  if (cleanAlt) {
-    return cleanAlt.slice(0, 72);
+}
+
+function cleanMediaLabelText(raw: string): string {
+  const withoutExt = raw.trim().replace(/\.(jpe?g|png|webp|avif|gif)$/i, "");
+  const deSlugged = !withoutExt.includes(" ") && /[_-]/.test(withoutExt)
+    ? withoutExt.replace(/[_-]+/g, " ")
+    : withoutExt;
+  return deSlugged.replace(/\s+/g, " ").trim();
+}
+
+function deriveMediaAssetLabel(
+  url: string,
+  altText: string | undefined,
+  fallbackIndex: number,
+  sourcePageUrl?: string
+): string {
+  const cleanedAlt = altText ? cleanMediaLabelText(altText) : "";
+  let baseLabel = "";
+  if (
+    cleanedAlt &&
+    cleanedAlt.length >= 2 &&
+    !/^(site featured share image|image|photo|img|picture)$/i.test(cleanedAlt)
+  ) {
+    baseLabel = cleanedAlt.slice(0, 64);
+  } else {
+    try {
+      const seg = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
+      const cleaned = cleanMediaLabelText(seg);
+      if (cleaned.length >= 3 && !/^[0-9a-f]{16,}$/i.test(cleaned)) {
+        baseLabel = (cleaned.charAt(0).toUpperCase() + cleaned.slice(1)).slice(0, 64);
+      }
+    } catch {
+      // ignore malformed URL
+    }
   }
-  return `Website image ${fallbackIndex}`;
+
+  if (!baseLabel) {
+    baseLabel = cleanedAlt ? cleanedAlt.slice(0, 64) : `Website image ${fallbackIndex}`;
+  }
+
+  if (/^(frame|still|sf|img|image|photo|screen(?:shot)?)[-_ ]*[\d.]+/i.test(baseLabel)) {
+    const prettyBase = baseLabel.charAt(0).toUpperCase() + baseLabel.slice(1);
+    const scope = getPageScopeTag(sourcePageUrl);
+    if (scope) {
+      return `${scope} · ${prettyBase}`.slice(0, 72);
+    }
+    return prettyBase.slice(0, 72);
+  }
+
+  return baseLabel.slice(0, 72);
+}
+
+function shouldPreserveRootUrl(
+  existingUrl: string | undefined,
+  incomingUrl: string
+): boolean {
+  if (!existingUrl || !existingUrl.trim()) return false;
+  try {
+    const a = new URL(existingUrl);
+    const b = new URL(incomingUrl);
+    const apexA = a.hostname.toLowerCase().replace(/^www\./, "");
+    const apexB = b.hostname.toLowerCase().replace(/^www\./, "");
+    if (apexA !== apexB) return false;
+    const depthA = a.pathname.split("/").filter(Boolean).length;
+    const depthB = b.pathname.split("/").filter(Boolean).length;
+    return depthA < depthB;
+  } catch {
+    return false;
+  }
+}
+
+function buildCombinedPagesSnippet(
+  pages: Array<{ url: string; title?: string; markdown: string }>,
+  totalBudget = 12000
+): string {
+  if (pages.length === 0) return "";
+  const capped = pages.slice(0, 10);
+  const perExtraBudget =
+    capped.length > 1
+      ? Math.max(700, Math.floor((totalBudget - 2400) / (capped.length - 1)))
+      : totalBudget;
+
+  return capped
+    .map((p, idx) => {
+      let pathLabel = "/";
+      try {
+        pathLabel = new URL(p.url).pathname || "/";
+      } catch {
+        pathLabel = p.url;
+      }
+      const header = p.title
+        ? `=== PAGE: ${pathLabel} (${p.title}) ===`
+        : `=== PAGE: ${pathLabel} ===`;
+      const budget = idx === 0 ? 2400 : perExtraBudget;
+      return `${header}\n${p.markdown.slice(0, budget)}`;
+    })
+    .join("\n\n")
+    .slice(0, totalBudget);
+}
+
+function mergeCrawledPagesList(
+  existingPages: BrandDnaStateData["crawledPages"],
+  pages: Array<{ url: string; title?: string; markdown: string }>,
+  fallbackTitle: string
+): BrandDnaStateData["crawledPages"] {
+  const realPages = pages.map((p) => {
+    let pagePath = "/";
+    try {
+      pagePath = new URL(p.url).pathname || "/";
+    } catch {
+      pagePath = "/";
+    }
+    return {
+      path: pagePath,
+      scope: p.title || fallbackTitle,
+      tokens: Math.max(1, Math.round(p.markdown.length / 4)).toLocaleString(),
+      status: "Indexed ✓",
+    };
+  });
+  const kept = existingPages.filter(
+    (existing) =>
+      !realPages.some((rp) => rp.path === existing.path) &&
+      existing.path !== "/voice-capture" &&
+      existing.path !== "/mcp"
+  );
+  return [...realPages, ...kept].slice(0, 24);
 }
 
 export function mergeCrawledBrandMediaAssets(
@@ -402,9 +556,11 @@ export function mergeCrawledBrandMediaAssets(
     width?: number;
     height?: number;
     mimeType?: "image/png" | "image/jpeg" | "image/webp";
+    sourcePageUrl?: string;
   }>,
   pageUrl: string,
-  excludeLogoUrl?: string | null
+  excludeLogoUrl?: string | null,
+  crawledPageUrls?: string[]
 ): BrandMediaAssetItem[] {
   const list = existing ?? [];
   const uploads = list.filter((a) => a.source === "upload").slice(0, 30);
@@ -412,15 +568,25 @@ export function mergeCrawledBrandMediaAssets(
   const excludeLogoKey = normalizeOriginPath(excludeLogoUrl);
 
   const existingByKey = new Map<string, BrandMediaAssetItem>();
+  const existingByBaseKey = new Map<string, BrandMediaAssetItem>();
   for (const item of existingWebsite) {
     if (item.sourceUrl) {
       existingByKey.set(normalizeMediaUrlForMerge(item.sourceUrl), item);
+      const bk = getSameHostBasenameKey(item.sourceUrl);
+      if (bk) existingByBaseKey.set(bk, item);
     }
   }
 
+  const crawledPageOriginPaths = new Set(
+    (crawledPageUrls && crawledPageUrls.length > 0 ? crawledPageUrls : [pageUrl]).map(
+      (u) => normalizeOriginPath(u)
+    )
+  );
+
   const nowIso = new Date().toISOString();
   const seenKeys = new Set<string>();
-  const freshForPage: BrandMediaAssetItem[] = [];
+  const seenBaseKeys = new Set<string>();
+  const freshForBatch: BrandMediaAssetItem[] = [];
   let idx = 1;
 
   for (const cand of discovered) {
@@ -429,12 +595,16 @@ export function mergeCrawledBrandMediaAssets(
       continue;
     }
     const key = normalizeMediaUrlForMerge(cand.url);
+    const baseKey = getSameHostBasenameKey(cand.url);
     if (!key || seenKeys.has(key)) continue;
+    if (baseKey && seenBaseKeys.has(baseKey)) continue;
     seenKeys.add(key);
+    if (baseKey) seenBaseKeys.add(baseKey);
 
-    const prev = existingByKey.get(key);
+    const candPageUrl = cand.sourcePageUrl ?? pageUrl;
+    const prev = existingByKey.get(key) ?? (baseKey ? existingByBaseKey.get(baseKey) : undefined);
     if (prev) {
-      freshForPage.push({
+      freshForBatch.push({
         ...prev,
         sourceUrl: cand.url,
         altText: cand.altText ?? prev.altText,
@@ -442,13 +612,13 @@ export function mergeCrawledBrandMediaAssets(
         width: cand.width ?? prev.width,
         height: cand.height ?? prev.height,
         mimeType: cand.mimeType ?? prev.mimeType,
-        sourcePageUrl: pageUrl,
+        sourcePageUrl: candPageUrl,
       });
     } else {
-      freshForPage.push({
+      freshForBatch.push({
         id: randomUUID(),
         source: "website",
-        label: deriveMediaAssetLabel(cand.url, cand.altText, idx),
+        label: deriveMediaAssetLabel(cand.url, cand.altText, idx, candPageUrl),
         ...(cand.altText ? { altText: cand.altText } : {}),
         sourceUrl: cand.url,
         r2Key: null,
@@ -457,7 +627,7 @@ export function mergeCrawledBrandMediaAssets(
         kind: cand.kind ?? "photo",
         ...(cand.width ? { width: cand.width } : {}),
         ...(cand.height ? { height: cand.height } : {}),
-        sourcePageUrl: pageUrl,
+        sourcePageUrl: candPageUrl,
         enabled: true,
         addedAtIso: nowIso,
       });
@@ -467,14 +637,17 @@ export function mergeCrawledBrandMediaAssets(
 
   const otherPages = existingWebsite.filter((item) => {
     const key = item.sourceUrl ? normalizeMediaUrlForMerge(item.sourceUrl) : "";
+    const baseKey = item.sourceUrl ? getSameHostBasenameKey(item.sourceUrl) : null;
     if (!key || seenKeys.has(key)) return false;
+    if (baseKey && seenBaseKeys.has(baseKey)) return false;
     if (excludeLogoKey && normalizeOriginPath(item.sourceUrl) === excludeLogoKey) {
       return false;
     }
-    return item.sourcePageUrl !== pageUrl;
+    const itemPageKey = normalizeOriginPath(item.sourcePageUrl ?? pageUrl);
+    return !crawledPageOriginPaths.has(itemPageKey);
   });
 
-  const mergedWebsite = [...freshForPage, ...otherPages].slice(0, 24);
+  const mergedWebsite = [...freshForBatch, ...otherPages].slice(0, 30);
   return [...uploads, ...mergedWebsite];
 }
 
@@ -486,13 +659,15 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
   try {
     const crawled = await providers.browserRun.crawlSite(input.websiteUrl, 10);
     const primaryPageMarkdown = crawled.pages[0]?.markdown ?? "";
+    const combinedPageSnippet = buildCombinedPagesSnippet(crawled.pages, 12000);
+    const crawledPageUrls = crawled.pages.map((p) => p.url);
     const extracted = await providers.vision.extractBrandKitFromSite({
       screenshotPng: crawled.screenshotPng,
       candidateLogos: crawled.domAssets.logoCandidates,
       websiteUrl: input.websiteUrl,
       pageTitle: crawled.domAssets.title,
       pageDescription: crawled.domAssets.description,
-      pageTextSnippet: primaryPageMarkdown.slice(0, 3500),
+      pageTextSnippet: (combinedPageSnippet || primaryPageMarkdown).slice(0, 4500),
       detectedFonts: crawled.domAssets.detectedFonts,
       detectedHexColors: crawled.domAssets.detectedHexColors,
       displayFontCandidates: crawled.domAssets.displayFontCandidates,
@@ -512,7 +687,7 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
           title: crawled.domAssets.title,
           description: crawled.domAssets.description ?? "",
           coreOfferSummary: extracted.coreOfferSummary,
-          pageTextSnippet: primaryPageMarkdown.slice(0, 4500),
+          pageTextSnippet: combinedPageSnippet || primaryPageMarkdown.slice(0, 4500),
         },
         workspaceId: input.workspaceId,
         correlationId: getCorrelationId(),
@@ -530,14 +705,15 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
       width?: number;
       height?: number;
       mimeType?: "image/png" | "image/jpeg" | "image/webp";
+      sourcePageUrl?: string;
     }> = rawMediaCandidates.filter((c) => isSafePublicHttpUrl(c.url));
 
     if (providers.mode === "live" && verifiedMediaCandidates.length > 0) {
       try {
         const probed = await probeSiteMediaCandidates(verifiedMediaCandidates, {
-          maxCount: 16,
-          concurrency: 6,
-          timeoutMs: 3500,
+          maxCount: 24,
+          concurrency: 8,
+          timeoutMs: 4000,
         });
         if (probed.length > 0) {
           verifiedMediaCandidates = probed;
@@ -567,35 +743,49 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
       ])
     ).slice(0, 6);
 
+    const existingCoreSnapshot = getExistingWorkspaceCoreState(input.workspaceId);
+    const preserveRoot = shouldPreserveRootUrl(
+      existingCoreSnapshot?.brand.websiteUrl,
+      input.websiteUrl
+    );
+    const effectiveRootUrl = preserveRoot
+      ? existingCoreSnapshot!.brand.websiteUrl
+      : input.websiteUrl;
+
     const updated = updateOnboardingState(input.workspaceId, (draft) => {
       draft.hasCompanyBrand = true;
-      draft.websiteUrl = input.websiteUrl;
+      draft.websiteUrl = effectiveRootUrl;
       draft.siteCrawlStatus = "ready";
-      draft.brandName = cleanBrandName;
-      if (extracted.selectedLogoUrl) {
+      if (!preserveRoot) {
+        draft.brandName = cleanBrandName;
+      }
+      if (extracted.selectedLogoUrl && !preserveRoot) {
         draft.logoUrl = extracted.selectedLogoUrl;
       }
-      draft.primaryHex = extracted.primaryHex;
-      draft.secondaryHex = extracted.accentHex;
-      draft.paperHex = extracted.paperHex;
-      draft.inkHex = extracted.inkHex;
-      draft.paletteHexes = paletteHexes;
-      draft.displayFont = extracted.displayFont;
-      draft.bodyFont = extracted.bodyFont;
-      if (crawled.domAssets.fontStylesheetUrls?.length) {
-        draft.fontCssUrls = [...crawled.domAssets.fontStylesheetUrls];
-      }
-      if (crawled.domAssets.fontFaceCss) {
-        draft.fontFaceCss = crawled.domAssets.fontFaceCss;
+      if (!preserveRoot) {
+        draft.primaryHex = extracted.primaryHex;
+        draft.secondaryHex = extracted.accentHex;
+        draft.paperHex = extracted.paperHex;
+        draft.inkHex = extracted.inkHex;
+        draft.paletteHexes = paletteHexes;
+        draft.displayFont = extracted.displayFont;
+        draft.bodyFont = extracted.bodyFont;
+        if (crawled.domAssets.fontStylesheetUrls?.length) {
+          draft.fontCssUrls = [...crawled.domAssets.fontStylesheetUrls];
+        }
+        if (crawled.domAssets.fontFaceCss) {
+          draft.fontFaceCss = crawled.domAssets.fontFaceCss;
+        }
       }
       draft.mediaAssets = mergeCrawledBrandMediaAssets(
         draft.mediaAssets,
         verifiedMediaCandidates,
         input.websiteUrl,
-        extracted.selectedLogoUrl
+        extracted.selectedLogoUrl,
+        crawledPageUrls
       );
-      draft.crawledPagesCount = Math.max(crawled.pages.length, 1);
-      if (extractedSummary.length > 0) {
+      draft.crawledPagesCount = Math.max(crawled.pages.length, draft.crawledPagesCount, 1);
+      if (!preserveRoot && extractedSummary.length > 0) {
         draft.extractedOfferSummary = extractedSummary.slice(0, 380);
       } else if (!draft.extractedOfferSummary && providers.mode !== "live") {
         const cfg = ICP_CATALOG[draft.icpRole];
@@ -609,29 +799,32 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
         wsDraft.suggestedIdeas = null;
         wsDraft.brand.crawlStatus = "ready";
         wsDraft.brand.lastSyncedAtIso = new Date().toISOString();
-        wsDraft.brand.websiteUrl = input.websiteUrl;
-        wsDraft.brand.brandName = cleanBrandName;
-        wsDraft.brand.primaryHex = extracted.primaryHex;
-        wsDraft.brand.secondaryHex = extracted.accentHex;
-        wsDraft.brand.paperHex = extracted.paperHex;
-        wsDraft.brand.inkHex = extracted.inkHex;
-        wsDraft.brand.paletteHexes = paletteHexes;
-        wsDraft.brand.extractedDisplayFont = extracted.displayFont;
-        wsDraft.brand.extractedBodyFont = extracted.bodyFont;
-        wsDraft.brand.extractedFontCssUrls = crawled.domAssets.fontStylesheetUrls;
-        wsDraft.brand.extractedFontFaceCss = crawled.domAssets.fontFaceCss;
+        wsDraft.brand.websiteUrl = effectiveRootUrl;
+        if (!preserveRoot) {
+          wsDraft.brand.brandName = cleanBrandName;
+          wsDraft.brand.primaryHex = extracted.primaryHex;
+          wsDraft.brand.secondaryHex = extracted.accentHex;
+          wsDraft.brand.paperHex = extracted.paperHex;
+          wsDraft.brand.inkHex = extracted.inkHex;
+          wsDraft.brand.paletteHexes = paletteHexes;
+          wsDraft.brand.extractedDisplayFont = extracted.displayFont;
+          wsDraft.brand.extractedBodyFont = extracted.bodyFont;
+          wsDraft.brand.extractedFontCssUrls = crawled.domAssets.fontStylesheetUrls;
+          wsDraft.brand.extractedFontFaceCss = crawled.domAssets.fontFaceCss;
+          if (!wsDraft.brand.logoSvgR2Key && extracted.selectedLogoUrl) {
+            wsDraft.brand.logoDataUrl = extracted.selectedLogoUrl;
+          }
+          if (extractedSummary.length > 0) {
+            wsDraft.brand.categoryOneLiner = extractedSummary.slice(0, 500);
+          }
+        }
         wsDraft.brand.mediaAssets = mergeCrawledBrandMediaAssets(
           wsDraft.brand.mediaAssets,
           verifiedMediaCandidates,
           input.websiteUrl,
-          extracted.selectedLogoUrl
+          extracted.selectedLogoUrl,
+          crawledPageUrls
         );
-        if (!wsDraft.brand.logoSvgR2Key && extracted.selectedLogoUrl) {
-          wsDraft.brand.logoDataUrl = extracted.selectedLogoUrl;
-        }
-        if (extractedSummary.length > 0) {
-          wsDraft.brand.categoryOneLiner = extractedSummary.slice(0, 500);
-        }
         if (synthesized) {
           if (synthesized.overview && !wsDraft.brand.whyNow) {
             wsDraft.brand.whyNow = synthesized.overview.slice(0, 500);
@@ -658,27 +851,11 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
           wsDraft.brand.brandDocs["brand/overview.md"] = `# ${cleanBrandName}\n\n${extractedSummary}`;
         }
 
-        const realPages = crawled.pages.map((p) => {
-          let pagePath = "/";
-          try {
-            pagePath = new URL(p.url).pathname || "/";
-          } catch {
-            pagePath = "/";
-          }
-          return {
-            path: pagePath,
-            scope: crawled.domAssets.title || cleanDomain,
-            tokens: Math.max(1, Math.round(p.markdown.length / 4)).toLocaleString(),
-            status: "Indexed ✓",
-          };
-        });
-        const mergedPages = wsDraft.brand.crawledPages.filter(
-          (existing) =>
-            !realPages.some((rp) => rp.path === existing.path) &&
-            existing.path !== "/voice-capture" &&
-            existing.path !== "/mcp"
+        wsDraft.brand.crawledPages = mergeCrawledPagesList(
+          wsDraft.brand.crawledPages,
+          crawled.pages,
+          crawled.domAssets.title || cleanDomain
         );
-        wsDraft.brand.crawledPages = [...realPages, ...mergedPages];
       });
     }
 
@@ -729,6 +906,7 @@ export async function refreshBrandMediaAssetsWorkflow(input: {
   assets: BrandMediaAssetItem[];
   addedCount: number;
   crawledUrl: string;
+  pagesCrawledCount: number;
 }> {
   const providers = getProviders();
   await hydrateWorkspaceFromPostgres(input.workspaceId);
@@ -748,17 +926,22 @@ export async function refreshBrandMediaAssetsWorkflow(input: {
     width?: number;
     height?: number;
     mimeType?: "image/png" | "image/jpeg" | "image/webp";
+    sourcePageUrl?: string;
   }> = [];
+  let crawledPages: Array<{ url: string; title?: string; markdown: string }> = [];
+  let fallbackTitle = cleanDomainFromUrl(normalizedUrl, "Brand");
 
   try {
-    const crawled = await providers.browserRun.crawlSite(normalizedUrl, 1);
+    const crawled = await providers.browserRun.crawlSite(normalizedUrl, 8);
+    fallbackTitle = crawled.domAssets.title || fallbackTitle;
+    crawledPages = crawled.pages;
     candidates = (crawled.domAssets.mediaCandidates ?? []).filter((c) =>
       isSafePublicHttpUrl(c.url)
     );
   } catch (crawlErr) {
     logger.warn(
       { crawlErr, websiteUrl: normalizedUrl },
-      "Browser crawl failed during image refresh; trying direct HTML extraction"
+      "Browser crawl failed during image refresh; trying multi-page direct HTML extraction"
     );
     if (providers.mode === "live") {
       try {
@@ -770,13 +953,29 @@ export async function refreshBrandMediaAssetsWorkflow(input: {
           signal: AbortSignal.timeout(6000),
         });
         if (res.ok && isSafePublicHttpUrl(res.url || normalizedUrl)) {
+          const finalRootUrl = res.url || normalizedUrl;
           const html = await res.text();
-          candidates = extractSiteMediaCandidates({
+          const rootMedia = extractSiteMediaCandidates({
             html,
-            pageUrl: res.url || normalizedUrl,
+            pageUrl: finalRootUrl,
             excludeUrls: core?.brand.logoDataUrl ? [core.brand.logoDataUrl] : [],
             maxItems: 16,
           });
+          const extra = await crawlAdditionalHighValuePages({
+            rootUrl: finalRootUrl,
+            rootHtml: html,
+            rootLogoUrls: core?.brand.logoDataUrl ? [core.brand.logoDataUrl] : [],
+            maxTotalPages: 6,
+            timeoutBudgetMs: 14_000,
+          });
+          crawledPages = [
+            { url: finalRootUrl, markdown: html.slice(0, 6000) },
+            ...extra.extraPages,
+          ];
+          candidates = mergeMultiPageMediaCandidates(
+            [rootMedia, extra.extraMediaCandidates],
+            32
+          );
         }
       } catch {
         // leave empty if direct fetch also fails
@@ -787,9 +986,9 @@ export async function refreshBrandMediaAssetsWorkflow(input: {
   if (providers.mode === "live" && candidates.length > 0) {
     try {
       const probed = await probeSiteMediaCandidates(candidates, {
-        maxCount: 16,
-        concurrency: 6,
-        timeoutMs: 3500,
+        maxCount: 24,
+        concurrency: 8,
+        timeoutMs: 4000,
       });
       if (probed.length > 0) {
         candidates = probed;
@@ -808,6 +1007,8 @@ export async function refreshBrandMediaAssetsWorkflow(input: {
   let mergedAssets: BrandMediaAssetItem[] = [];
   const logoToExclude =
     getExistingWorkspaceCoreState(input.workspaceId)?.brand.logoDataUrl ?? null;
+  const crawledPageUrls =
+    crawledPages.length > 0 ? crawledPages.map((p) => p.url) : [normalizedUrl];
 
   if (getExistingWorkspaceCoreState(input.workspaceId)) {
     const updatedCore = updateWorkspaceCoreState(input.workspaceId, (wsDraft) => {
@@ -815,9 +1016,17 @@ export async function refreshBrandMediaAssetsWorkflow(input: {
         wsDraft.brand.mediaAssets,
         candidates,
         normalizedUrl,
-        logoToExclude
+        logoToExclude,
+        crawledPageUrls
       );
       wsDraft.brand.mediaAssets = mergedAssets;
+      if (crawledPages.length > 0) {
+        wsDraft.brand.crawledPages = mergeCrawledPagesList(
+          wsDraft.brand.crawledPages,
+          crawledPages,
+          fallbackTitle
+        );
+      }
     });
     mergedAssets = updatedCore.brand.mediaAssets ?? mergedAssets;
   }
@@ -831,8 +1040,15 @@ export async function refreshBrandMediaAssetsWorkflow(input: {
               obDraft.mediaAssets,
               candidates,
               normalizedUrl,
-              obDraft.logoUrl
+              obDraft.logoUrl,
+              crawledPageUrls
             );
+      if (crawledPages.length > 0) {
+        obDraft.crawledPagesCount = Math.max(
+          crawledPages.length,
+          obDraft.crawledPagesCount
+        );
+      }
     });
   }
 
@@ -842,6 +1058,7 @@ export async function refreshBrandMediaAssetsWorkflow(input: {
     assets: mergedAssets,
     addedCount: Math.max(0, afterCount - beforeCount),
     crawledUrl: normalizedUrl,
+    pagesCrawledCount: Math.max(crawledPages.length, 1),
   };
 }
 
