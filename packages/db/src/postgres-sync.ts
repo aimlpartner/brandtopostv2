@@ -391,6 +391,7 @@ interface GlobalStorePointers {
   };
   __btpHydratedAtMs?: Map<string, number>;
   __btpDirtyWorkspaces?: Set<string>;
+  __btpDeletedPostIdsByWorkspace?: Map<string, Set<string>>;
   __btpDirtyGlobal?: boolean;
   __btpPendingFlushPromises?: Set<Promise<void>>;
   __btpUserEmailByWorkspace?: Map<
@@ -413,6 +414,68 @@ function getDirtyWorkspaces(): Set<string> {
     g.__btpDirtyWorkspaces = new Set<string>();
   }
   return g.__btpDirtyWorkspaces;
+}
+
+function getDeletedPostIdsMap(): Map<string, Set<string>> {
+  if (!g.__btpDeletedPostIdsByWorkspace) {
+    g.__btpDeletedPostIdsByWorkspace = new Map<string, Set<string>>();
+  }
+  return g.__btpDeletedPostIdsByWorkspace;
+}
+
+export function markWorkspacePostDeleted(
+  workspaceId: string,
+  postId: string
+): void {
+  if (!workspaceId || !postId) return;
+  const map = getDeletedPostIdsMap();
+  let set = map.get(workspaceId);
+  if (!set) {
+    set = new Set<string>();
+    map.set(workspaceId, set);
+  }
+  set.add(postId);
+}
+
+function pickNewerPostRecord(
+  a: WorkspacePostRecord,
+  b: WorkspacePostRecord
+): WorkspacePostRecord {
+  if (b.version !== a.version) {
+    return b.version > a.version ? b : a;
+  }
+  const aTime = Date.parse(a.updatedAtIso || a.createdAtIso || "") || 0;
+  const bTime = Date.parse(b.updatedAtIso || b.createdAtIso || "") || 0;
+  if (bTime !== aTime) {
+    return bTime > aTime ? b : a;
+  }
+  if (!a.finalAssetR2Key && b.finalAssetR2Key) {
+    return b;
+  }
+  return a;
+}
+
+export function mergeWorkspacePosts(
+  localPosts: WorkspacePostRecord[],
+  remotePosts: WorkspacePostRecord[],
+  deletedIds?: ReadonlySet<string>
+): WorkspacePostRecord[] {
+  const byId = new Map<string, WorkspacePostRecord>();
+  for (const post of remotePosts) {
+    if (!post?.id || deletedIds?.has(post.id)) continue;
+    byId.set(post.id, structuredClone(post));
+  }
+  for (const post of localPosts) {
+    if (!post?.id || deletedIds?.has(post.id)) continue;
+    const existing = byId.get(post.id);
+    byId.set(
+      post.id,
+      structuredClone(existing ? pickNewerPostRecord(existing, post) : post)
+    );
+  }
+  return Array.from(byId.values()).sort((a, b) =>
+    (b.createdAtIso || "").localeCompare(a.createdAtIso || "")
+  );
 }
 
 function getPendingPromises(): Set<Promise<void>> {
@@ -747,6 +810,32 @@ async function persistSingleWorkspaceToPostgres(
       },
     });
 
+  const [existingSettingsRow] = await db
+    .select()
+    .from(workspaceSettings)
+    .where(eq(workspaceSettings.workspaceId, workspaceId))
+    .limit(1);
+
+  const existingRemoteSnap = (
+    existingSettingsRow?.visualPrefs as
+      | { __btpLiveSnapshot?: LivePersistedWorkspaceSnapshot }
+      | undefined
+  )?.__btpLiveSnapshot;
+  const remotePosts = Array.isArray(existingRemoteSnap?.posts)
+    ? existingRemoteSnap.posts
+    : [];
+  const deletedIds = getDeletedPostIdsMap().get(workspaceId);
+  const mergedPosts = mergeWorkspacePosts(
+    snap.posts ?? [],
+    remotePosts,
+    deletedIds
+  );
+  snap.posts = mergedPosts;
+  if (!g.__btpWorkspacePostsStore) {
+    g.__btpWorkspacePostsStore = new Map();
+  }
+  g.__btpWorkspacePostsStore.set(workspaceId, structuredClone(mergedPosts));
+
   const quota = PLAN_QUOTAS[plan];
   await db
     .insert(workspaceSettings)
@@ -780,6 +869,11 @@ async function persistSingleWorkspaceToPostgres(
         stripeSubscriptionId: billing?.stripeSubscriptionId ?? null,
       },
     });
+
+  getHydratedAtMap().set(workspaceId, snap.savedAtMs);
+  if (deletedIds) {
+    deletedIds.clear();
+  }
 
   if (ob) {
     await db
@@ -1037,49 +1131,56 @@ export async function flushPendingPostgresWrites(): Promise<void> {
     return;
   }
 
-  const dirty = Array.from(getDirtyWorkspaces());
-  getDirtyWorkspaces().clear();
+  const pending = getPendingPromises();
 
-  if (g.__btpDirtyGlobal) {
-    g.__btpDirtyGlobal = false;
-    if (g.__btpPhase6Memory) {
-      const db = getDb();
-      for (const client of g.__btpPhase6Memory.mcpClientsById.values()) {
-        try {
-          await db
-            .insert(mcpClients)
-            .values({
-              id: isUuid(client.id)
-                ? client.id
-                : deterministicUuidFromKey(`mcp_client:${client.clientId}`),
-              clientId: client.clientId,
-              clientName: client.clientName,
-              redirectUris: client.redirectUris,
-              grantTypes: client.grantTypes,
-              tokenEndpointAuthMethod: client.tokenEndpointAuthMethod,
-            })
-            .onConflictDoNothing();
-        } catch (err) {
-          logger.warn({ err }, "Failed to persist global MCP OAuth client");
+  for (let pass = 0; pass < 3; pass += 1) {
+    const dirty = Array.from(getDirtyWorkspaces());
+    getDirtyWorkspaces().clear();
+
+    if (g.__btpDirtyGlobal) {
+      g.__btpDirtyGlobal = false;
+      if (g.__btpPhase6Memory) {
+        const db = getDb();
+        for (const client of g.__btpPhase6Memory.mcpClientsById.values()) {
+          try {
+            await db
+              .insert(mcpClients)
+              .values({
+                id: isUuid(client.id)
+                  ? client.id
+                  : deterministicUuidFromKey(`mcp_client:${client.clientId}`),
+                clientId: client.clientId,
+                clientName: client.clientName,
+                redirectUris: client.redirectUris,
+                grantTypes: client.grantTypes,
+                tokenEndpointAuthMethod: client.tokenEndpointAuthMethod,
+              })
+              .onConflictDoNothing();
+          } catch (err) {
+            logger.warn({ err }, "Failed to persist global MCP OAuth client");
+          }
         }
       }
     }
-  }
 
-  const pending = getPendingPromises();
-  for (const wsId of dirty) {
-    const p = persistSingleWorkspaceToPostgres(wsId).catch((err: unknown) => {
-      logger.error(
-        { workspaceId: wsId, err },
-        "Failed to flush workspace state to Supabase Postgres"
-      );
-    });
-    pending.add(p);
-    void p.finally(() => pending.delete(p));
-  }
+    for (const wsId of dirty) {
+      const p = persistSingleWorkspaceToPostgres(wsId).catch((err: unknown) => {
+        logger.error(
+          { workspaceId: wsId, err },
+          "Failed to flush workspace state to Supabase Postgres"
+        );
+      });
+      pending.add(p);
+      void p.finally(() => pending.delete(p));
+    }
 
-  if (pending.size > 0) {
-    await Promise.all(Array.from(pending));
+    if (pending.size > 0) {
+      await Promise.all(Array.from(pending));
+    }
+
+    if (getDirtyWorkspaces().size === 0 && !g.__btpDirtyGlobal) {
+      break;
+    }
   }
 }
 
@@ -1124,12 +1225,32 @@ export async function hydrateWorkspaceFromPostgres(
       )?.__btpLiveSnapshot;
 
       const localAt = getHydratedAtMap().get(workspaceId) ?? 0;
-      if (rawSnap && rawSnap.savedAtMs >= localAt) {
+      const isDirty = getDirtyWorkspaces().has(workspaceId);
+      if (rawSnap && (localAt === 0 || rawSnap.savedAtMs > localAt)) {
         const wasLegacy = !rawSnap.liveCleanV2 || !rawSnap.liveCleanV3;
         const cleanSnap = sanitizeLegacyDummySnapshot(workspaceId, rawSnap);
-        applySnapshotToMemory(workspaceId, cleanSnap);
-        if (wasLegacy) {
-          scheduleWorkspacePostgresSync(workspaceId);
+        if (isDirty) {
+          // Do not overwrite uncommitted in-memory changes (e.g., newly generated posts in flight)
+          const existingLocalPosts =
+            g.__btpWorkspacePostsStore?.get(workspaceId) ?? [];
+          const mergedPosts = mergeWorkspacePosts(
+            existingLocalPosts,
+            cleanSnap.posts ?? [],
+            getDeletedPostIdsMap().get(workspaceId)
+          );
+          if (!g.__btpWorkspacePostsStore) {
+            g.__btpWorkspacePostsStore = new Map();
+          }
+          g.__btpWorkspacePostsStore.set(workspaceId, mergedPosts);
+          getHydratedAtMap().set(
+            workspaceId,
+            Math.max(localAt, cleanSnap.savedAtMs)
+          );
+        } else {
+          applySnapshotToMemory(workspaceId, cleanSnap);
+          if (wasLegacy) {
+            scheduleWorkspacePostgresSync(workspaceId);
+          }
         }
       }
 

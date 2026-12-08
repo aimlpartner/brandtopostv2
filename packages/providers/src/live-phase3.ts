@@ -440,7 +440,7 @@ export class GeminiLlmGatewayAdapter implements LlmGatewayPort {
           GEMINI_MODELS.visionSaliency,
         ];
 
-    const perModelTimeoutMs = isFastStructuredTask ? 12000 : 16000;
+    const perModelTimeoutMs = isFastStructuredTask ? 9000 : 10000;
 
     let lastErr: unknown;
     for (const model of failoverChain) {
@@ -489,7 +489,7 @@ export class GeminiImagePlateAdapter implements ImagePlatePort {
   }): Promise<{ pngBuffer: Buffer; costMicros: number }> {
     const env = getEnv();
     const apiKey = env.GEMINI_API_KEY ?? "";
-    const safePrompt = `Magazine-grade editorial photography or fine architectural illustration: ${input.prompt}. Rich natural lighting, tactile materials, shallow depth of field, intentional calm negative space in the upper or lower third for clean typography. Avoid recognizable close-up human faces (hands, silhouettes, environments, and objects are welcome). Strictly NO text, NO letters, NO words, NO numbers, NO watermarks, NO logos, NO stock clichés, NO neon tech gradients.`;
+    const safePrompt = `Magazine-grade editorial photography or fine architectural illustration: ${input.prompt}. Rich natural lighting, tactile materials, shallow depth of field, intentional calm negative space in the upper or lower third for clean typography. Avoid recognizable close-up human faces (hands, silhouettes, environments, and objects are welcome). Strictly NO text, NO letters, NO words, NO numbers, NO readable phone screens, NO engraved logos, NO watermarks, NO stock clichés, NO neon tech gradients.`;
 
     const plateChain = [
       { model: "gemini-3.1-flash-image", timeoutMs: 15000 },

@@ -4,7 +4,11 @@ import {
   getOrCreateOnboardingState,
   updateOnboardingState,
 } from "./onboarding-store";
-import { sanitizeLegacyDummySnapshot } from "./postgres-sync";
+import {
+  mergeWorkspacePosts,
+  sanitizeLegacyDummySnapshot,
+} from "./postgres-sync";
+import type { WorkspacePostRecord } from "./posts-store";
 import {
   getExistingWorkspaceCoreState,
   getOrCreateWorkspaceCoreState,
@@ -153,5 +157,60 @@ describe("Phase 2 WorkspaceCoreState store", () => {
       "creator_sahilbloom",
     ]);
     expect(cleaned.core?.activeStyleId).toBe("creator_sahilbloom");
+  });
+
+  it("mergeWorkspacePosts preserves local newly generated posts, resolves higher version, and respects deletedIds", () => {
+    const basePost = (
+      id: string,
+      version: number,
+      createdAtIso: string,
+      topic: string
+    ): WorkspacePostRecord => ({
+      id,
+      workspaceId: "ws_1",
+      status: "draft",
+      statusLabel: "Draft",
+      sourceKind: "guided",
+      postType: "story",
+      topic,
+      proof: "",
+      voiceStyleId: "own",
+      voiceName: "My own voice",
+      brandBlendUsed: true,
+      bodyText: "Post body text here.",
+      firstCommentText: "",
+      autoFirstComment: false,
+      scheduledForIso: null,
+      visualFormat: "single",
+      visualStatus: "ready",
+      visualSpec: null,
+      visualConceptLabel: "AI Visual",
+      customArtDirection: "",
+      uploadedMediaDataUrl: null,
+      finalAssetR2Key: version > 1 ? `workspaces/ws_1/posts/${id}/v${version}/final.png` : null,
+      qcScore: 9,
+      version,
+      createdAtIso,
+      updatedAtIso: createdAtIso,
+    });
+
+    const localNew = basePost("post_new_local", 2, "2026-12-08T09:10:00.000Z", "New local post");
+    const localOlder = basePost("post_shared", 3, "2026-12-08T08:00:00.000Z", "Local updated");
+    const remoteSharedOlder = basePost("post_shared", 1, "2026-12-08T08:00:00.000Z", "Remote stale");
+    const remoteOther = basePost("post_remote_only", 1, "2026-12-08T09:05:00.000Z", "Remote concurrent post");
+    const remoteDeleted = basePost("post_deleted", 1, "2026-12-08T07:00:00.000Z", "Should stay deleted");
+
+    const merged = mergeWorkspacePosts(
+      [localNew, localOlder],
+      [remoteSharedOlder, remoteOther, remoteDeleted],
+      new Set(["post_deleted"])
+    );
+
+    expect(merged.map((p) => p.id)).toEqual([
+      "post_new_local",
+      "post_remote_only",
+      "post_shared",
+    ]);
+    expect(merged.find((p) => p.id === "post_shared")?.version).toBe(3);
   });
 });

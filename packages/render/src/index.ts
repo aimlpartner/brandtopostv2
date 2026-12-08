@@ -346,22 +346,25 @@ function buildPlateScrimGradientCss(
 ): string {
   const isLightInk = textInkHex.toUpperCase() === "#FAF7F2";
   const cStrong = isLightInk
-    ? "rgba(12,12,11,0.80)"
-    : "rgba(247,246,242,0.90)";
+    ? "rgba(10,10,10,0.88)"
+    : "rgba(247,246,242,0.96)";
   const cMid = isLightInk
-    ? "rgba(12,12,11,0.38)"
-    : "rgba(247,246,242,0.52)";
+    ? "rgba(10,10,10,0.62)"
+    : "rgba(247,246,242,0.80)";
+  const cSoft = isLightInk
+    ? "rgba(10,10,10,0.18)"
+    : "rgba(247,246,242,0.28)";
   const cZero = isLightInk
-    ? "rgba(12,12,11,0)"
+    ? "rgba(10,10,10,0)"
     : "rgba(247,246,242,0)";
 
   if (originY < 0.35) {
-    return `linear-gradient(180deg, ${cStrong} 0%, ${cMid} 38%, ${cZero} 70%, ${cMid} 100%)`;
+    return `linear-gradient(180deg, ${cStrong} 0%, ${cMid} 36%, ${cSoft} 64%, ${cZero} 80%, ${cMid} 100%)`;
   }
   if (originY >= 0.45) {
-    return `linear-gradient(0deg, ${cStrong} 0%, ${cMid} 40%, ${cZero} 72%, ${cMid} 100%)`;
+    return `linear-gradient(0deg, ${cStrong} 0%, ${cMid} 38%, ${cSoft} 66%, ${cZero} 82%, ${cMid} 100%)`;
   }
-  return `linear-gradient(180deg, ${cMid} 0%, ${cStrong} 48%, ${cZero} 82%, ${cMid} 100%)`;
+  return `linear-gradient(180deg, ${cSoft} 0%, ${cStrong} 46%, ${cMid} 68%, ${cZero} 86%, ${cMid} 100%)`;
 }
 
 export function compileVisualSpecToHtml(
@@ -413,14 +416,18 @@ export function compileVisualSpecToHtml(
             )}</div>`;
 
       if (slide.layoutMode === "bottom_paper_band") {
-        const bandMark =
+        const bandMarkInline =
           spec.brandBlendUsed && assets.brandLogoDataUrl
-            ? `<div class="brand-mark" style="bottom:44px;right:56px;"><img src="${assets.brandLogoDataUrl}" alt="Brand" /></div>`
-            : `<div class="monogram-mark" style="bottom:44px;right:56px;color:#121210;border-color:rgba(18,18,16,0.22);background:#FFFFFF;">${escapeHtml(
+            ? `<div class="band-brand-mark"><img src="${assets.brandLogoDataUrl}" alt="Brand" /></div>`
+            : `<div class="band-monogram-mark" style="color:#121210;border-color:rgba(18,18,16,0.22);background:#FFFFFF;">${escapeHtml(
                 spec.brandBlendUsed && assets.brandName
                   ? assets.brandName.charAt(0).toUpperCase()
                   : monogram
               )}</div>`;
+        const footerLabel =
+          spec.brandBlendUsed && assets.brandName
+            ? `${spec.authorSignature} · ${assets.brandName}`
+            : spec.authorSignature;
         return `<section class="slide" style="background:${spec.palette.paperHex};color:#121210;">
           <div class="top-plate" style="background:linear-gradient(145deg, ${spec.palette.accentHex} 0%, #0E1726 100%);">
             ${
@@ -435,7 +442,7 @@ export function compileVisualSpecToHtml(
                 <span class="accent-bar" style="background:${spec.palette.accentHex};"></span>
                 ${eyebrow ? `<div class="eyebrow band-eyebrow">${escapeHtml(eyebrow)}</div>` : ""}
               </div>
-              <h1 style="font-size:${Math.min(54, fontSizePx)}px;text-wrap:balance;">${escapeHtml(
+              <h1 style="font-size:${Math.min(54, Math.max(38, fontSizePx))}px;line-height:1.07;text-wrap:balance;color:#121210;">${escapeHtml(
                 slide.headline
               )}</h1>
               ${
@@ -443,10 +450,12 @@ export function compileVisualSpecToHtml(
                   ? `<p class="band-sub">${escapeHtml(slide.supportingText)}</p>`
                   : ""
               }
-              <div class="band-author">${escapeHtml(spec.authorSignature)}</div>
+            </div>
+            <div class="band-footer">
+              <span class="band-author-inline">${escapeHtml(footerLabel)}</span>
+              ${bandMarkInline}
             </div>
           </div>
-          ${bandMark}
           ${pageBadge}
         </section>`;
       }
@@ -499,8 +508,15 @@ export function compileVisualSpecToHtml(
       const scrimCss = plateUrl
         ? buildPlateScrimGradientCss(slide.solvedBox.origin_y, slide.textInkHex)
         : "";
+      const needsFrostedPanel =
+        Boolean(plateUrl) && slide.solvedBox.width < 0.64;
+      const frostedPanelCss = needsFrostedPanel
+        ? `background:${
+            isDarkSlide ? "rgba(14,14,13,0.82)" : "rgba(247,246,242,0.92)"
+          };backdrop-filter:blur(10px);border-radius:16px;padding:30px 34px;box-shadow:0 12px 32px rgba(0,0,0,0.16);`
+        : "";
       const textShadowCss =
-        plateUrl && isDarkSlide
+        plateUrl && isDarkSlide && !needsFrostedPanel
           ? "text-shadow:0 2px 20px rgba(0,0,0,0.42);"
           : "";
 
@@ -510,7 +526,7 @@ export function compileVisualSpecToHtml(
             ? `<img src="${plateUrl}" alt="" class="plate-full" /><div class="plate-scrim" style="background:${scrimCss};"></div>`
             : `<div class="hairline-frame" style="border-color:${slide.textInkHex}22;"></div>`
         }
-        <div class="copy-box" style="left:${leftPct}%;top:${topPct}%;width:${widthPct}%;${textShadowCss}">
+        <div class="copy-box" style="left:${leftPct}%;top:${topPct}%;width:${widthPct}%;${frostedPanelCss}${textShadowCss}">
           <div class="accent-rule" style="background:${
             isBrandCover ? "#FAF7F2" : spec.palette.accentHex
           };opacity:${isBrandCover ? "0.7" : "0.95"};"></div>
@@ -546,18 +562,22 @@ export function compileVisualSpecToHtml(
     .slide { position: relative; width: 1080px; height: 1350px; page-break-after: always; overflow: hidden; font-family: '${spec.fonts.bodyFont}', 'Inter', -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
     .plate-full { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
     .plate-scrim { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
-    .top-plate { position: absolute; top: 0; left: 0; right: 0; height: 72%; overflow: hidden; }
+    .top-plate { position: absolute; top: 0; left: 0; right: 0; height: 69%; overflow: hidden; }
     .top-plate-fade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,0) 76%, rgba(18,18,16,0.16) 100%); pointer-events: none; }
     .plate-img { width: 100%; height: 100%; object-fit: cover; }
     .editorial-grain { position: absolute; inset: 0; background-image: radial-gradient(rgba(255,255,255,0.14) 1px, transparent 1px); background-size: 20px 20px; }
-    .bottom-band { position: absolute; bottom: 0; left: 0; right: 0; height: 28%; padding: 34px 68px 36px; border-top: 1px solid rgba(18,18,16,0.10); display: flex; align-items: center; z-index: 2; }
-    .band-copy { width: 100%; padding-right: 96px; }
-    .band-meta { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }
+    .bottom-band { position: absolute; bottom: 0; left: 0; right: 0; height: 31%; padding: 36px 68px 32px; border-top: 1px solid rgba(18,18,16,0.10); display: flex; flex-direction: column; justify-content: space-between; z-index: 2; }
+    .band-copy { width: 100%; }
+    .band-meta { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
     .accent-bar { display: inline-block; width: 36px; height: 3px; border-radius: 99px; }
     .accent-rule { width: 42px; height: 3px; border-radius: 99px; margin-bottom: 18px; }
     .band-eyebrow { margin-bottom: 0; }
-    .band-sub { margin-top: 10px; font-size: 23px; line-height: 1.38; opacity: 0.78; }
-    .band-author { margin-top: 16px; font-size: 17px; font-weight: 500; opacity: 0.62; letter-spacing: 0.01em; }
+    .band-sub { margin-top: 10px; font-size: 22px; line-height: 1.38; color: #3A3935; opacity: 1; }
+    .band-footer { border-top: 1px solid rgba(18,18,16,0.10); padding-top: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .band-author-inline { font-size: 17px; font-weight: 500; color: #4A4945; letter-spacing: 0.01em; }
+    .band-monogram-mark { width: 44px; height: 44px; border-radius: 999px; border: 1.5px solid; display: flex; align-items: center; justify-content: center; font-family: '${spec.fonts.displayFont}', 'Instrument Serif', Georgia, serif; font-size: 19px; font-weight: 600; flex-shrink: 0; }
+    .band-brand-mark { width: 44px; height: 44px; border-radius: 12px; background: #FFFFFF; padding: 6px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .band-brand-mark img { width: 100%; height: 100%; object-fit: contain; }
     .hairline-frame { position: absolute; inset: 40px; border: 1px solid; border-radius: 20px; pointer-events: none; z-index: 1; }
     .copy-box { position: absolute; z-index: 2; }
     .eyebrow { font-size: 15px; text-transform: uppercase; letter-spacing: 0.16em; opacity: 0.78; margin-bottom: 14px; font-weight: 600; }

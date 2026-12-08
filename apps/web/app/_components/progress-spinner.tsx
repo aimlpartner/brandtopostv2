@@ -41,8 +41,9 @@ export function CircularProgressSpinner({
   label?: string;
 }) {
   const clamped = Math.min(100, Math.max(0, Math.round(percent)));
-  const px = size === "xs" ? 15 : size === "sm" ? 20 : size === "md" ? 48 : 66;
-  const stroke = size === "xs" ? 2.1 : size === "sm" ? 2.4 : size === "md" ? 3.5 : 4;
+  const px = size === "xs" ? 14 : size === "sm" ? 18 : size === "md" ? 38 : 44;
+  const stroke =
+    size === "xs" ? 2 : size === "sm" ? 2.2 : size === "md" ? 3 : 3.2;
   const radius = (px - stroke * 2) / 2;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference * (1 - clamped / 100);
@@ -69,59 +70,37 @@ export function CircularProgressSpinner({
   if (size === "xs" || size === "sm") {
     return (
       <span className="inline-flex items-center gap-1.5 shrink-0">
-        <span
-          className="relative inline-flex items-center justify-center shrink-0"
-          style={{ width: px, height: px }}
+        <svg
+          width={px}
+          height={px}
+          viewBox={`0 0 ${px} ${px}`}
+          className="-rotate-90 block shrink-0"
           aria-hidden="true"
         >
-          <svg
-            width={px}
-            height={px}
-            viewBox={`0 0 ${px} ${px}`}
-            className="-rotate-90"
-          >
-            <circle
-              cx={px / 2}
-              cy={px / 2}
-              r={radius}
-              fill="none"
-              stroke={trackStroke}
-              strokeWidth={stroke}
-            />
-            <circle
-              cx={px / 2}
-              cy={px / 2}
-              r={radius}
-              fill="none"
-              stroke={arcStroke}
-              strokeWidth={stroke}
-              strokeLinecap="round"
-              strokeDasharray={circumference}
-              strokeDashoffset={offset}
-              style={{ transition: "stroke-dashoffset 180ms ease-out" }}
-            />
-          </svg>
-          <svg
-            width={px}
-            height={px}
-            viewBox={`0 0 ${px} ${px}`}
-            className="absolute inset-0 animate-spin"
-            style={{ animationDuration: "1.1s" }}
-          >
-            <circle
-              cx={px / 2}
-              cy={px / 2}
-              r={radius}
-              fill="none"
-              stroke={arcStroke}
-              strokeOpacity="0.45"
-              strokeWidth={stroke}
-              strokeLinecap="round"
-              strokeDasharray={`${circumference * 0.22} ${circumference}`}
-            />
-          </svg>
-        </span>
-        <span className={`font-mono text-[11px] font-semibold tabular-nums ${textColor}`}>
+          <circle
+            cx={px / 2}
+            cy={px / 2}
+            r={radius}
+            fill="none"
+            stroke={trackStroke}
+            strokeWidth={stroke}
+          />
+          <circle
+            cx={px / 2}
+            cy={px / 2}
+            r={radius}
+            fill="none"
+            stroke={arcStroke}
+            strokeWidth={stroke}
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={offset}
+            style={{ transition: "stroke-dashoffset 180ms ease-out" }}
+          />
+        </svg>
+        <span
+          className={`font-mono text-[11px] font-semibold tabular-nums ${textColor}`}
+        >
           {clamped}%
         </span>
       </span>
@@ -129,16 +108,17 @@ export function CircularProgressSpinner({
   }
 
   return (
-    <div className="flex flex-col items-center justify-center gap-2.5 text-center">
+    <div className="flex flex-col items-center justify-center gap-2 text-center">
       <div
-        className="relative inline-flex items-center justify-center"
+        className="relative inline-flex items-center justify-center shrink-0"
         style={{ width: px, height: px }}
       >
         <svg
           width={px}
           height={px}
           viewBox={`0 0 ${px} ${px}`}
-          className="-rotate-90"
+          className="-rotate-90 block"
+          aria-hidden="true"
         >
           <circle
             cx={px / 2}
@@ -161,30 +141,8 @@ export function CircularProgressSpinner({
             style={{ transition: "stroke-dashoffset 220ms ease-out" }}
           />
         </svg>
-        <svg
-          width={px}
-          height={px}
-          viewBox={`0 0 ${px} ${px}`}
-          className="absolute inset-0 animate-spin"
-          style={{ animationDuration: "1.25s" }}
-          aria-hidden="true"
-        >
-          <circle
-            cx={px / 2}
-            cy={px / 2}
-            r={radius}
-            fill="none"
-            stroke={arcStroke}
-            strokeOpacity="0.32"
-            strokeWidth={stroke}
-            strokeLinecap="round"
-            strokeDasharray={`${circumference * 0.2} ${circumference}`}
-          />
-        </svg>
         <span
-          className={`font-mono ${
-            size === "lg" ? "text-[14px]" : "text-[11px]"
-          } font-semibold tabular-nums ${textColor}`}
+          className={`absolute inset-0 flex items-center justify-center font-mono text-[10px] font-semibold tabular-nums ${textColor}`}
         >
           {clamped}%
         </span>

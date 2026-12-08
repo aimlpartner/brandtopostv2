@@ -175,4 +175,80 @@ describe("@brandtopost/render", () => {
     expect(renderedHtml).not.toContain("AI ART-DIRECTED EDITORIAL 4:5 PLATE");
     expect(renderedHtml).not.toContain("QC ");
   });
+
+  it("renders structured band-footer on bottom_paper_band and frosted panel on narrow continuous overlays", () => {
+    const bandHtml = compileVisualSpecToHtml(
+      {
+        version: 1,
+        aspectRatio: "4:5",
+        visualFamily: "editorial_still_life",
+        brandBlendUsed: true,
+        palette: {
+          paperHex: "#F7F6F2",
+          inkHex: "#121210",
+          accentHex: "#134E8E",
+        },
+        fonts: { displayFont: "Instrument Serif", bodyFont: "Inter" },
+        authorSignature: "Garvit Bansal",
+        slides: [
+          {
+            slideIndex: 0,
+            kind: "single",
+            eyebrow: "Crew Workflow",
+            headline: "Book verified production crews fast.",
+            supportingText: "Stop chasing groups at midnight before a shoot.",
+            layoutMode: "bottom_paper_band",
+            solvedBox: { origin_x: 0.065, origin_y: 0.72, width: 0.87, height: 0.24 },
+            measuredLuminance: 245,
+            textInkHex: "#121210",
+            logoCorner: "bottom_right",
+            logoVariant: "monogram",
+          },
+        ],
+      },
+      {
+        brandName: "KNWN",
+        plateDataUrlsBySlide: { 0: "data:image/jpeg;base64,/9j/4AAQ" },
+      }
+    );
+
+    expect(bandHtml).toContain('class="bottom-band"');
+    expect(bandHtml).toContain('class="band-footer"');
+    expect(bandHtml).toContain("Garvit Bansal · KNWN");
+
+    const narrowOverlayHtml = compileVisualSpecToHtml(
+      {
+        version: 1,
+        aspectRatio: "4:5",
+        visualFamily: "editorial_still_life",
+        brandBlendUsed: true,
+        palette: {
+          paperHex: "#F7F6F2",
+          inkHex: "#121210",
+          accentHex: "#134E8E",
+        },
+        fonts: { displayFont: "Instrument Serif", bodyFont: "Inter" },
+        authorSignature: "Garvit Bansal",
+        slides: [
+          {
+            slideIndex: 0,
+            kind: "single",
+            headline: "We said no to 11 requests.",
+            layoutMode: "continuous_overlay",
+            solvedBox: { origin_x: 0.45, origin_y: 0.48, width: 0.46, height: 0.34 },
+            measuredLuminance: 210,
+            textInkHex: "#121210",
+            logoCorner: "top_left",
+            logoVariant: "monogram",
+          },
+        ],
+      },
+      {
+        brandName: "KNWN",
+        plateDataUrlsBySlide: { 0: "data:image/jpeg;base64,/9j/4AAQ" },
+      }
+    );
+
+    expect(narrowOverlayHtml).toContain("backdrop-filter:blur(10px)");
+  });
 });

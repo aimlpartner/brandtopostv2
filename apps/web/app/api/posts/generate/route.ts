@@ -195,6 +195,14 @@ export async function POST(request: NextRequest) {
               }
             }
 
+            if (
+              !getOrCreateWorkspacePosts(user.workspaceId).some(
+                (p) => p.id === createdPost.id
+              )
+            ) {
+              prependWorkspacePost(user.workspaceId, createdPost);
+            }
+
             await flushPendingPostgresWrites();
 
             try {
@@ -209,7 +217,10 @@ export async function POST(request: NextRequest) {
               ownerUserId: user.userId,
               fullName: user.fullName,
             });
-            const posts = getOrCreateWorkspacePosts(user.workspaceId);
+            const rawPosts = getOrCreateWorkspacePosts(user.workspaceId);
+            const posts = rawPosts.some((p) => p.id === createdPost.id)
+              ? rawPosts
+              : [createdPost, ...rawPosts];
 
             send({
               type: "done",

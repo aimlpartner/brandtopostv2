@@ -9,6 +9,7 @@ import type {
 import { getOrCreateWorkspaceCoreState } from "./workspace-store";
 import {
   isLivePostgresMode,
+  markWorkspacePostDeleted,
   scheduleWorkspacePostgresSync,
 } from "./postgres-sync";
 
@@ -489,6 +490,7 @@ export function deleteWorkspacePostById(
   const current = getOrCreateWorkspacePosts(workspaceId);
   const filtered = current.filter((p) => p.id !== postId);
   getPostsMap().set(workspaceId, filtered);
+  markWorkspacePostDeleted(workspaceId, postId);
   scheduleWorkspacePostgresSync(workspaceId);
   return structuredClone(filtered);
 }

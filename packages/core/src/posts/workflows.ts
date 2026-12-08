@@ -360,24 +360,78 @@ export async function runVisualGenerateWorkflow(input: {
           "base64"
         )}`;
 
-        emit(
-          64,
-          76,
-          72,
-          82,
-          "analyzing_saliency",
-          "Analyzing focal subject & contrast zone…"
-        );
+        const wantsTextOverPhoto =
+          /\b(overlay|text\s+over|on\s+photo|full\s+bleed\s+text|magazine\s+cover)\b/i.test(
+            input.customArtDirection ?? existing.customArtDirection ?? ""
+          );
+        const needsSaliency =
+          wantsTextOverPhoto || currentSpec.visualFamily === "ink_sketch";
 
-        const saliency = await providers.vision.analyzePlateSaliency(
-          plate.pngBuffer
-        );
-        const zoneLum = saliency.free_space_luminance ?? 55;
-        const solved = solveContinuousSlidePlacement({
-          saliency,
-          measuredZoneLuminance: zoneLum,
-          brandBlendUsed: currentSpec.brandBlendUsed,
-        });
+        let guaranteedLayoutMode:
+          | "continuous_overlay"
+          | "bottom_paper_band"
+          | "matte_editorial"
+          | "svg_data" = "bottom_paper_band";
+        let guaranteedBox = {
+          origin_x: 0.065,
+          origin_y: 0.72,
+          width: 0.87,
+          height: 0.24,
+        };
+        let zoneLum = 245;
+        let guaranteedInk: "#121210" | "#FAF7F2" = "#121210";
+        let guaranteedLogoCorner:
+          | "top_left"
+          | "top_right"
+          | "bottom_left"
+          | "bottom_right" = "bottom_right";
+        let guaranteedLogoVariant: "monogram" | "dark_svg" | "light_svg" =
+          currentSpec.brandBlendUsed ? "dark_svg" : "monogram";
+
+        if (needsSaliency) {
+          emit(
+            64,
+            76,
+            72,
+            82,
+            "analyzing_saliency",
+            "Analyzing focal subject & contrast zone…"
+          );
+
+          const saliency = await providers.vision.analyzePlateSaliency(
+            plate.pngBuffer
+          );
+          zoneLum = saliency.free_space_luminance ?? 55;
+          const solved = solveContinuousSlidePlacement({
+            saliency,
+            measuredZoneLuminance: zoneLum,
+            brandBlendUsed: currentSpec.brandBlendUsed,
+          });
+
+          const safeInkOverlay =
+            currentSpec.visualFamily === "ink_sketch" &&
+            zoneLum >= 210 &&
+            solved.solvedBox.width >= 0.68 &&
+            (solved.solvedBox.origin_y <= 0.14 ||
+              solved.solvedBox.origin_y >= 0.62);
+
+          if (wantsTextOverPhoto || safeInkOverlay) {
+            guaranteedLayoutMode = solved.layoutMode;
+            guaranteedBox = solved.solvedBox;
+            guaranteedInk = solved.textInkHex;
+            guaranteedLogoCorner = solved.logoCorner;
+            guaranteedLogoVariant = solved.logoVariant;
+          }
+        } else {
+          emit(
+            64,
+            76,
+            72,
+            82,
+            "preparing_layout",
+            "Balancing editorial layout & typography…"
+          );
+        }
 
         currentSpec = {
           ...currentSpec,
@@ -386,12 +440,12 @@ export async function runVisualGenerateWorkflow(input: {
               ? {
                   ...s,
                   cleanPlateR2Key: plateKey,
-                  layoutMode: solved.layoutMode,
-                  solvedBox: solved.solvedBox,
+                  layoutMode: guaranteedLayoutMode,
+                  solvedBox: guaranteedBox,
                   measuredLuminance: zoneLum,
-                  logoCorner: solved.logoCorner,
-                  textInkHex: solved.textInkHex,
-                  logoVariant: solved.logoVariant,
+                  logoCorner: guaranteedLogoCorner,
+                  textInkHex: guaranteedInk,
+                  logoVariant: guaranteedLogoVariant,
                 }
               : s
           ),
@@ -551,7 +605,7 @@ export async function runVisualGenerateWorkflow(input: {
       correlationId: getCorrelationId(),
     });
 
-    const saved = updateWorkspacePostById(
+    let saved = updateWorkspacePostById(
       input.workspaceId,
       input.postId,
       (draft) => {
@@ -569,6 +623,27 @@ export async function runVisualGenerateWorkflow(input: {
         draft.version = transitioned.nextVersion;
       }
     );
+
+    if (!saved) {
+      const recovered: WorkspacePostRecord = {
+        ...existing,
+        visualFormat: resolvedFormat,
+        visualStatus: transitioned.nextStatus,
+        visualSpec: currentSpec,
+        visualConceptLabel: describeVisualConcept(
+          currentSpec,
+          resolvedFormat,
+          input.customArtDirection ?? existing.customArtDirection
+        ),
+        uploadedMediaDataUrl: null,
+        finalAssetR2Key: finalAssetR2Key,
+        qcScore,
+        version: Math.max(existing.version + 1, transitioned.nextVersion),
+        updatedAtIso: new Date().toISOString(),
+      };
+      prependWorkspacePost(input.workspaceId, recovered);
+      saved = recovered;
+    }
 
     recordUsageLedgerEntry({
       workspaceId: input.workspaceId,

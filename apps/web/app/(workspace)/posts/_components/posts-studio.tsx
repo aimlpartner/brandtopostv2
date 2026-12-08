@@ -170,6 +170,7 @@ export function PostsStudio({
   // Real-time streaming percentage progress & double-click locks
   const genProgress = useSmoothServerProgress();
   const submittingRef = useRef(false);
+  const lastLocalMutationAtRef = useRef<number>(0);
   const [pendingCardMeta, setPendingCardMeta] = useState<{
     topic: string;
     voiceName: string;
@@ -269,6 +270,13 @@ export function PostsStudio({
     const es = new EventSource("/api/onboarding/events");
     es.onmessage = (evt) => {
       try {
+        if (
+          submittingRef.current ||
+          busyVisualPostIdsRef.current.size > 0 ||
+          Date.now() - lastLocalMutationAtRef.current < 5000
+        ) {
+          return;
+        }
         const parsed = JSON.parse(evt.data) as { table?: string };
         if (
           parsed.table === "posts" ||
@@ -276,6 +284,13 @@ export function PostsStudio({
           parsed.table === "writing_styles"
         ) {
           void getPostsWorkspaceSnapshotAction().then((snap) => {
+            if (
+              submittingRef.current ||
+              busyVisualPostIdsRef.current.size > 0 ||
+              Date.now() - lastLocalMutationAtRef.current < 5000
+            ) {
+              return;
+            }
             setWs(snap.ws);
             setPosts(snap.posts);
           });
@@ -448,6 +463,7 @@ export function PostsStudio({
           },
         }));
         await new Promise((r) => window.setTimeout(r, 180));
+        lastLocalMutationAtRef.current = Date.now();
         setWs(done.ws);
         setPosts(done.posts);
         router.refresh();
@@ -512,8 +528,14 @@ export function PostsStudio({
           });
 
           await genProgress.finish("Post ready!");
+          lastLocalMutationAtRef.current = Date.now();
+          const mergedDonePosts =
+            done.createdPost &&
+            !done.posts.some((p) => p.id === done.createdPost!.id)
+              ? [done.createdPost, ...done.posts]
+              : done.posts;
           setWs(done.ws);
-          setPosts(done.posts);
+          setPosts(mergedDonePosts);
           setTopic("");
           setProof("");
           setCustomArtDirection("");
@@ -581,8 +603,14 @@ export function PostsStudio({
           });
 
           await genProgress.finish("Post saved!");
+          lastLocalMutationAtRef.current = Date.now();
+          const mergedDonePosts =
+            done.createdPost &&
+            !done.posts.some((p) => p.id === done.createdPost!.id)
+              ? [done.createdPost, ...done.posts]
+              : done.posts;
           setWs(done.ws);
-          setPosts(done.posts);
+          setPosts(mergedDonePosts);
           setManualText("");
           setCustomArtDirection("");
           setFilterTab("all");
@@ -649,13 +677,15 @@ export function PostsStudio({
       <div className="relative">
         {inner}
         {vp && (
-          <div className="absolute inset-0 z-20 bg-[#F7F6F2]/88 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center border-y border-rule">
-            <CircularProgressSpinner
-              percent={vp.percent}
-              size="md"
-              tone="cobalt"
-              label={vp.label}
-            />
+          <div className="absolute inset-0 z-20 bg-[#F7F6F2]/88 backdrop-blur-sm flex flex-col items-center justify-center gap-2.5 p-5 text-center border-y border-rule">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-rule shadow-xs">
+              <CircularProgressSpinner
+                percent={vp.percent}
+                size="xs"
+                tone="cobalt"
+              />
+              <span className="text-xs font-medium text-ink">{vp.label}</span>
+            </div>
           </div>
         )}
       </div>
@@ -665,12 +695,12 @@ export function PostsStudio({
       return wrapWithVisualOverlay(
         <div className="border-y border-[#E0DFDC] bg-[#F6F5F1] p-6 flex flex-col items-center justify-center min-h-[240px] gap-2.5">
           {!vp && (
-            <CircularProgressSpinner
-              percent={55}
-              size="md"
-              tone="cobalt"
-              label="Art Director designing 4:5 editorial visual…"
-            />
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-rule shadow-xs">
+              <CircularProgressSpinner percent={55} size="xs" tone="cobalt" />
+              <span className="text-xs font-medium text-ink">
+                Art Director designing 4:5 visual…
+              </span>
+            </div>
           )}
         </div>
       );
@@ -1853,14 +1883,18 @@ export function PostsStudio({
                         </div>
 
                         {pendingCardMeta.wantsVisual && (
-                          <div className="border-y border-[#E0DFDC] bg-[#F7F6F2] aspect-[4/5] p-6 flex flex-col items-center justify-center gap-4">
-                            <CircularProgressSpinner
-                              percent={genProgress.progress.percent}
-                              size="lg"
-                              tone="cobalt"
-                              label={genProgress.progress.label}
-                            />
-                            <div className="w-full max-w-[220px] h-1.5 rounded-full bg-surface overflow-hidden">
+                          <div className="border-y border-[#E0DFDC] bg-[#F7F6F2] aspect-[4/5] p-6 flex flex-col items-center justify-center gap-3">
+                            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-rule shadow-xs">
+                              <CircularProgressSpinner
+                                percent={genProgress.progress.percent}
+                                size="xs"
+                                tone="cobalt"
+                              />
+                              <span className="text-xs font-medium text-ink">
+                                {genProgress.progress.label}
+                              </span>
+                            </div>
+                            <div className="w-full max-w-[220px] h-1 rounded-full bg-surface overflow-hidden">
                               <div
                                 className="h-full bg-cobalt rounded-full transition-all duration-200"
                                 style={{
