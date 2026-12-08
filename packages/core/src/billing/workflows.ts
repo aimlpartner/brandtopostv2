@@ -6,12 +6,15 @@ import type {
 } from "@brandtopost/contracts";
 import {
   appendAuditLogEntry,
+  getExistingVoiceAndTeamState,
+  getExistingWorkspaceCoreState,
   getOrCreateWorkspaceBillingState,
   getWorkspaceMonthlyUsageSummary,
   hasProcessedWebhookEvent,
   markWebhookEventProcessed,
   updateVoiceAndTeamState,
   updateWorkspaceBillingState,
+  updateWorkspaceCoreState,
   type WorkspaceBillingState,
   type WorkspaceMonthlyUsageSummary,
 } from "@brandtopost/db";
@@ -98,12 +101,21 @@ export function applyWorkspacePlanTierWorkflow(input: {
     }
   });
 
-  updateVoiceAndTeamState(input.workspaceId, (vt) => {
-    vt.callSchedule.callMinutesLimit = quotas.monthlyCallMinutesLimit;
-    if (input.resetBaselines) {
-      vt.callSchedule.callMinutesUsedThisMonth = 0;
-    }
-  });
+  if (getExistingVoiceAndTeamState(input.workspaceId)) {
+    updateVoiceAndTeamState(input.workspaceId, (vt) => {
+      vt.callSchedule.callMinutesLimit = quotas.monthlyCallMinutesLimit;
+      if (input.resetBaselines) {
+        vt.callSchedule.callMinutesUsedThisMonth = 0;
+      }
+    });
+  }
+
+  if (getExistingWorkspaceCoreState(input.workspaceId)) {
+    updateWorkspaceCoreState(input.workspaceId, (coreDraft) => {
+      coreDraft.plan = input.plan;
+      coreDraft.visualsLimit = quotas.monthlyVisualsLimit;
+    });
+  }
 
   appendAuditLogEntry({
     workspaceId: input.workspaceId,

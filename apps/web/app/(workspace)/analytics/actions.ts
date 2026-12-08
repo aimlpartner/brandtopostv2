@@ -11,6 +11,7 @@ import {
   startStripeCheckoutWorkflow,
 } from "@brandtopost/core";
 import {
+  flushPendingPostgresWrites,
   getExistingOnboardingState,
   getOrCreateWorkspaceAnalyticsState,
   getOrCreateWorkspaceCoreState,
@@ -341,6 +342,7 @@ export async function switchWorkspacePlanInDemoAction(
         plan: input.plan,
         actor: `user:${user.userId}`,
       });
+      await flushPendingPostgresWrites();
       revalidatePath("/analytics");
       revalidatePath("/posts");
       return buildAnalyticsSnapshotForUser(user);

@@ -387,6 +387,8 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
     ).slice(0, 6);
 
     const updated = updateOnboardingState(input.workspaceId, (draft) => {
+      draft.hasCompanyBrand = true;
+      draft.websiteUrl = input.websiteUrl;
       draft.siteCrawlStatus = "ready";
       draft.brandName = cleanBrandName;
       if (extracted.selectedLogoUrl) {

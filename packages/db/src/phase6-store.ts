@@ -7,7 +7,10 @@ import type {
 } from "@brandtopost/contracts";
 import { hashSecretToken } from "./voice-team-store";
 import { REAL_ICP_INSPIRATION_POSTS } from "./icp-inspiration-seed";
-import { updateWorkspaceCoreState } from "./workspace-store";
+import {
+  getExistingWorkspaceCoreState,
+  updateWorkspaceCoreState,
+} from "./workspace-store";
 import {
   isLivePostgresMode,
   scheduleGlobalArtifactsPostgresSync,
@@ -132,13 +135,16 @@ export function updateWorkspaceBillingState(
   mutator(next);
   next.updatedAtIso = new Date().toISOString();
   mem.billingByWorkspace.set(workspaceId, next);
+  scheduleWorkspacePostgresSync(workspaceId);
 
-  const usage = getWorkspaceMonthlyUsageSummary(workspaceId);
-  updateWorkspaceCoreState(workspaceId, (ws) => {
-    ws.plan = next.plan;
-    ws.visualsLimit = next.monthlyVisualsLimit;
-    ws.visualsUsed = usage.visualsUsed;
-  });
+  if (getExistingWorkspaceCoreState(workspaceId)) {
+    const usage = getWorkspaceMonthlyUsageSummary(workspaceId);
+    updateWorkspaceCoreState(workspaceId, (ws) => {
+      ws.plan = next.plan;
+      ws.visualsLimit = next.monthlyVisualsLimit;
+      ws.visualsUsed = usage.visualsUsed;
+    });
+  }
 
   return structuredClone(next);
 }
@@ -167,12 +173,15 @@ export function recordUsageLedgerEntry(input: {
     createdAtIso: now.toISOString(),
   };
   mem.usageLedgerByIdempotency.set(input.idempotencyKey, entry);
+  scheduleWorkspacePostgresSync(input.workspaceId);
 
-  const summary = getWorkspaceMonthlyUsageSummary(input.workspaceId, now);
-  updateWorkspaceCoreState(input.workspaceId, (ws) => {
-    ws.visualsUsed = summary.visualsUsed;
-    ws.visualsLimit = summary.visualsLimit;
-  });
+  if (getExistingWorkspaceCoreState(input.workspaceId)) {
+    const summary = getWorkspaceMonthlyUsageSummary(input.workspaceId, now);
+    updateWorkspaceCoreState(input.workspaceId, (ws) => {
+      ws.visualsUsed = summary.visualsUsed;
+      ws.visualsLimit = summary.visualsLimit;
+    });
+  }
 
   return { entry: structuredClone(entry), deduplicated: false };
 }

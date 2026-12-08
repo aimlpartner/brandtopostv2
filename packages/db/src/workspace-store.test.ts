@@ -5,8 +5,11 @@ import {
   updateOnboardingState,
 } from "./onboarding-store";
 import {
+  isPopulatedBrandDna,
+  mergeLiveWorkspaceSnapshots,
   mergeWorkspacePosts,
   sanitizeLegacyDummySnapshot,
+  type LivePersistedWorkspaceSnapshot,
 } from "./postgres-sync";
 import type { WorkspacePostRecord } from "./posts-store";
 import {
@@ -212,5 +215,264 @@ describe("Phase 2 WorkspaceCoreState store", () => {
       "post_shared",
     ]);
     expect(merged.find((p) => p.id === "post_shared")?.version).toBe(3);
+  });
+
+  it("mergeLiveWorkspaceSnapshots preserves remote brand, onboarding, voice/team, and ledgers on cold partial billing updates", () => {
+    const workspaceId = `ws_merge_${randomUUID()}`;
+    const ob = getOrCreateOnboardingState({
+      workspaceId,
+      ownerUserId: "user_real_1",
+      fullName: "Design Business",
+    });
+    ob.onboardingCompleted = true;
+    ob.onboardingStep = 8;
+    ob.hasCompanyBrand = true;
+    ob.websiteUrl = "https://weareminim.com";
+    ob.brandName = "MINIM";
+    ob.siteCrawlStatus = "ready";
+
+    const core = getOrCreateWorkspaceCoreState({
+      workspaceId,
+      ownerUserId: "user_real_1",
+      fullName: "Design Business",
+    });
+    core.brand.companyBrandEnabled = true;
+    core.brand.brandName = "MINIM";
+    core.brand.websiteUrl = "https://weareminim.com";
+    core.brand.crawlStatus = "ready";
+    core.brand.primaryHex = "#000000";
+
+    const remoteSnap: LivePersistedWorkspaceSnapshot = {
+      savedAtMs: 1000,
+      liveCleanV2: true,
+      liveCleanV3: true,
+      userEmail: "designbusiness27@gmail.com",
+      userFullName: "Design Business",
+      onboarding: ob,
+      core,
+      posts: [],
+      usageLedger: [
+        {
+          id: "ul_1",
+          workspaceId,
+          periodMonth: "2026-12",
+          metric: "visual_generated",
+          quantity: 5,
+          idempotencyKey: "vis_5",
+          createdAtIso: "2026-12-08T10:00:00.000Z",
+        },
+      ],
+      auditLogs: [
+        {
+          id: "audit_remote_1",
+          workspaceId,
+          actor: "user:1",
+          entityType: "brand",
+          entityId: workspaceId,
+          fromState: "idle",
+          toState: "ready",
+          correlationId: "corr_1",
+          createdAtIso: "2026-12-08T10:05:00.000Z",
+        },
+      ],
+      publicLinks: [
+        {
+          id: "link_1",
+          workspaceId,
+          tokenHash: "hash_1",
+          rawTokenPreview: "tok",
+          kind: "voice_interview",
+          targetId: workspaceId,
+          recipientName: "CEO",
+          senderName: "Founder",
+          prompts: ["Story?"],
+          expiresAtIso: "2026-12-10T00:00:00.000Z",
+          usedAtIso: null,
+          createdAtIso: "2026-12-08T09:00:00.000Z",
+        },
+      ],
+      mcpTokens: [
+        {
+          id: "tok_1",
+          workspaceId,
+          clientId: "cli_1",
+          clientName: "Claude",
+          accessTokenHash: "acc_1",
+          refreshTokenHash: "ref_1",
+          scope: "posts:read",
+          expiresAtIso: "2027-01-01T00:00:00.000Z",
+          revokedAtIso: null,
+          createdAtIso: "2026-12-08T09:00:00.000Z",
+        },
+      ],
+      voiceTeam: {
+        workspaceId,
+        recordings: [
+          {
+            id: "rec_1",
+            workspaceId,
+            mode: "browser",
+            title: "Customer win",
+            speaker: "Design Business",
+            source: "mic",
+            prompts: ["What happened?"],
+            durationSec: 95,
+            durationLabel: "1m 35s",
+            status: "completed",
+            callAttemptNum: 1,
+            audioR2Key: null,
+            transcript: "Real customer win transcript",
+            angles: [],
+            linkedPostId: null,
+            previewCancelUrl: null,
+            createdAtIso: "2026-12-08T09:30:00.000Z",
+          },
+        ],
+        callSchedule: {
+          workspaceId,
+          enabled: false,
+          phoneE164: "",
+          phoneVerified: false,
+          tcpaConsented: false,
+          localCallTime: "09:00",
+          activeDays: [1, 2, 3, 4, 5],
+          retryDelayMins: 15,
+          localPublishTime: "10:00",
+          publishMode: "review_before_publish",
+          autoVisual: true,
+          nextCallAtIso: null,
+          callAttemptsToday: 0,
+          callMinutesUsedThisMonth: 0,
+          callMinutesLimit: 10,
+          lastCallBanner: null,
+          consents: [],
+          verifications: [],
+          version: 1,
+          updatedAtIso: "2026-12-08T09:00:00.000Z",
+        },
+        teamMembers: [],
+        activeCampaign: {
+          id: "camp_1",
+          workspaceId,
+          masterUpdate: "",
+          campaignShareToken: "tok",
+          drafts: [],
+          createdAtIso: "2026-12-08T09:00:00.000Z",
+        },
+        version: 1,
+      },
+    };
+
+    const coldPartialLocal: LivePersistedWorkspaceSnapshot = {
+      savedAtMs: 2000,
+      liveCleanV2: true,
+      liveCleanV3: true,
+      billing: {
+        workspaceId,
+        plan: "pro",
+        stripeCustomerId: "cus_test_1",
+        stripeSubscriptionId: "sub_test_1",
+        monthlyVisualsLimit: 20,
+        monthlyCallMinutesLimit: 60,
+        baselineVisualsUsed: 0,
+        baselineCallSecondsUsed: 0,
+        updatedAtIso: "2026-12-08T15:20:40.481Z",
+      },
+      voiceTeam: {
+        ...structuredClone(remoteSnap.voiceTeam!),
+        recordings: [],
+        callSchedule: {
+          ...structuredClone(remoteSnap.voiceTeam!.callSchedule),
+          callMinutesLimit: 60,
+        },
+      },
+      usageLedger: [],
+      auditLogs: [
+        {
+          id: "audit_local_stripe",
+          workspaceId,
+          actor: "webhook:stripe",
+          entityType: "workspace_plan",
+          entityId: workspaceId,
+          fromState: "free",
+          toState: "pro",
+          correlationId: "corr_2",
+          createdAtIso: "2026-12-08T15:20:40.481Z",
+        },
+      ],
+      publicLinks: [],
+      mcpClients: [],
+      mcpAuthCodes: [],
+      mcpTokens: [],
+    };
+
+    const merged = mergeLiveWorkspaceSnapshots(coldPartialLocal, remoteSnap, undefined, {
+      wasLocalHydrated: false,
+    });
+
+    expect(merged.billing?.plan).toBe("pro");
+    expect(merged.userEmail).toBe("designbusiness27@gmail.com");
+    expect(merged.userFullName).toBe("Design Business");
+    expect(merged.onboarding?.brandName).toBe("MINIM");
+    expect(merged.core?.brand.brandName).toBe("MINIM");
+    expect(merged.core?.brand.websiteUrl).toBe("https://weareminim.com");
+    expect(merged.core?.brain.displayName).toBe("Design Business");
+    expect(merged.voiceTeam?.recordings).toHaveLength(1);
+    expect(merged.voiceTeam?.callSchedule.callMinutesLimit).toBe(60);
+    expect(merged.usageLedger).toHaveLength(1);
+    expect(merged.auditLogs?.map((a) => a.id)).toEqual([
+      "audit_local_stripe",
+      "audit_remote_1",
+    ]);
+    expect(merged.publicLinks).toHaveLength(1);
+    expect(merged.mcpTokens).toHaveLength(1);
+
+    // Also verifies blank cold core does not wipe populated remote brand or real name,
+    // whereas intentional companyBrandEnabled=false toggle on populated brand is kept.
+    const blankCore = getOrCreateWorkspaceCoreState({
+      workspaceId: `ws_blank_${randomUUID()}`,
+      ownerUserId: "user_real_1",
+      fullName: "Founder",
+    });
+    blankCore.brain.headline = "";
+    blankCore.brain.bio = "";
+    blankCore.brand = {
+      companyBrandEnabled: true,
+      brandName: "",
+      websiteUrl: "",
+      crawlStatus: "idle",
+      lastSyncedAtIso: null,
+      primaryHex: "#134E8E",
+      logoSvgR2Key: null,
+      logoDataUrl: null,
+      categoryOneLiner: "",
+      whyNow: "",
+      elevatorPitch: "",
+      foundingOrigin: "",
+      crawledPages: [],
+      softCtas: "",
+      firstCommentCtas: "",
+      verifiedStats: [],
+      brandDocs: {},
+    };
+    expect(isPopulatedBrandDna(blankCore.brand)).toBe(false);
+    expect(isPopulatedBrandDna(core.brand)).toBe(true);
+
+    const rescued = mergeLiveWorkspaceSnapshots(
+      { savedAtMs: 3000, core: blankCore, userFullName: "Founder" },
+      remoteSnap
+    );
+    expect(rescued.core?.brand.brandName).toBe("MINIM");
+    expect(rescued.core?.brain.displayName).toBe("Design Business");
+    expect(rescued.userFullName).toBe("Design Business");
+
+    const intentionallyDisabled = structuredClone(core);
+    intentionallyDisabled.brand.companyBrandEnabled = false;
+    const toggled = mergeLiveWorkspaceSnapshots(
+      { savedAtMs: 4000, core: intentionallyDisabled },
+      remoteSnap
+    );
+    expect(toggled.core?.brand.companyBrandEnabled).toBe(false);
+    expect(toggled.core?.brand.brandName).toBe("MINIM");
   });
 });

@@ -665,6 +665,12 @@ function buildInitialVoiceAndTeamSeed(
   };
 }
 
+export function getExistingVoiceAndTeamState(
+  workspaceId: string
+): VoiceAndTeamWorkspaceState | undefined {
+  return getVoiceTeamMap().get(workspaceId);
+}
+
 export function getOrCreateVoiceAndTeamState(
   workspaceId: string
 ): VoiceAndTeamWorkspaceState {

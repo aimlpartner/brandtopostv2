@@ -3,6 +3,11 @@ import { getEnv } from "@brandtopost/config";
 import { BundleSocialWebhookPayloadSchema } from "@brandtopost/contracts";
 import { reconcileBundleSocialWebhookEvent } from "@brandtopost/core";
 import {
+  flushPendingPostgresWrites,
+  hydrateAllWorkspacesFromPostgres,
+  hydrateWorkspaceFromPostgres,
+} from "@brandtopost/db";
+import {
   createCorrelationId,
   createLogger,
   withCorrelationContext,
@@ -96,7 +101,14 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      if (validated.data.workspaceId) {
+        await hydrateWorkspaceFromPostgres(validated.data.workspaceId);
+      } else {
+        await hydrateAllWorkspacesFromPostgres();
+      }
+
       const reconciled = reconcileBundleSocialWebhookEvent(validated.data);
+      await flushPendingPostgresWrites();
       logger.info(
         {
           event: validated.data.event,

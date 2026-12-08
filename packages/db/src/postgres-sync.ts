@@ -52,7 +52,7 @@ export interface LiveSessionUserHint {
   onboardingStep: number;
 }
 
-interface LivePersistedWorkspaceSnapshot {
+export interface LivePersistedWorkspaceSnapshot {
   savedAtMs: number;
   liveCleanV2?: boolean;
   liveCleanV3?: boolean;
@@ -478,6 +478,217 @@ export function mergeWorkspacePosts(
   );
 }
 
+export function isPopulatedBrandDna(
+  brand: WorkspaceCoreState["brand"] | undefined
+): boolean {
+  if (!brand) return false;
+  return Boolean(
+    brand.crawlStatus === "ready" ||
+      brand.crawlStatus === "crawling" ||
+      brand.lastSyncedAtIso !== null ||
+      brand.websiteUrl.trim().length > 0 ||
+      brand.brandName.trim().length > 0 ||
+      brand.categoryOneLiner.trim().length > 0 ||
+      brand.logoDataUrl ||
+      brand.logoSvgR2Key ||
+      brand.crawledPages.length > 0 ||
+      brand.verifiedStats.length > 0 ||
+      Object.keys(brand.brandDocs ?? {}).length > 0
+  );
+}
+
+function pickRealDisplayName(
+  value: string | undefined | null
+): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed || trimmed === "Founder") {
+    return undefined;
+  }
+  return trimmed;
+}
+
+export function mergeLiveWorkspaceSnapshots(
+  local: LivePersistedWorkspaceSnapshot,
+  remote: LivePersistedWorkspaceSnapshot | undefined,
+  deletedPostIds?: ReadonlySet<string>,
+  opts?: { wasLocalHydrated?: boolean }
+): LivePersistedWorkspaceSnapshot {
+  if (!remote) {
+    return {
+      ...local,
+      posts: mergeWorkspacePosts(local.posts ?? [], [], deletedPostIds),
+    };
+  }
+
+  const wasLocalHydrated = opts?.wasLocalHydrated ?? true;
+
+  let mergedOnboarding = local.onboarding
+    ? structuredClone(local.onboarding)
+    : remote.onboarding
+      ? structuredClone(remote.onboarding)
+      : undefined;
+
+  if (
+    local.onboarding &&
+    remote.onboarding?.onboardingCompleted === true &&
+    !local.onboarding.onboardingCompleted &&
+    local.onboarding.version <= 1 &&
+    local.onboarding.siteCrawlStatus === "idle" &&
+    !local.onboarding.websiteUrl.trim() &&
+    !local.onboarding.spokenAnswer1.trim()
+  ) {
+    mergedOnboarding = structuredClone(remote.onboarding);
+  }
+
+  let mergedCore = local.core
+    ? structuredClone(local.core)
+    : remote.core
+      ? structuredClone(remote.core)
+      : undefined;
+
+  if (mergedCore && remote.core) {
+    if (!wasLocalHydrated && !local.core && local.billing) {
+      mergedCore.plan = local.billing.plan;
+      mergedCore.visualsLimit = local.billing.monthlyVisualsLimit;
+    }
+
+    if (
+      !isPopulatedBrandDna(mergedCore.brand) &&
+      isPopulatedBrandDna(remote.core.brand)
+    ) {
+      mergedCore.brand = structuredClone(remote.core.brand);
+    }
+
+    const remoteRealName = pickRealDisplayName(remote.core.brain.displayName);
+    if (
+      mergedCore.brain.displayName.trim() === "Founder" &&
+      !mergedCore.brain.headline.trim() &&
+      !mergedCore.brain.bio.trim() &&
+      remoteRealName
+    ) {
+      mergedCore.brain.displayName = remoteRealName;
+      if (remote.core.brain.headline.trim()) {
+        mergedCore.brain.headline = remote.core.brain.headline;
+      }
+      if (remote.core.brain.bio.trim()) {
+        mergedCore.brain.bio = remote.core.brain.bio;
+      }
+    }
+  }
+
+  let mergedVoiceTeam = local.voiceTeam
+    ? structuredClone(local.voiceTeam)
+    : remote.voiceTeam
+      ? structuredClone(remote.voiceTeam)
+      : undefined;
+
+  if (mergedVoiceTeam && remote.voiceTeam && !wasLocalHydrated && local.billing) {
+    if (!local.voiceTeam) {
+      mergedVoiceTeam.callSchedule.callMinutesLimit =
+        local.billing.monthlyCallMinutesLimit;
+    } else {
+      const baseRemote = structuredClone(remote.voiceTeam);
+      baseRemote.callSchedule.callMinutesLimit =
+        local.voiceTeam.callSchedule.callMinutesLimit;
+      if (
+        local.voiceTeam.callSchedule.callMinutesUsedThisMonth === 0 &&
+        local.voiceTeam.callSchedule.callMinutesUsedThisMonth <
+          baseRemote.callSchedule.callMinutesUsedThisMonth
+      ) {
+        baseRemote.callSchedule.callMinutesUsedThisMonth = 0;
+      }
+      mergedVoiceTeam = baseRemote;
+    }
+  }
+
+  const ledgerByKey = new Map<string, UsageLedgerRecord>();
+  for (const row of remote.usageLedger ?? []) {
+    if (row?.idempotencyKey) {
+      ledgerByKey.set(row.idempotencyKey, structuredClone(row));
+    }
+  }
+  for (const row of local.usageLedger ?? []) {
+    if (row?.idempotencyKey) {
+      ledgerByKey.set(row.idempotencyKey, structuredClone(row));
+    }
+  }
+
+  const auditById = new Map<string, AuditLogRecord>();
+  for (const row of remote.auditLogs ?? []) {
+    if (row?.id) {
+      auditById.set(row.id, structuredClone(row));
+    }
+  }
+  for (const row of local.auditLogs ?? []) {
+    if (row?.id) {
+      auditById.set(row.id, structuredClone(row));
+    }
+  }
+  const mergedAuditLogs = Array.from(auditById.values())
+    .sort((a, b) => (b.createdAtIso || "").localeCompare(a.createdAtIso || ""))
+    .slice(0, 100);
+
+  const pickArraySlice = <T>(
+    localArr: T[] | undefined,
+    remoteArr: T[] | undefined
+  ): T[] => {
+    if (
+      !wasLocalHydrated &&
+      (!localArr || localArr.length === 0) &&
+      remoteArr &&
+      remoteArr.length > 0
+    ) {
+      return structuredClone(remoteArr);
+    }
+    if (localArr !== undefined) {
+      return structuredClone(localArr);
+    }
+    return remoteArr ? structuredClone(remoteArr) : [];
+  };
+
+  return {
+    savedAtMs: Math.max(local.savedAtMs, Date.now()),
+    liveCleanV2: true,
+    liveCleanV3: true,
+    userEmail: local.userEmail ?? remote.userEmail,
+    userFullName:
+      pickRealDisplayName(local.userFullName) ??
+      pickRealDisplayName(remote.userFullName) ??
+      local.userFullName ??
+      remote.userFullName,
+    userAvatarUrl: local.userAvatarUrl ?? remote.userAvatarUrl,
+    onboarding: mergedOnboarding,
+    core: mergedCore,
+    posts: mergeWorkspacePosts(
+      local.posts ?? [],
+      remote.posts ?? [],
+      deletedPostIds
+    ),
+    analytics: local.analytics
+      ? structuredClone(local.analytics)
+      : remote.analytics
+        ? structuredClone(remote.analytics)
+        : undefined,
+    voiceTeam: mergedVoiceTeam,
+    billing: local.billing
+      ? structuredClone(local.billing)
+      : remote.billing
+        ? structuredClone(remote.billing)
+        : undefined,
+    inspiration: local.inspiration
+      ? structuredClone(local.inspiration)
+      : remote.inspiration
+        ? structuredClone(remote.inspiration)
+        : undefined,
+    usageLedger: Array.from(ledgerByKey.values()),
+    auditLogs: mergedAuditLogs,
+    publicLinks: pickArraySlice(local.publicLinks, remote.publicLinks),
+    mcpClients: pickArraySlice(local.mcpClients, remote.mcpClients),
+    mcpAuthCodes: pickArraySlice(local.mcpAuthCodes, remote.mcpAuthCodes),
+    mcpTokens: pickArraySlice(local.mcpTokens, remote.mcpTokens),
+  };
+}
+
 function getPendingPromises(): Set<Promise<void>> {
   if (!g.__btpPendingFlushPromises) {
     g.__btpPendingFlushPromises = new Set<Promise<void>>();
@@ -592,6 +803,7 @@ function applySnapshotToMemory(
     snap.billing ||
     snap.inspiration ||
     snap.usageLedger ||
+    snap.auditLogs ||
     snap.mcpClients ||
     snap.mcpAuthCodes ||
     snap.mcpTokens
@@ -625,6 +837,20 @@ function applySnapshotToMemory(
           entry.idempotencyKey,
           structuredClone(entry)
         );
+      }
+    }
+    if (snap.auditLogs) {
+      const seenIds = new Set(p6.auditLogs.map((item) => item.id));
+      for (const entry of snap.auditLogs) {
+        if (!entry?.id || seenIds.has(entry.id)) continue;
+        p6.auditLogs.push(structuredClone(entry));
+        seenIds.add(entry.id);
+      }
+      p6.auditLogs.sort((a, b) =>
+        (b.createdAtIso || "").localeCompare(a.createdAtIso || "")
+      );
+      if (p6.auditLogs.length > 500) {
+        p6.auditLogs.length = 500;
       }
     }
     if (snap.mcpClients) {
@@ -720,11 +946,51 @@ async function persistSingleWorkspaceToPostgres(
   }
 
   const db = getDb();
-  const snap = buildSnapshotFromMemory(workspaceId);
+  const [existingSettingsRow] = await db
+    .select()
+    .from(workspaceSettings)
+    .where(eq(workspaceSettings.workspaceId, workspaceId))
+    .limit(1);
+
+  const existingRemoteSnap = (
+    existingSettingsRow?.visualPrefs as
+      | { __btpLiveSnapshot?: LivePersistedWorkspaceSnapshot }
+      | undefined
+  )?.__btpLiveSnapshot;
+
+  const rawLocalSnap = buildSnapshotFromMemory(workspaceId);
+  const deletedIds = getDeletedPostIdsMap().get(workspaceId);
+  const wasLocalHydrated = (getHydratedAtMap().get(workspaceId) ?? 0) > 0;
+  const snap = mergeLiveWorkspaceSnapshots(
+    rawLocalSnap,
+    existingRemoteSnap,
+    deletedIds,
+    { wasLocalHydrated }
+  );
+
   const ob = snap.onboarding;
   const core = snap.core;
   const billing = snap.billing;
   const userMeta = getUserMetaMap().get(workspaceId);
+
+  if (ob && !g.__btpOnboardingStore?.has(workspaceId)) {
+    if (!g.__btpOnboardingStore) g.__btpOnboardingStore = new Map();
+    g.__btpOnboardingStore.set(workspaceId, structuredClone(ob));
+  }
+  if (core) {
+    if (!g.__btpWorkspaceCoreStore) g.__btpWorkspaceCoreStore = new Map();
+    const localCore = g.__btpWorkspaceCoreStore.get(workspaceId);
+    if (!localCore || (!isPopulatedBrandDna(localCore.brand) && isPopulatedBrandDna(core.brand))) {
+      g.__btpWorkspaceCoreStore.set(workspaceId, structuredClone(core));
+    }
+  }
+  if (!g.__btpWorkspacePostsStore) {
+    g.__btpWorkspacePostsStore = new Map();
+  }
+  g.__btpWorkspacePostsStore.set(
+    workspaceId,
+    structuredClone(snap.posts ?? [])
+  );
 
   const ownerUserId =
     (isUuid(ob?.ownerUserId) ? ob?.ownerUserId : undefined) ??
@@ -737,15 +1003,17 @@ async function persistSingleWorkspaceToPostgres(
     snap.userEmail ??
     `user-${ownerUserId.slice(0, 8)}@brandtopost.local`;
   const fullName =
-    ob?.linkedinAccount?.displayName ??
-    core?.brain.displayName ??
-    ob?.fullName ??
-    userMeta?.fullName ??
+    pickRealDisplayName(ob?.linkedinAccount?.displayName) ??
+    pickRealDisplayName(core?.brain.displayName) ??
+    pickRealDisplayName(ob?.fullName) ??
+    pickRealDisplayName(userMeta?.fullName) ??
+    pickRealDisplayName(snap.userFullName) ??
     deriveDisplayNameFromEmail(ownerEmail);
   const avatarUrl =
     ob?.linkedinAccount?.avatarUrl ??
     core?.brain.avatarUrl ??
     userMeta?.avatarUrl ??
+    snap.userAvatarUrl ??
     null;
 
   await db
@@ -766,10 +1034,16 @@ async function persistSingleWorkspaceToPostgres(
 
   const plan = billing?.plan ?? core?.plan ?? "free";
   const onboardingStep = ob?.onboardingStep ?? 1;
-  const onboardingCompleted = ob?.onboardingCompleted ?? false;
+  const onboardingCompleted = Boolean(
+    ob?.onboardingCompleted ||
+      existingRemoteSnap?.onboarding?.onboardingCompleted
+  );
   const icpRole = ob?.icpRole ?? "founder";
-  const hasCompanyBrand =
-    ob?.hasCompanyBrand ?? core?.brand.companyBrandEnabled ?? false;
+  const hasCompanyBrand = Boolean(
+    ob?.hasCompanyBrand ||
+      isPopulatedBrandDna(core?.brand) ||
+      core?.brand.companyBrandEnabled
+  );
   const companyBrandEnabled =
     core?.brand.companyBrandEnabled ?? hasCompanyBrand;
   const timezone = core?.timezone ?? "America/New_York";
@@ -809,32 +1083,6 @@ async function persistSingleWorkspaceToPostgres(
         updatedAt: new Date(),
       },
     });
-
-  const [existingSettingsRow] = await db
-    .select()
-    .from(workspaceSettings)
-    .where(eq(workspaceSettings.workspaceId, workspaceId))
-    .limit(1);
-
-  const existingRemoteSnap = (
-    existingSettingsRow?.visualPrefs as
-      | { __btpLiveSnapshot?: LivePersistedWorkspaceSnapshot }
-      | undefined
-  )?.__btpLiveSnapshot;
-  const remotePosts = Array.isArray(existingRemoteSnap?.posts)
-    ? existingRemoteSnap.posts
-    : [];
-  const deletedIds = getDeletedPostIdsMap().get(workspaceId);
-  const mergedPosts = mergeWorkspacePosts(
-    snap.posts ?? [],
-    remotePosts,
-    deletedIds
-  );
-  snap.posts = mergedPosts;
-  if (!g.__btpWorkspacePostsStore) {
-    g.__btpWorkspacePostsStore = new Map();
-  }
-  g.__btpWorkspacePostsStore.set(workspaceId, structuredClone(mergedPosts));
 
   const quota = PLAN_QUOTAS[plan];
   await db

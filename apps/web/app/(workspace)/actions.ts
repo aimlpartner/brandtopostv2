@@ -595,6 +595,14 @@ export async function recrawlBrandSiteAction(
         draft.brand.crawlStatus = "crawling";
         draft.suggestedIdeas = null;
       });
+      if (getExistingOnboardingState(user.workspaceId)) {
+        updateOnboardingState(user.workspaceId, (ob) => {
+          ob.hasCompanyBrand = true;
+          ob.websiteUrl = normalizedUrl;
+          ob.brandName = brandName;
+          ob.siteCrawlStatus = "running";
+        });
+      }
 
       await flushPendingPostgresWrites();
 
@@ -715,6 +723,17 @@ export async function updateBrandOverviewAction(
         draft.brand.firstCommentCtas = input.firstCommentCtas;
         draft.suggestedIdeas = null;
       });
+      if (getExistingOnboardingState(user.workspaceId)) {
+        updateOnboardingState(user.workspaceId, (ob) => {
+          if (input.brandName) ob.brandName = input.brandName;
+          if (input.categoryOneLiner.trim().length > 0) {
+            ob.extractedOfferSummary = input.categoryOneLiner.slice(0, 380);
+          }
+          if (next.brand.brandName || next.brand.websiteUrl) {
+            ob.hasCompanyBrand = true;
+          }
+        });
+      }
       await enqueueBrainChapterEmbed(user.workspaceId, "brand-overview");
       await flushPendingPostgresWrites();
       revalidatePath("/company");
