@@ -55,6 +55,30 @@ export const PostDraftJsonSchema = z.object({
 });
 export type PostDraftJson = z.infer<typeof PostDraftJsonSchema>;
 
+export const PostComposerTypeSchema = z.enum([
+  "story",
+  "contrarian",
+  "howto",
+  "win",
+  "bts",
+]);
+export type PostComposerTypeDto = z.infer<typeof PostComposerTypeSchema>;
+
+export const PostIdeaSuggestionSchema = z.object({
+  label: z.string().trim().min(2).max(48),
+  type: PostComposerTypeSchema,
+  topic: z.string().trim().min(6).max(260),
+  proof: z.string().trim().max(220).default(""),
+});
+export type PostIdeaSuggestion = z.infer<typeof PostIdeaSuggestionSchema>;
+
+export const PostIdeaSuggestionsBatchSchema = z.object({
+  ideas: z.array(PostIdeaSuggestionSchema).min(1).max(6),
+});
+export type PostIdeaSuggestionsBatch = z.infer<
+  typeof PostIdeaSuggestionsBatchSchema
+>;
+
 export const ConnectedLinkedInAccountSchema = z.object({
   externalTeamId: z.string().min(1),
   externalAccountId: z.string().min(1),

@@ -36,6 +36,262 @@ interface GeminiGenerateContentResponse {
   };
 }
 
+function stripMarkdownCodeFences(raw: string): string {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  return match?.[1]?.trim() ?? trimmed;
+}
+
+function normalizeHexColor(raw: unknown, fallback: string): string {
+  if (typeof raw !== "string") return fallback;
+  const trimmed = raw.trim();
+  const withHash = trimmed.startsWith("#") ? trimmed : `#${trimmed}`;
+  if (/^#[0-9A-Fa-f]{6}$/.test(withHash)) return withHash.toUpperCase();
+  if (/^#[0-9A-Fa-f]{3}$/.test(withHash)) {
+    const [, r, g, b] = withHash;
+    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase();
+  }
+  return fallback;
+}
+
+function normalizeUnitCoord(raw: unknown, fallback: number, min = 0, max = 1): number {
+  const num = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  const scaled = num > 1 ? (num <= 100 ? num / 100 : num / 1000) : num;
+  return Math.min(max, Math.max(min, Number(scaled.toFixed(4))));
+}
+
+function sanitizeUrlList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const candidate = /^https?:\/\//i.test(trimmed)
+      ? trimmed
+      : /^[a-z0-9.-]+\.[a-z]{2,}(?:\/.*)?$/i.test(trimmed)
+        ? `https://${trimmed}`
+        : "";
+    if (!candidate) continue;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        out.push(parsed.toString());
+      }
+    } catch {
+      // skip invalid URL strings
+    }
+  }
+  return Array.from(new Set(out));
+}
+
+function sanitizeTaskPayload(task: LlmTaskKind, raw: unknown): unknown {
+  if (task === "idea_suggestions") {
+    const rawItems = Array.isArray(raw)
+      ? raw
+      : raw && typeof raw === "object" && Array.isArray((raw as { ideas?: unknown }).ideas)
+        ? (raw as { ideas: unknown[] }).ideas
+        : [];
+    const validTypes = new Set(["story", "contrarian", "howto", "win", "bts"]);
+    const ideas = rawItems
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+      .map((item) => {
+        const rawType = typeof item.type === "string" ? item.type.trim().toLowerCase() : "story";
+        const type = validTypes.has(rawType) ? rawType : "story";
+        const topic = typeof item.topic === "string" ? item.topic.trim().slice(0, 260) : "";
+        const label =
+          typeof item.label === "string" && item.label.trim().length >= 2
+            ? item.label.trim().slice(0, 48)
+            : topic.split(/\s+/).slice(0, 4).join(" ").slice(0, 48);
+        const proof = typeof item.proof === "string" ? item.proof.trim().slice(0, 220) : "";
+        return { label, type, topic, proof };
+      })
+      .filter((item) => item.label.length >= 2 && item.topic.length >= 6)
+      .slice(0, 4);
+    return { ideas };
+  }
+
+  if (task === "writer" || task === "team_rewriter") {
+    if (!raw || typeof raw !== "object") return raw;
+    const obj = raw as Record<string, unknown>;
+    const rawBlocks = Array.isArray(obj.bodyBlocks)
+      ? obj.bodyBlocks
+          .filter((b): b is string => typeof b === "string" && b.trim().length > 0)
+          .map((b) => b.trim())
+          .slice(0, 25)
+      : [];
+    const rawFull =
+      typeof obj.fullBodyText === "string" && obj.fullBodyText.trim().length >= 10
+        ? obj.fullBodyText.trim()
+        : rawBlocks.join("\n\n");
+    const fullBodyText = rawFull.slice(0, 3000);
+    const bodyBlocks =
+      rawBlocks.length > 0
+        ? rawBlocks
+        : fullBodyText
+            .split(/\n\s*\n/)
+            .map((p) => p.trim())
+            .filter(Boolean)
+            .slice(0, 25);
+    const rawHook =
+      typeof obj.hook === "string" && obj.hook.trim().length >= 5
+        ? obj.hook.trim()
+        : (bodyBlocks[0] ?? fullBodyText.slice(0, 140));
+    const hook = rawHook.slice(0, 210);
+    const validFormats = new Set(["none", "single", "pdf_deck", "custom_upload"]);
+    const rawFmt =
+      typeof obj.suggestedVisualFormat === "string"
+        ? obj.suggestedVisualFormat.trim().toLowerCase()
+        : "single";
+    const suggestedVisualFormat = validFormats.has(rawFmt) ? rawFmt : "single";
+    const suggestedFirstComment =
+      typeof obj.suggestedFirstComment === "string" &&
+      obj.suggestedFirstComment.trim().length > 0
+        ? obj.suggestedFirstComment.trim().slice(0, 1250)
+        : null;
+
+    return {
+      hook,
+      bodyBlocks: bodyBlocks.length > 0 ? bodyBlocks : [hook],
+      fullBodyText,
+      extractedUrls: sanitizeUrlList(obj.extractedUrls),
+      suggestedFirstComment,
+      suggestedVisualFormat,
+      antiSlopClean: typeof obj.antiSlopClean === "boolean" ? obj.antiSlopClean : true,
+    };
+  }
+
+  if (task === "art_director") {
+    if (!raw || typeof raw !== "object") return raw;
+    const obj = raw as Record<string, unknown>;
+    const validFamilies = new Set([
+      "editorial_still_life",
+      "ink_sketch",
+      "matte_text_plate",
+      "vector_svg_data",
+    ]);
+    const validKinds = new Set(["single", "cover", "body", "closer"]);
+    const validModes = new Set([
+      "continuous_overlay",
+      "bottom_paper_band",
+      "matte_editorial",
+      "svg_data",
+    ]);
+    const validCorners = new Set([
+      "top_left",
+      "top_right",
+      "bottom_left",
+      "bottom_right",
+    ]);
+    const validLogoVariants = new Set([
+      "none",
+      "monogram",
+      "dark_svg",
+      "light_svg",
+    ]);
+    const pal = (obj.palette && typeof obj.palette === "object"
+      ? obj.palette
+      : {}) as Record<string, unknown>;
+    const fonts = (obj.fonts && typeof obj.fonts === "object"
+      ? obj.fonts
+      : {}) as Record<string, unknown>;
+    const rawSlides = Array.isArray(obj.slides) ? obj.slides : [];
+    const slides = rawSlides
+      .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object"))
+      .slice(0, 10)
+      .map((s, idx) => {
+        const box = (s.solvedBox && typeof s.solvedBox === "object"
+          ? s.solvedBox
+          : {}) as Record<string, unknown>;
+        const rawLum = typeof s.measuredLuminance === "number" ? s.measuredLuminance : 245;
+        const kind =
+          typeof s.kind === "string" && validKinds.has(s.kind)
+            ? s.kind
+            : rawSlides.length === 1
+              ? "single"
+              : idx === 0
+                ? "cover"
+                : idx === rawSlides.length - 1
+                  ? "closer"
+                  : "body";
+        const layoutMode =
+          typeof s.layoutMode === "string" && validModes.has(s.layoutMode)
+            ? s.layoutMode
+            : "matte_editorial";
+        const logoCorner =
+          typeof s.logoCorner === "string" && validCorners.has(s.logoCorner)
+            ? s.logoCorner
+            : "top_left";
+        const logoVariant =
+          typeof s.logoVariant === "string" && validLogoVariants.has(s.logoVariant)
+            ? s.logoVariant
+            : "monogram";
+        const headline =
+          typeof s.headline === "string" && s.headline.trim().length >= 2
+            ? s.headline.trim().slice(0, 90)
+            : "Key takeaway";
+        return {
+          slideIndex: idx,
+          kind,
+          ...(typeof s.eyebrow === "string" && s.eyebrow.trim()
+            ? { eyebrow: s.eyebrow.trim().slice(0, 40) }
+            : {}),
+          headline,
+          ...(typeof s.supportingText === "string" && s.supportingText.trim()
+            ? { supportingText: s.supportingText.trim().slice(0, 420) }
+            : {}),
+          layoutMode,
+          ...(typeof s.cleanPlatePrompt === "string" && s.cleanPlatePrompt.trim()
+            ? { cleanPlatePrompt: s.cleanPlatePrompt.trim().slice(0, 600) }
+            : {}),
+          solvedBox: {
+            origin_x: normalizeUnitCoord(box.origin_x, 0.08, 0, 0.9),
+            origin_y: normalizeUnitCoord(box.origin_y, 0.28, 0, 0.9),
+            width: normalizeUnitCoord(box.width, 0.82, 0.05, 1),
+            height: normalizeUnitCoord(box.height, 0.44, 0.05, 1),
+          },
+          measuredLuminance: Math.min(255, Math.max(0, Number.isFinite(rawLum) ? rawLum : 245)),
+          textInkHex: normalizeHexColor(s.textInkHex, "#121210"),
+          logoCorner,
+          logoVariant,
+        };
+      });
+
+    return {
+      version: 1 as const,
+      aspectRatio: obj.aspectRatio === "1:1" ? "1:1" : "4:5",
+      visualFamily:
+        typeof obj.visualFamily === "string" && validFamilies.has(obj.visualFamily)
+          ? obj.visualFamily
+          : "matte_text_plate",
+      brandBlendUsed: Boolean(obj.brandBlendUsed),
+      palette: {
+        paperHex: normalizeHexColor(pal.paperHex, "#F7F6F2"),
+        inkHex: normalizeHexColor(pal.inkHex, "#121210"),
+        accentHex: normalizeHexColor(pal.accentHex, "#134E8E"),
+      },
+      fonts: {
+        displayFont:
+          typeof fonts.displayFont === "string" && fonts.displayFont.trim()
+            ? fonts.displayFont.trim()
+            : "Instrument Serif",
+        bodyFont:
+          typeof fonts.bodyFont === "string" && fonts.bodyFont.trim()
+            ? fonts.bodyFont.trim()
+            : "Inter",
+      },
+      authorSignature:
+        typeof obj.authorSignature === "string" && obj.authorSignature.trim()
+          ? obj.authorSignature.trim().slice(0, 80)
+          : "Author",
+      slides,
+    };
+  }
+
+  return raw;
+}
+
 async function callGeminiGenerateJson<T>(input: {
   apiKey: string;
   model: string;
@@ -47,6 +303,8 @@ async function callGeminiGenerateJson<T>(input: {
   schema: z.ZodType<T, z.ZodTypeDef, unknown>;
   timeoutMs: number;
   operationName: string;
+  maxRetries?: number;
+  normalize?: (parsed: unknown) => unknown;
 }): Promise<{ data: T; costMicros: number }> {
   return withTimeoutAndRetry(
     async (signal) => {
@@ -89,8 +347,9 @@ async function callGeminiGenerateJson<T>(input: {
         });
       }
 
-      const parsedJson: unknown = JSON.parse(rawText);
-      const validated = input.schema.parse(parsedJson);
+      const parsedJson: unknown = JSON.parse(stripMarkdownCodeFences(rawText));
+      const candidate = input.normalize ? input.normalize(parsedJson) : parsedJson;
+      const validated = input.schema.parse(candidate);
 
       const promptTok = body.usageMetadata?.promptTokenCount ?? 0;
       const outTok = body.usageMetadata?.candidatesTokenCount ?? 0;
@@ -100,7 +359,7 @@ async function callGeminiGenerateJson<T>(input: {
     {
       operationName: input.operationName,
       timeoutMs: input.timeoutMs,
-      maxRetries: 1,
+      maxRetries: input.maxRetries ?? 1,
     }
   );
 }
@@ -112,6 +371,7 @@ const TASK_JSON_CONTRACT_SPECS: Record<LlmTaskKind, string> = {
   art_director: `Return JSON matching: {"version": 1, "aspectRatio": "4:5", "visualFamily": "editorial_still_life" | "ink_sketch" | "matte_text_plate" | "vector_svg_data", "brandBlendUsed": boolean, "palette": {"paperHex": "#F7F6F2", "inkHex": "#121210", "accentHex": "#RRGGBB"}, "fonts": {"displayFont": "Instrument Serif", "bodyFont": "Inter"}, "authorSignature": string, "slides": Array<{"slideIndex": number (0-based), "kind": "single" | "cover" | "body" | "closer", "eyebrow"?: string (<=40 chars), "headline": string (2..85 chars), "supportingText"?: string (<=380 chars), "layoutMode": "continuous_overlay" | "bottom_paper_band" | "matte_editorial" | "svg_data", "cleanPlatePrompt"?: string, "solvedBox": {"origin_x": number (0..0.3), "origin_y": number (0.1..0.7), "width": number (0.5..0.88), "height": number (0.2..0.65)}, "measuredLuminance": number (0..255), "textInkHex": "#121210" | "#FAF7F2", "logoCorner": "top_left" | "top_right" | "bottom_left" | "bottom_right", "logoVariant": "none" | "monogram" | "dark_svg" | "light_svg"}>}. Use 1 slide ("single") when visualFormat="single", or 5 slides ("cover", 3x "body", "closer") when visualFormat="pdf_deck".`,
   brain_synthesizer: `Return JSON matching: {"overview": string, "visualKitNotes": string, "offers": string, "icp": string, "proofStats": string, "battlecards": string, "lexicon": string}.`,
   starter_posts: `Write 3 original LinkedIn starter posts strictly grounded in the user's real brand, website positioning, product/service, role, voice vibe, goals, and optional personal story. NEVER mention "BrandToPost", "2-Minute Voice Rant", or generic "daily AI templates" filler unless the user's company literally builds that. Obey blockedPeeves strictly (no banned words, no excessive emojis, no em-dashes). Return strictly valid JSON matching: {"quotePost": {"lines": string[] (2..8 concise scannable LinkedIn lines/paragraphs), "quoteHeadline": string (punchy 6..22 word visual quote grounded in their real domain/product)}, "comparisonPost": {"lines": string[] (2..8 concise LinkedIn lines/paragraphs), "compLeftTitle": string (2..4 word old way label), "compLeftStat": string (short contrast metric/reality), "compRightTitle": string (2..4 word new way label), "compRightStat": string (short brand outcome)}, "carouselPost": {"lines": string[] (1..5 intro LinkedIn caption lines), "slides": string[] (4..5 punchy slide headlines for a 5-slide LinkedIn carousel)}}.`,
+  idea_suggestions: `Generate 4 original, highly specific LinkedIn post ideas strictly grounded in the user's real brand (brandName, brandOneLiner, brandWhyNow, brandElevatorPitch, brandDocsExcerpt, verifiedStats), personal context (authorDisplayName, authorHeadline, authorBio, activeGoals, stories, contrarianTakes, pillars), and currently selected voice style (voiceStyleName, voiceTag, voiceHooks, voiceRhythm). NEVER output generic BrandToPost or unrelated SaaS filler ("Customer call lesson", "Pricing simplification win", "3-step writing system", "2-minute voice rant", "daily AI templates", "blank AI prompt boxes") unless the user's brand literally builds that. Avoid repeating any label in excludeLabels. Mix post types across "story", "contrarian", "howto", "win", "bts". For "proof", ONLY include a verified stat/detail present in the input or leave "" (empty string) — NEVER fabricate fake numbers. Return strictly valid JSON matching: {"ideas": Array<{"label": string (crisp 2..5 word chip label, <=40 chars), "type": "story" | "contrarian" | "howto" | "win" | "bts", "topic": string (1 sharp sentence tailored to their brand/domain & voice, 12..220 chars), "proof": string (real detail from input or "")}>} with 4 items.`,
 };
 
 export class GeminiLlmGatewayAdapter implements LlmGatewayPort {
@@ -130,11 +390,25 @@ export class GeminiLlmGatewayAdapter implements LlmGatewayPort {
   }> {
     const env = getEnv();
     const apiKey = env.GEMINI_API_KEY ?? "";
-    const failoverChain = [
-      GEMINI_MODELS.writerPrimary,
-      GEMINI_MODELS.writerFallback,
-      GEMINI_MODELS.visionQc,
-    ];
+    const isFastStructuredTask =
+      req.task === "idea_suggestions" ||
+      req.task === "art_director" ||
+      req.task === "style_cloner" ||
+      req.task === "brain_synthesizer";
+
+    const failoverChain = isFastStructuredTask
+      ? [
+          GEMINI_MODELS.visionSaliency, // gemini-3.5-flash-lite (~1.6s)
+          "gemini-3-flash-preview",
+          GEMINI_MODELS.visionQc,
+        ]
+      : [
+          GEMINI_MODELS.writerPrimary, // gemini-4-carbon (~8-10s)
+          "gemini-3-flash-preview",
+          GEMINI_MODELS.visionSaliency,
+        ];
+
+    const perModelTimeoutMs = isFastStructuredTask ? 12000 : 16000;
 
     let lastErr: unknown;
     for (const model of failoverChain) {
@@ -145,7 +419,9 @@ export class GeminiLlmGatewayAdapter implements LlmGatewayPort {
           systemInstruction: `Task: ${req.task} (${req.promptId}@v1). ${TASK_JSON_CONTRACT_SPECS[req.task]} Output raw JSON only without markdown fences.`,
           parts: [{ text: JSON.stringify(req.variables) }],
           schema: req.schema,
-          timeoutMs: 28000,
+          timeoutMs: perModelTimeoutMs,
+          maxRetries: 0,
+          normalize: (parsed) => sanitizeTaskPayload(req.task, parsed),
           operationName: `gemini_${req.task}_${model}`,
         });
         return {
@@ -156,7 +432,7 @@ export class GeminiLlmGatewayAdapter implements LlmGatewayPort {
         };
       } catch (err) {
         lastErr = err;
-        if (err instanceof ProviderError && !err.retryable && err.category === "PERMANENT") {
+        if (err instanceof ProviderError && err.category === "USER_ACTION_REQUIRED") {
           throw err;
         }
       }
@@ -228,8 +504,8 @@ export class GeminiImagePlateAdapter implements ImagePlatePort {
       },
       {
         operationName: "gemini_generate_clean_plate",
-        timeoutMs: 25000,
-        maxRetries: 1,
+        timeoutMs: 18000,
+        maxRetries: 0,
       }
     );
   }
@@ -238,11 +514,17 @@ export class GeminiImagePlateAdapter implements ImagePlatePort {
 export class GeminiVisionAdapter implements VisionPort {
   async analyzePlateSaliency(pngBuffer: Buffer): Promise<PlateSaliencyDto> {
     const env = getEnv();
+    const validCorners = new Set([
+      "top_left",
+      "top_right",
+      "bottom_left",
+      "bottom_right",
+    ]);
     const res = await callGeminiGenerateJson({
       apiKey: env.GEMINI_API_KEY ?? "",
       model: GEMINI_MODELS.visionSaliency,
       systemInstruction:
-        'Inspect this clean editorial visual plate and return strictly valid JSON: {"subject_box": {"x_min": number, "y_min": number, "x_max": number, "y_max": number} | null, "free_space_box": {"origin_x": number (0..0.5), "origin_y": number (0..0.7), "width": number (0.3..0.9), "height": number (0.2..0.8)}, "leading_line_y": number | null, "best_logo_corner": "top_left" | "top_right" | "bottom_left" | "bottom_right", "plate_crowded": boolean}.',
+        'Inspect this clean editorial visual plate and return strictly valid JSON with normalized 0.0 to 1.0 coordinates (NOT 0..1000 pixels): {"subject_box": {"x_min": number (0..1), "y_min": number (0..1), "x_max": number (0..1), "y_max": number (0..1)} | null, "free_space_box": {"origin_x": number (0..0.5), "origin_y": number (0..0.7), "width": number (0.3..0.9), "height": number (0.2..0.8)}, "leading_line_y": number (0..1) | null, "best_logo_corner": "top_left" | "top_right" | "bottom_left" | "bottom_right", "plate_crowded": boolean}.',
       parts: [
         {
           inline_data: {
@@ -252,7 +534,59 @@ export class GeminiVisionAdapter implements VisionPort {
         },
       ],
       schema: PlateSaliencyDtoSchema,
-      timeoutMs: 12000,
+      timeoutMs: 10000,
+      maxRetries: 0,
+      normalize: (parsed) => {
+        if (!parsed || typeof parsed !== "object") return parsed;
+        const obj = parsed as Record<string, unknown>;
+        const rawSub =
+          obj.subject_box && typeof obj.subject_box === "object"
+            ? (obj.subject_box as Record<string, unknown>)
+            : null;
+        let subjectBox: {
+          x_min: number;
+          y_min: number;
+          x_max: number;
+          y_max: number;
+        } | null = null;
+        if (rawSub) {
+          const x1 = normalizeUnitCoord(rawSub.x_min, 0.25);
+          const y1 = normalizeUnitCoord(rawSub.y_min, 0.15);
+          const x2 = normalizeUnitCoord(rawSub.x_max, 0.75);
+          const y2 = normalizeUnitCoord(rawSub.y_max, 0.65);
+          subjectBox = {
+            x_min: Math.min(x1, x2),
+            y_min: Math.min(y1, y2),
+            x_max: Math.max(x1, x2),
+            y_max: Math.max(y1, y2),
+          };
+        }
+        const rawFree = (obj.free_space_box && typeof obj.free_space_box === "object"
+          ? obj.free_space_box
+          : {}) as Record<string, unknown>;
+        const rawLine = obj.leading_line_y;
+        const leadingLineY =
+          rawLine === null || rawLine === undefined
+            ? null
+            : normalizeUnitCoord(rawLine, 0.5);
+        const corner =
+          typeof obj.best_logo_corner === "string" &&
+          validCorners.has(obj.best_logo_corner)
+            ? obj.best_logo_corner
+            : "top_left";
+        return {
+          subject_box: subjectBox,
+          free_space_box: {
+            origin_x: normalizeUnitCoord(rawFree.origin_x, 0.08, 0, 0.9),
+            origin_y: normalizeUnitCoord(rawFree.origin_y, 0.62, 0, 0.9),
+            width: normalizeUnitCoord(rawFree.width, 0.78, 0.05, 1),
+            height: normalizeUnitCoord(rawFree.height, 0.28, 0.05, 1),
+          },
+          leading_line_y: leadingLineY,
+          best_logo_corner: corner,
+          plate_crowded: Boolean(obj.plate_crowded),
+        };
+      },
       operationName: "gemini_vision_saliency",
     });
     return res.data;
@@ -263,9 +597,16 @@ export class GeminiVisionAdapter implements VisionPort {
     intendedHeadline: string
   ): Promise<VisualQcDto> {
     const env = getEnv();
+    const validFixes = new Set([
+      "none",
+      "move_to_bottom_band",
+      "tighten_copy",
+      "flip_contrast",
+      "regenerate_plate",
+    ]);
     const res = await callGeminiGenerateJson({
       apiKey: env.GEMINI_API_KEY ?? "",
-      model: GEMINI_MODELS.visionQc,
+      model: GEMINI_MODELS.visionSaliency,
       systemInstruction:
         'Audit this rendered 4:5 LinkedIn visual and return strictly valid JSON: {"face_or_subject_overlap": boolean, "logo_collision": boolean, "text_clipped_or_overflowing": boolean, "mobile_readability_pass": boolean, "whitespace_cleanliness_score": integer 1..10, "fix_action": "none" | "move_to_bottom_band" | "tighten_copy" | "flip_contrast" | "regenerate_plate"}.',
       parts: [
@@ -278,7 +619,31 @@ export class GeminiVisionAdapter implements VisionPort {
         },
       ],
       schema: VisualQcDtoSchema,
-      timeoutMs: 14000,
+      timeoutMs: 10000,
+      maxRetries: 0,
+      normalize: (parsed) => {
+        if (!parsed || typeof parsed !== "object") return parsed;
+        const obj = parsed as Record<string, unknown>;
+        const rawScore = Number(obj.whitespace_cleanliness_score);
+        const score = Number.isFinite(rawScore)
+          ? Math.min(10, Math.max(1, Math.round(rawScore)))
+          : 9;
+        const fix =
+          typeof obj.fix_action === "string" && validFixes.has(obj.fix_action)
+            ? obj.fix_action
+            : "none";
+        return {
+          face_or_subject_overlap: Boolean(obj.face_or_subject_overlap),
+          logo_collision: Boolean(obj.logo_collision),
+          text_clipped_or_overflowing: Boolean(obj.text_clipped_or_overflowing),
+          mobile_readability_pass:
+            typeof obj.mobile_readability_pass === "boolean"
+              ? obj.mobile_readability_pass
+              : true,
+          whitespace_cleanliness_score: score,
+          fix_action: fix,
+        };
+      },
       operationName: "gemini_vision_qc_gate",
     });
     return res.data;

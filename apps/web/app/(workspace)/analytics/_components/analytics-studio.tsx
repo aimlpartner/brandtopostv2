@@ -87,7 +87,11 @@ export function AnalyticsStudio({
       [...analytics.posts].sort((a, b) => {
         if (sortBy === "comments") return b.comments - a.comments;
         if (sortBy === "outlier") return b.outlier - a.outlier;
-        return b.impressions - a.impressions;
+        if (b.impressions !== a.impressions) return b.impressions - a.impressions;
+        return (
+          b.likes + b.comments * 2 + b.reposts * 3 -
+          (a.likes + a.comments * 2 + a.reposts * 3)
+        );
       }),
     [analytics.posts, sortBy]
   );
@@ -168,11 +172,21 @@ export function AnalyticsStudio({
                 disabled={isPending}
                 onClick={() => {
                   startTransition(async () => {
-                    const snap = await syncAnalyticsNowAction({ range });
-                    setSnapshot(snap);
-                    showToast(
-                      "Synced latest LinkedIn metrics via bundle.social API"
-                    );
+                    try {
+                      const snap = await syncAnalyticsNowAction({ range });
+                      setSnapshot(snap);
+                      showToast(
+                        snap.error ??
+                          snap.notice ??
+                          "Synced latest LinkedIn metrics"
+                      );
+                    } catch (err) {
+                      showToast(
+                        err instanceof Error
+                          ? err.message
+                          : "Could not sync LinkedIn right now — try again."
+                      );
+                    }
                   });
                 }}
                 className="px-3 py-1.5 bg-white border border-rule hover:border-ink text-xs font-medium rounded-lg text-ink transition-colors disabled:opacity-60"
@@ -202,6 +216,16 @@ export function AnalyticsStudio({
           /* TAB 1: LINKEDIN ANALYTICS (Full-Width, Un-Boxed Editorial)    */
           /* ============================================================= */
           <div className="max-w-[1440px] mx-auto space-y-8">
+            {analytics.syncNotice && (
+              <div className="px-4 py-2.5 rounded-xl bg-surface/80 border border-rule text-xs text-ink-soft flex items-center justify-between gap-3">
+                <span>{analytics.syncNotice}</span>
+                {analytics.lastSyncedAtIso && (
+                  <span className="font-mono text-[10.5px] text-muted shrink-0">
+                    Last sync · {new Date(analytics.lastSyncedAtIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                  </span>
+                )}
+              </div>
+            )}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 lg:gap-0 lg:divide-x divide-rule pb-7 border-b border-rule">
               {activeRangeData.kpis.map((kpi, idx) => (
                 <div
@@ -254,14 +278,14 @@ export function AnalyticsStudio({
                         : "Connect your LinkedIn account to pull real reach trends."}
                     </div>
                   ) : (
-                    activeRangeData.bars.map((bar) => {
+                    activeRangeData.bars.map((bar, barIdx) => {
                       const pct = Math.max(
                         10,
                         Math.round((bar.val / maxBarValue) * 100)
                       );
                       return (
                         <div
-                          key={bar.label}
+                          key={`${bar.label}-${barIdx}`}
                           className="flex-1 flex flex-col items-center justify-end gap-2 h-full group"
                         >
                           <div className="w-full flex-1 flex items-end justify-center relative">

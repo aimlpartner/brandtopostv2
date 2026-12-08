@@ -216,27 +216,29 @@ export function VoiceStudio({
 
   // Close custom dropdowns on outside click or Escape
   useEffect(() => {
-    function onDocMouseDown(e: MouseEvent) {
+    if (!openMenu) return;
+    function onDocPointerDown(e: PointerEvent) {
+      const target = e.target;
       if (
-        callPanelRef.current &&
-        e.target instanceof Node &&
-        !callPanelRef.current.contains(e.target)
+        target instanceof Element &&
+        target.closest(`[data-dropdown-menu="${openMenu}"]`)
       ) {
-        setOpenMenu(null);
+        return;
       }
+      setOpenMenu(null);
     }
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         setOpenMenu(null);
       }
     }
-    document.addEventListener("mousedown", onDocMouseDown);
+    document.addEventListener("pointerdown", onDocPointerDown);
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("mousedown", onDocMouseDown);
+      document.removeEventListener("pointerdown", onDocPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [openMenu]);
 
   // Realtime SSE listener on voice_sessions
   useEffect(() => {
@@ -1643,7 +1645,7 @@ export function VoiceStudio({
                       </div>
                     </div>
                     <div className="sm:col-span-8">
-                      <div className="relative inline-block">
+                      <div className="relative inline-block" data-dropdown-menu="retry">
                         <button
                           type="button"
                           onClick={() =>
@@ -1703,7 +1705,7 @@ export function VoiceStudio({
                         onChange={(e) => setPublishTime(e.target.value)}
                         className="clean-input rounded-lg px-3 py-2 text-xs font-mono text-ink bg-white w-32"
                       />
-                      <div className="relative">
+                      <div className="relative" data-dropdown-menu="pubmode">
                         <button
                           type="button"
                           onClick={() =>

@@ -351,25 +351,128 @@ export class BundleSocialPublisherAdapter implements SocialPublisherPort {
     );
   }
 
-  async fetchAccountAnalytics(input: { externalAccountId: string; days: number }) {
+  async fetchAccountAnalytics(input: {
+    externalAccountId: string;
+    externalTeamId?: string;
+    days: number;
+  }) {
     return withTimeoutAndRetry(
       async (signal) => {
+        let teamId = input.externalTeamId?.trim() || "";
+        if (!teamId) {
+          const listRes = await fetch("https://api.bundle.social/api/v1/team/", {
+            headers: { "x-api-key": this.credentials.apiKey },
+            signal,
+          });
+          if (listRes.ok) {
+            const listJson = (await listRes.json()) as {
+              items?: Array<{ id?: string }>;
+            };
+            for (const item of listJson.items ?? []) {
+              if (!item.id) continue;
+              const detRes = await fetch(
+                `https://api.bundle.social/api/v1/team/${encodeURIComponent(item.id)}`,
+                {
+                  headers: { "x-api-key": this.credentials.apiKey },
+                  signal,
+                }
+              );
+              if (!detRes.ok) continue;
+              const det = (await detRes.json()) as {
+                socialAccounts?: Array<{ id?: string }>;
+              };
+              if (det.socialAccounts?.some((a) => a.id === input.externalAccountId)) {
+                teamId = item.id;
+                break;
+              }
+            }
+          }
+        }
+
+        if (!teamId) {
+          throw new ProviderError({
+            category: "USER_ACTION_REQUIRED",
+            code: "BUNDLE_SOCIAL_TEAM_NOT_FOUND",
+            message: "Could not resolve bundle.social team for this LinkedIn account.",
+            retryable: false,
+          });
+        }
+
         const res = await fetch(
-          `https://api.bundle.social/api/v1/analytics/${encodeURIComponent(input.externalAccountId)}?days=${input.days}`,
+          `https://api.bundle.social/api/v1/analytics/social-account?teamId=${encodeURIComponent(teamId)}&platformType=LINKEDIN`,
           {
             headers: { "x-api-key": this.credentials.apiKey },
             signal,
           }
         );
+
+        if (res.status === 403) {
+          const errText = await res.text().catch(() => "");
+          throw new ProviderError({
+            category: "QUOTA",
+            code: "BUNDLE_SOCIAL_ANALYTICS_PLAN_DISABLED",
+            message:
+              errText.includes("subscription")
+                ? "bundle.social analytics API is disabled on the current subscription tier."
+                : `bundle.social analytics access forbidden (HTTP 403): ${errText.slice(0, 160)}`,
+            retryable: false,
+          });
+        }
+
         if (!res.ok) {
           throw classifyHttpStatus(res.status, "bundle_social");
         }
-        const raw = await res.json();
-        return AccountAnalyticsDtoSchema.parse(raw);
+
+        const raw = (await res.json()) as Record<string, unknown>;
+        const directParsed = AccountAnalyticsDtoSchema.safeParse(raw);
+        if (directParsed.success) {
+          return directParsed.data;
+        }
+
+        // Normalize bundle.social social-account analytics items array into AccountAnalyticsDto
+        const rawItems = Array.isArray(raw.items)
+          ? raw.items
+          : Array.isArray(raw.posts)
+            ? raw.posts
+            : [];
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const normalizedPosts = rawItems
+          .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === "object"))
+          .map((item, idx) => {
+            const rawDate =
+              typeof item.snapshotDate === "string"
+                ? item.snapshotDate.slice(0, 10)
+                : typeof item.createdAt === "string"
+                  ? item.createdAt.slice(0, 10)
+                  : todayIso;
+            const snapshotDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+              ? rawDate
+              : todayIso;
+            return {
+              externalPostId: String(item.externalPostId ?? item.postId ?? item.id ?? `bs_${idx}`),
+              snapshotDate,
+              impressions: Math.max(0, Math.round(Number(item.impressions ?? item.views ?? 0) || 0)),
+              likes: Math.max(0, Math.round(Number(item.likes ?? item.reactions ?? 0) || 0)),
+              comments: Math.max(0, Math.round(Number(item.comments ?? 0) || 0)),
+              reposts: Math.max(0, Math.round(Number(item.reposts ?? item.shares ?? 0) || 0)),
+              profileVisits: Math.max(0, Math.round(Number(item.profileVisits ?? 0) || 0)),
+            };
+          });
+
+        return AccountAnalyticsDtoSchema.parse({
+          externalAccountId: input.externalAccountId,
+          days: input.days,
+          totalImpressions: normalizedPosts.reduce((s, p) => s + p.impressions, 0),
+          totalLikes: normalizedPosts.reduce((s, p) => s + p.likes, 0),
+          totalComments: normalizedPosts.reduce((s, p) => s + p.comments, 0),
+          totalReposts: normalizedPosts.reduce((s, p) => s + p.reposts, 0),
+          posts: normalizedPosts,
+        });
       },
       {
         operationName: "bundle_social_analytics",
         timeoutMs: 12000,
+        maxRetries: 0,
       }
     );
   }

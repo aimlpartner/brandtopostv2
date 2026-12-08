@@ -336,11 +336,19 @@ export function BrainStudio({
 
   const handleSyncLinkedIn = () => {
     startTransition(async () => {
-      const updated = await syncLinkedInBrainAction();
-      setWs(updated);
-      showToast(
-        `Synced ${updated.brain.analyzedPostsCount} LinkedIn posts & refreshed Voice Fingerprint (v6)`
-      );
+      try {
+        const updated = await syncLinkedInBrainAction();
+        setWs(updated);
+        showToast(
+          `Synced ${updated.brain.analyzedPostsCount} LinkedIn posts & refreshed Voice Fingerprint (v6)`
+        );
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : "Could not sync LinkedIn posts right now — try again."
+        );
+      }
     });
   };
 

@@ -2,13 +2,14 @@
 
 import type {
   PostComposerType,
+  SuggestedPostIdeaItem,
   WorkspaceCoreState,
   WorkspacePostRecord,
 } from "@brandtopost/db";
 import { computeLinkedInMobileFold } from "@brandtopost/lint";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   PostEditorModal,
   SchedulePostModal,
@@ -21,6 +22,7 @@ import {
   publishNowAction,
   regeneratePostVisualAction,
   schedulePostAction,
+  suggestPostIdeasAction,
   switchPostVisualFormatAction,
   updatePostCopyAndStatusAction,
   uploadCustomPostVisualAction,
@@ -30,11 +32,17 @@ type PostsFilterTab = "all" | "draft" | "planned" | "scheduled";
 type ComposerMode = "ai" | "manual";
 type VisualPickerChoice = "auto" | "single" | "pdf_deck" | "none";
 
-interface IdeaSuggestion {
-  label: string;
-  type: PostComposerType;
-  topic: string;
-  proof: string;
+function computeClientIdeaContextKey(
+  ws: WorkspaceCoreState,
+  voiceStyleId: string,
+  brandBlend: boolean
+): string {
+  const brandSig =
+    brandBlend && ws.brand.companyBrandEnabled
+      ? `${ws.brand.brandName}|${ws.brand.websiteUrl}|${ws.brand.categoryOneLiner.slice(0, 60)}`
+      : "personal-only";
+  const brainSig = `${ws.brain.headline.slice(0, 40)}|${ws.brain.stories.length}`;
+  return `${voiceStyleId}::${brandSig}::${brainSig}`;
 }
 
 const POST_TYPE_OPTIONS: Array<{ value: PostComposerType; label: string }> = [
@@ -72,115 +80,6 @@ const VISUAL_OPTIONS: Array<{
   },
 ];
 
-const TOPIC_SUGGESTIONS_BRAND: IdeaSuggestion[][] = [
-  [
-    {
-      label: "Customer call lesson",
-      type: "story",
-      topic:
-        "What a founder told me on a call about hating blank AI prompt boxes",
-      proof:
-        "He had 14 untouched ChatGPT drafts and booked 6 demos from 2 voice notes",
-    },
-    {
-      label: "Contrarian LinkedIn take",
-      type: "contrarian",
-      topic:
-        "Posting daily AI templates hurts your reach instead of helping it",
-      proof: "Audited 20 founder accounts and reach dropped on 17 of them",
-    },
-    {
-      label: "Pricing simplification win",
-      type: "win",
-      topic: "Cutting 5 confusing pricing tiers down to 2 clean plans",
-      proof: "Demo-to-paid conversion jumped 31% in 10 days",
-    },
-    {
-      label: "3-step writing system",
-      type: "howto",
-      topic:
-        "How to turn one 2-minute spoken rant into a week of LinkedIn posts",
-      proof:
-        "Record right after a call, strip filler words, pair with 1 clean visual",
-    },
-  ],
-  [
-    {
-      label: "Behind our launch week",
-      type: "bts",
-      topic: "Why we built a free ChatGPT and Claude MCP server on our $0 plan",
-      proof:
-        "Users can edit drafts inside Claude while keeping publish confirmation safe",
-    },
-    {
-      label: "Carousel mistake to avoid",
-      type: "contrarian",
-      topic: "Why AI-generated text images ruin LinkedIn carousels",
-      proof:
-        "Switched to HTML-to-PDF locked to exact brand hex codes with zero typos",
-    },
-    {
-      label: "Quick client fix",
-      type: "win",
-      topic: "Rewriting 4 homepage sections beat a 90-day redesign",
-      proof: "Lifted inbound bookings 38% in 2 weeks",
-    },
-    {
-      label: "Anti-slop checklist",
-      type: "howto",
-      topic: "4 things I delete from every LinkedIn draft before hitting post",
-      proof: "Em dashes, emojis, keyword hashtags, and warm-up intros",
-    },
-  ],
-];
-
-const TOPIC_SUGGESTIONS_PERSONAL: IdeaSuggestion[][] = [
-  [
-    {
-      label: "Hard lesson from this week",
-      type: "story",
-      topic: "A mistake I made at work this week that saved me months later",
-      proof: "Paused a full rewrite and fixed the bottleneck in 30 lines",
-    },
-    {
-      label: "Unpopular industry take",
-      type: "contrarian",
-      topic:
-        "Most career advice tells you to polish your resume instead of showing real work",
-      proof: "2 honest project breakdowns beat 500 cold applications",
-    },
-    {
-      label: "Step-by-step skill breakdown",
-      type: "howto",
-      topic: "How I broke down a messy problem in 3 simple steps",
-      proof: "Cut load time from 4 seconds down to 180ms in 1 afternoon",
-    },
-    {
-      label: "Behind the scenes of my work",
-      type: "bts",
-      topic: "What my actual Tuesday workflow looks like (no productivity hype)",
-      proof: "2 hours deep work before checking Slack or email",
-    },
-  ],
-  [
-    {
-      label: "What changed my mind",
-      type: "story",
-      topic:
-        "1 piece of advice I ignored for 2 years that turned out to be right",
-      proof:
-        "Writing plainly like you speak gets 4x better replies than formal posts",
-    },
-    {
-      label: "Team ownership lesson",
-      type: "contrarian",
-      topic: "More status meetings never fix unclear ownership",
-      proof:
-        "Cut 2 layers of weekly syncs and doubled shipping speed in 30 days",
-    },
-  ],
-];
-
 export function PostsStudio({
   initialWs,
   initialPosts,
@@ -193,7 +92,6 @@ export function PostsStudio({
   const [posts, setPosts] = useState<WorkspacePostRecord[]>(initialPosts);
   const [filterTab, setFilterTab] = useState<PostsFilterTab>("all");
   const [composerMode, setComposerMode] = useState<ComposerMode>("ai");
-  const [suggestionBatch, setSuggestionBatch] = useState(0);
 
   // Composer inputs (pre-hydrated from Story Vault prefill when present!)
   const [postType, setPostType] = useState<PostComposerType>(
@@ -217,11 +115,37 @@ export function PostsStudio({
     initialWs.brand.companyBrandEnabled
   );
 
+  // Dynamic Brand + Voice Idea Suggestions (Zero dummy ideas!)
+  const initialContextKey = computeClientIdeaContextKey(
+    initialWs,
+    initialWs.activeStyleId,
+    initialWs.brand.companyBrandEnabled
+  );
+  const [activeIdeas, setActiveIdeas] = useState<SuggestedPostIdeaItem[]>(() =>
+    initialWs.suggestedIdeas?.contextKey === initialContextKey
+      ? initialWs.suggestedIdeas.items
+      : []
+  );
+  const [ideasLoadedKey, setIdeasLoadedKey] = useState<string>(() =>
+    initialWs.suggestedIdeas?.contextKey === initialContextKey
+      ? initialContextKey
+      : ""
+  );
+  const [ideasLoading, setIdeasLoading] = useState<boolean>(false);
+  const [selectedIdeaLabel, setSelectedIdeaLabel] = useState<string | null>(
+    null
+  );
+  const seenIdeaLabelsRef = useRef<string[]>(
+    initialWs.suggestedIdeas?.contextKey === initialContextKey
+      ? initialWs.suggestedIdeas.items.map((i) => i.label)
+      : []
+  );
+  const ideaFetchSeqRef = useRef<number>(0);
+
   // Custom dropdown open state ("type" | "voice" | "visual" | null)
   const [openMenu, setOpenMenu] = useState<
     "type" | "voice" | "visual" | null
   >(null);
-  const composerRef = useRef<HTMLDivElement | null>(null);
 
   // Mobile card state: expanded "...more" IDs & carousel slide indices
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
@@ -243,33 +167,35 @@ export function PostsStudio({
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 3000);
+    const timer = window.setTimeout(() => setToast(null), 3600);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  // Close custom popovers on click outside or Escape
+  // Close ONLY the currently open custom popover when clicking outside its specific container or pressing Escape
   useEffect(() => {
-    function onDocClick(e: MouseEvent) {
+    if (!openMenu) return;
+    function onDocPointerDown(e: PointerEvent) {
+      const target = e.target;
       if (
-        composerRef.current &&
-        e.target instanceof Node &&
-        !composerRef.current.contains(e.target)
+        target instanceof Element &&
+        target.closest(`[data-dropdown-menu="${openMenu}"]`)
       ) {
-        setOpenMenu(null);
+        return;
       }
+      setOpenMenu(null);
     }
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         setOpenMenu(null);
       }
     }
-    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("pointerdown", onDocPointerDown);
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("pointerdown", onDocPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [openMenu]);
 
   // Subscribe to Realtime SSE stream for live post / visual_specs / writing_styles updates
   useEffect(() => {
@@ -300,15 +226,76 @@ export function PostsStudio({
 
   const activeVoice =
     ws.styles.find((s) => s.id === voiceStyleId) ?? ws.styles[0];
+  const activeVoiceId = activeVoice?.id ?? "own";
   const activeTypeOpt =
     POST_TYPE_OPTIONS.find((o) => o.value === postType) ?? POST_TYPE_OPTIONS[0];
   const activeVisualOpt =
     VISUAL_OPTIONS.find((o) => o.value === visualChoice) ?? VISUAL_OPTIONS[0];
 
-  const ideaBank = ws.brand.companyBrandEnabled
-    ? TOPIC_SUGGESTIONS_BRAND
-    : TOPIC_SUGGESTIONS_PERSONAL;
-  const activeIdeas = ideaBank[suggestionBatch % ideaBank.length] ?? [];
+  const effectiveBrandBlend = ws.brand.companyBrandEnabled && brandBlend;
+  const currentIdeaContextKey = useMemo(
+    () => computeClientIdeaContextKey(ws, activeVoiceId, effectiveBrandBlend),
+    [ws, activeVoiceId, effectiveBrandBlend]
+  );
+
+  const loadIdeasForContext = useCallback(
+    async (opts: { forceRefresh: boolean; excludeLabels?: string[] }) => {
+      const seq = ++ideaFetchSeqRef.current;
+      setIdeasLoading(true);
+      try {
+        const res = await suggestPostIdeasAction({
+          voiceStyleId: activeVoiceId,
+          brandBlend: effectiveBrandBlend,
+          excludeLabels: opts.excludeLabels,
+          forceRefresh: opts.forceRefresh,
+        });
+        if (seq !== ideaFetchSeqRef.current) return;
+        setWs(res.ws);
+        setActiveIdeas(res.ideas);
+        setIdeasLoadedKey(res.contextKey || currentIdeaContextKey);
+        if (opts.forceRefresh) {
+          const merged = Array.from(
+            new Set([
+              ...seenIdeaLabelsRef.current,
+              ...res.ideas.map((i) => i.label),
+            ])
+          ).slice(-16);
+          seenIdeaLabelsRef.current = merged;
+        } else {
+          seenIdeaLabelsRef.current = res.ideas.map((i) => i.label);
+        }
+        if (res.error) {
+          showToast(res.error);
+        }
+      } catch {
+        if (seq === ideaFetchSeqRef.current) {
+          showToast("Could not load ideas right now — click ↻ More to retry.");
+        }
+      } finally {
+        if (seq === ideaFetchSeqRef.current) {
+          setIdeasLoading(false);
+        }
+      }
+    },
+    [activeVoiceId, effectiveBrandBlend, currentIdeaContextKey]
+  );
+
+  // Auto-load tailored ideas whenever Brand DNA / Voice / Brand toggle changes
+  useEffect(() => {
+    if (composerMode !== "ai") return;
+    if (ideasLoadedKey === currentIdeaContextKey && activeIdeas.length > 0) {
+      return;
+    }
+    setSelectedIdeaLabel(null);
+    seenIdeaLabelsRef.current = [];
+    void loadIdeasForContext({ forceRefresh: false });
+  }, [
+    composerMode,
+    currentIdeaContextKey,
+    ideasLoadedKey,
+    activeIdeas.length,
+    loadIdeasForContext,
+  ]);
 
   const filteredPosts = posts.filter((p) => {
     if (filterTab === "all") return true;
@@ -316,8 +303,23 @@ export function PostsStudio({
   });
 
   const authorHeadline = ws.brand.companyBrandEnabled
-    ? `Founder at ${ws.brand.brandName} · ${ws.brain.headline.slice(0, 48)}`
-    : ws.brain.headline.slice(0, 68);
+    ? ws.brain.headline
+      ? `Founder at ${ws.brand.brandName} · ${ws.brain.headline.slice(0, 48)}`
+      : ws.brand.brandName
+        ? `Founder at ${ws.brand.brandName}`
+        : "LinkedIn Creator"
+    : ws.brain.headline.slice(0, 68) || "LinkedIn Creator";
+  const authorInitials =
+    ws.brain.displayName
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase())
+      .join("")
+      .slice(0, 2) || "ME";
+  const safeAuthorAvatar =
+    ws.brain.avatarUrl && !ws.brain.avatarUrl.includes("pravatar.cc")
+      ? ws.brain.avatarUrl
+      : "";
   const cleanBrandDomain = ws.brand.websiteUrl
     .replace(/^https?:\/\//i, "")
     .replace(/^www\./i, "")
@@ -333,31 +335,46 @@ export function PostsStudio({
         return;
       }
       startTransition(async () => {
-        const snap = await generateGuidedPostAction({
-          postType,
-          topic: topic.trim(),
-          proof: proof.trim() || undefined,
-          voiceStyleId: activeVoice?.id ?? "own",
-          brandBlend: ws.brand.companyBrandEnabled && brandBlend,
-          requestedVisualFormat: visualChoice,
-          customArtDirection: customArtDirection.trim() || undefined,
-        });
-        setWs(snap.ws);
-        setPosts(snap.posts);
-        setTopic("");
-        setProof("");
-        setCustomArtDirection("");
-        setFilterTab("all");
-        router.refresh();
-        showToast(
-          snap.createdPost.visualFormat === "none"
-            ? "Text-only post assembled via 6-layer engine"
-            : `Assembled post + ${
-                snap.createdPost.visualFormat === "pdf_deck"
-                  ? "Multi-Slide Vector PDF"
-                  : "Native 4:5 Visual"
-              }`
-        );
+        try {
+          const snap = await generateGuidedPostAction({
+            postType,
+            topic: topic.trim(),
+            proof: proof.trim() || undefined,
+            voiceStyleId: activeVoiceId,
+            brandBlend: effectiveBrandBlend,
+            requestedVisualFormat: visualChoice,
+            customArtDirection: customArtDirection.trim() || undefined,
+          });
+          setWs(snap.ws);
+          setPosts(snap.posts);
+          if (snap.error || !snap.createdPost) {
+            showToast(
+              snap.error ?? "Post generation failed — please try again."
+            );
+            return;
+          }
+          setTopic("");
+          setProof("");
+          setCustomArtDirection("");
+          setSelectedIdeaLabel(null);
+          setFilterTab("all");
+          router.refresh();
+          showToast(
+            snap.createdPost.visualFormat === "none"
+              ? "Text-only post assembled in your voice"
+              : `Assembled post + ${
+                  snap.createdPost.visualFormat === "pdf_deck"
+                    ? "Multi-Slide Vector PDF"
+                    : "Native 4:5 Visual"
+                }`
+          );
+        } catch (err) {
+          showToast(
+            err instanceof Error
+              ? err.message
+              : "Could not generate post right now — please try again."
+          );
+        }
       });
     } else {
       if (manualText.trim().length < 5) {
@@ -365,20 +382,32 @@ export function PostsStudio({
         return;
       }
       startTransition(async () => {
-        const snap = await createManualPostAction({
-          bodyText: manualText.trim(),
-          voiceStyleId: activeVoice?.id ?? "own",
-          brandBlend: ws.brand.companyBrandEnabled && brandBlend,
-          requestedVisualFormat: visualChoice,
-          customArtDirection: customArtDirection.trim() || undefined,
-        });
-        setWs(snap.ws);
-        setPosts(snap.posts);
-        setManualText("");
-        setCustomArtDirection("");
-        setFilterTab("all");
-        router.refresh();
-        showToast("Added manual post with anti-slop & link check");
+        try {
+          const snap = await createManualPostAction({
+            bodyText: manualText.trim(),
+            voiceStyleId: activeVoiceId,
+            brandBlend: effectiveBrandBlend,
+            requestedVisualFormat: visualChoice,
+            customArtDirection: customArtDirection.trim() || undefined,
+          });
+          setWs(snap.ws);
+          setPosts(snap.posts);
+          if (snap.error) {
+            showToast(snap.error);
+            return;
+          }
+          setManualText("");
+          setCustomArtDirection("");
+          setFilterTab("all");
+          router.refresh();
+          showToast("Added manual post with anti-slop & link check");
+        } catch (err) {
+          showToast(
+            err instanceof Error
+              ? err.message
+              : "Could not save manual post right now."
+          );
+        }
       });
     }
   }
@@ -399,16 +428,23 @@ export function PostsStudio({
       const dataUrl = typeof reader.result === "string" ? reader.result : "";
       if (!dataUrl) return;
       startTransition(async () => {
-        const snap = await uploadCustomPostVisualAction({
-          postId: targetPostId,
-          fileName: file.name,
-          mimeType: file.type || "image/png",
-          dataUrl,
-        });
-        setWs(snap.ws);
-        setPosts(snap.posts);
-        setUploadingPostId(null);
-        showToast(`Attached ${file.name} to post`);
+        try {
+          const snap = await uploadCustomPostVisualAction({
+            postId: targetPostId,
+            fileName: file.name,
+            mimeType: file.type || "image/png",
+            dataUrl,
+          });
+          setWs(snap.ws);
+          setPosts(snap.posts);
+          setUploadingPostId(null);
+          showToast(snap.error ?? `Attached ${file.name} to post`);
+        } catch (err) {
+          setUploadingPostId(null);
+          showToast(
+            err instanceof Error ? err.message : "Failed to upload visual."
+          );
+        }
       });
     };
     reader.readAsDataURL(file);
@@ -443,12 +479,20 @@ export function PostsStudio({
             disabled={isPending}
             onClick={() => {
               startTransition(async () => {
-                const snap = await regeneratePostVisualAction({
-                  postId: post.id,
-                });
-                setWs(snap.ws);
-                setPosts(snap.posts);
-                showToast("Retried visual generation");
+                try {
+                  const snap = await regeneratePostVisualAction({
+                    postId: post.id,
+                  });
+                  setWs(snap.ws);
+                  setPosts(snap.posts);
+                  showToast(snap.error ?? "Retried visual generation");
+                } catch (err) {
+                  showToast(
+                    err instanceof Error
+                      ? err.message
+                      : "Visual retry failed — try again."
+                  );
+                }
               });
             }}
             className="px-2.5 py-1 rounded bg-amber-900 text-white text-[11px] font-medium shrink-0"
@@ -467,13 +511,21 @@ export function PostsStudio({
             disabled={isPending}
             onClick={() => {
               startTransition(async () => {
-                const snap = await switchPostVisualFormatAction({
-                  postId: post.id,
-                  targetFormat: "single",
-                });
-                setWs(snap.ws);
-                setPosts(snap.posts);
-                showToast("Generated Native 4:5 visual");
+                try {
+                  const snap = await switchPostVisualFormatAction({
+                    postId: post.id,
+                    targetFormat: "single",
+                  });
+                  setWs(snap.ws);
+                  setPosts(snap.posts);
+                  showToast(snap.error ?? "Generated Native 4:5 visual");
+                } catch (err) {
+                  showToast(
+                    err instanceof Error
+                      ? err.message
+                      : "Visual generation failed."
+                  );
+                }
               });
             }}
             className="flex-1 py-1.5 rounded-lg border border-dashed border-rule hover:border-ink text-[11px] text-muted hover:text-ink transition-colors"
@@ -485,13 +537,23 @@ export function PostsStudio({
             disabled={isPending}
             onClick={() => {
               startTransition(async () => {
-                const snap = await switchPostVisualFormatAction({
-                  postId: post.id,
-                  targetFormat: "pdf_deck",
-                });
-                setWs(snap.ws);
-                setPosts(snap.posts);
-                showToast("Generated multi-slide vector PDF deck");
+                try {
+                  const snap = await switchPostVisualFormatAction({
+                    postId: post.id,
+                    targetFormat: "pdf_deck",
+                  });
+                  setWs(snap.ws);
+                  setPosts(snap.posts);
+                  showToast(
+                    snap.error ?? "Generated multi-slide vector PDF deck"
+                  );
+                } catch (err) {
+                  showToast(
+                    err instanceof Error
+                      ? err.message
+                      : "PDF deck generation failed."
+                  );
+                }
               });
             }}
             className="flex-1 py-1.5 rounded-lg border border-dashed border-rule hover:border-ink text-[11px] text-muted hover:text-ink transition-colors"
@@ -854,12 +916,23 @@ export function PostsStudio({
             disabled={isPending}
             onClick={() => {
               startTransition(async () => {
-                const snap = await regeneratePostVisualAction({
-                  postId: post.id,
-                });
-                setWs(snap.ws);
-                setPosts(snap.posts);
-                showToast("Regenerated clean plate & solved continuous layout");
+                try {
+                  const snap = await regeneratePostVisualAction({
+                    postId: post.id,
+                  });
+                  setWs(snap.ws);
+                  setPosts(snap.posts);
+                  showToast(
+                    snap.error ??
+                      "Regenerated clean plate & solved continuous layout"
+                  );
+                } catch (err) {
+                  showToast(
+                    err instanceof Error
+                      ? err.message
+                      : "Visual regeneration failed."
+                  );
+                }
               });
             }}
             className="hover:text-ink font-medium"
@@ -871,17 +944,26 @@ export function PostsStudio({
             disabled={isPending}
             onClick={() => {
               startTransition(async () => {
-                const snap = await switchPostVisualFormatAction({
-                  postId: post.id,
-                  targetFormat: nextFmt,
-                });
-                setWs(snap.ws);
-                setPosts(snap.posts);
-                showToast(
-                  nextFmt === "pdf_deck"
-                    ? "Switched to Multi-Slide Vector PDF"
-                    : "Switched to Single 4:5 Visual"
-                );
+                try {
+                  const snap = await switchPostVisualFormatAction({
+                    postId: post.id,
+                    targetFormat: nextFmt,
+                  });
+                  setWs(snap.ws);
+                  setPosts(snap.posts);
+                  showToast(
+                    snap.error ??
+                      (nextFmt === "pdf_deck"
+                        ? "Switched to Multi-Slide Vector PDF"
+                        : "Switched to Single 4:5 Visual")
+                  );
+                } catch (err) {
+                  showToast(
+                    err instanceof Error
+                      ? err.message
+                      : "Could not switch visual format."
+                  );
+                }
               });
             }}
             className="hover:text-ink"
@@ -976,7 +1058,7 @@ export function PostsStudio({
       <div className="flex-1 overflow-y-auto px-7 py-6">
         <div className="w-full max-w-[1440px] mx-auto space-y-7">
           {/* TOP: OPEN FULL-WIDTH COMPOSER */}
-          <div ref={composerRef} className="pb-6 border-b border-rule">
+          <div className="pb-6 border-b border-rule">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div className="flex items-center gap-3">
                 <span className="text-[13px] font-semibold text-ink">
@@ -1010,28 +1092,56 @@ export function PostsStudio({
 
               {composerMode === "ai" && (
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  <span className="text-muted text-[11px] mr-0.5">Ideas:</span>
-                  {activeIdeas.map((idea) => (
-                    <button
-                      key={idea.label}
-                      type="button"
-                      onClick={() => {
-                        setPostType(idea.type);
-                        setTopic(idea.topic);
-                        setProof(idea.proof);
-                        showToast("Idea loaded — tweak or hit Generate Post");
-                      }}
-                      className="px-2.5 py-1 rounded-full bg-surface/80 hover:bg-surface text-xs text-ink-soft hover:text-ink transition-colors"
-                    >
-                      {idea.label}
-                    </button>
-                  ))}
+                  <span className="text-muted text-[11px] mr-0.5">
+                    {effectiveBrandBlend && ws.brand.brandName
+                      ? `Ideas for ${ws.brand.brandName}:`
+                      : `Ideas (${activeVoice?.name ?? "My voice"}):`}
+                  </span>
+                  {ideasLoading && activeIdeas.length === 0 ? (
+                    <span className="px-2.5 py-1 rounded-full bg-surface/60 text-[11px] text-muted animate-pulse">
+                      Tailoring ideas for{" "}
+                      {effectiveBrandBlend && ws.brand.brandName
+                        ? ws.brand.brandName
+                        : activeVoice?.name ?? "your voice"}
+                      …
+                    </span>
+                  ) : (
+                    activeIdeas.map((idea) => {
+                      const isSelected = selectedIdeaLabel === idea.label;
+                      return (
+                        <button
+                          key={`${idea.label}-${idea.type}`}
+                          type="button"
+                          onClick={() => {
+                            setPostType(idea.type);
+                            setTopic(idea.topic);
+                            setProof(idea.proof);
+                            setSelectedIdeaLabel(idea.label);
+                            showToast("Idea loaded — tweak or hit Generate Post");
+                          }}
+                          className={`px-2.5 py-1 rounded-full text-xs transition-colors ${
+                            isSelected
+                              ? "bg-ink text-paper font-medium"
+                              : "bg-surface/80 hover:bg-surface text-ink-soft hover:text-ink"
+                          }`}
+                        >
+                          {idea.label}
+                        </button>
+                      );
+                    })
+                  )}
                   <button
                     type="button"
-                    onClick={() => setSuggestionBatch((b) => b + 1)}
-                    className="text-[11px] font-medium text-cobalt hover:underline ml-1"
+                    disabled={ideasLoading}
+                    onClick={() =>
+                      void loadIdeasForContext({
+                        forceRefresh: true,
+                        excludeLabels: seenIdeaLabelsRef.current,
+                      })
+                    }
+                    className="text-[11px] font-medium text-cobalt hover:underline ml-1 disabled:opacity-50"
                   >
-                    ↻ More
+                    {ideasLoading ? "Refreshing…" : "↻ More"}
                   </button>
                 </div>
               )}
@@ -1065,7 +1175,7 @@ export function PostsStudio({
               {composerMode === "ai" ? (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-end">
                   {/* Custom Post Type Popover */}
-                  <div className="lg:col-span-2 relative">
+                  <div className="lg:col-span-2 relative" data-dropdown-menu="type">
                     <label className="block text-[11px] font-medium text-muted mb-1">
                       Post type
                     </label>
@@ -1137,7 +1247,7 @@ export function PostsStudio({
                       type="text"
                       value={proof}
                       onChange={(e) => setProof(e.target.value)}
-                      placeholder="e.g., 2-min note booked 6 demos"
+                      placeholder="e.g., a real number, quote, or result"
                       className="clean-input w-full rounded-lg px-3.5 py-2.5 text-[13px] text-ink placeholder:text-muted"
                     />
                   </div>
@@ -1177,7 +1287,7 @@ export function PostsStudio({
               <div className="flex flex-wrap items-center justify-between gap-4 pt-1 text-xs text-ink-soft">
                 <div className="flex flex-wrap items-center gap-6">
                   {/* Custom Voice Picker */}
-                  <div className="relative inline-flex items-center gap-1.5">
+                  <div className="relative inline-flex items-center gap-1.5" data-dropdown-menu="voice">
                     <span className="text-muted">Voice:</span>
                     <button
                       type="button"
@@ -1281,7 +1391,7 @@ export function PostsStudio({
                   </div>
 
                   {/* Custom Visual Picker */}
-                  <div className="relative inline-flex items-center gap-1.5">
+                  <div className="relative inline-flex items-center gap-1.5" data-dropdown-menu="visual">
                     <span className="text-muted">Visual:</span>
                     <button
                       type="button"
@@ -1398,7 +1508,7 @@ export function PostsStudio({
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 items-start">
-                {filteredPosts.map((post, idx) => {
+                {filteredPosts.map((post) => {
                   const hasMedia =
                     post.visualFormat !== "none" &&
                     post.visualStatus !== "none" &&
@@ -1416,10 +1526,6 @@ export function PostsStudio({
                         : post.status === "failed"
                           ? "bg-red-600"
                           : "bg-muted";
-
-                  const mockLikes = [148, 219, 96][idx % 3] ?? 148;
-                  const mockCmts = [27, 41, 18][idx % 3] ?? 27;
-                  const mockReposts = [9, 14, 5][idx % 3] ?? 9;
 
                   return (
                     <div key={post.id} className="flex flex-col gap-2">
@@ -1443,11 +1549,15 @@ export function PostsStudio({
                           <div className="px-3.5 pt-3 pb-2 flex items-start justify-between gap-2">
                             <div className="flex items-start gap-2.5 min-w-0">
                               <div className="w-11 h-11 rounded-full overflow-hidden bg-ink text-paper text-xs font-semibold flex items-center justify-center shrink-0">
-                                <img
-                                  src={ws.brain.avatarUrl}
-                                  alt={ws.brain.displayName}
-                                  className="w-full h-full object-cover"
-                                />
+                                {safeAuthorAvatar ? (
+                                  <img
+                                    src={safeAuthorAvatar}
+                                    alt={ws.brain.displayName}
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <span>{authorInitials}</span>
+                                )}
                               </div>
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1 leading-[1.2]">
@@ -1522,10 +1632,20 @@ export function PostsStudio({
                             </div>
                           )}
 
-                          <div className="px-3.5 py-2 flex items-center justify-between text-[12px] text-[#00000099] border-b border-[#EBEBEB]">
-                            <span>👍 💡 ❤️ {mockLikes}</span>
+                          <div className="px-3.5 py-2 flex items-center justify-between text-[11.5px] text-[#00000099] border-b border-[#EBEBEB]">
                             <span>
-                              {mockCmts} comments · {mockReposts} reposts
+                              {post.status === "published"
+                                ? "Live on LinkedIn"
+                                : "LinkedIn mobile preview"}
+                            </span>
+                            <span>
+                              {post.status === "scheduled"
+                                ? "Queued to publish"
+                                : post.status === "planned"
+                                  ? "Planned slot"
+                                  : post.status === "published"
+                                    ? "Synced"
+                                    : "Not published yet"}
                             </span>
                           </div>
 
@@ -1605,22 +1725,42 @@ export function PostsStudio({
         onClose={() => setSchedulingPost(null)}
         onConfirmSchedule={(input) => {
           startTransition(async () => {
-            const snap = await schedulePostAction(input);
-            setWs(snap.ws);
-            setPosts(snap.posts);
-            setSchedulingPost(null);
-            router.refresh();
-            showToast("Scheduled to LinkedIn via bundle.social!");
+            try {
+              const snap = await schedulePostAction(input);
+              setWs(snap.ws);
+              setPosts(snap.posts);
+              setSchedulingPost(null);
+              router.refresh();
+              showToast(
+                snap.error ?? "Scheduled to LinkedIn via bundle.social!"
+              );
+            } catch (err) {
+              showToast(
+                err instanceof Error
+                  ? err.message
+                  : "Could not schedule post — please try again."
+              );
+            }
           });
         }}
         onPublishNow={(input) => {
           startTransition(async () => {
-            const snap = await publishNowAction(input);
-            setWs(snap.ws);
-            setPosts(snap.posts);
-            setSchedulingPost(null);
-            router.refresh();
-            showToast("Published live to LinkedIn via bundle.social!");
+            try {
+              const snap = await publishNowAction(input);
+              setWs(snap.ws);
+              setPosts(snap.posts);
+              setSchedulingPost(null);
+              router.refresh();
+              showToast(
+                snap.error ?? "Published live to LinkedIn via bundle.social!"
+              );
+            } catch (err) {
+              showToast(
+                err instanceof Error
+                  ? err.message
+                  : "Could not publish post — check your LinkedIn connection."
+              );
+            }
           });
         }}
       />

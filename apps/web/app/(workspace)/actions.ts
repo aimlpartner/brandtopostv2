@@ -520,7 +520,11 @@ export async function syncLinkedInBrainAction(): Promise<WorkspaceCoreState> {
 
       revalidatePath("/brain");
       revalidatePath("/styles");
-      return current;
+      return getOrCreateWorkspaceCoreState({
+        workspaceId: user.workspaceId,
+        ownerUserId: user.userId,
+        fullName: user.fullName,
+      });
     }
   );
 }

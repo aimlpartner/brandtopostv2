@@ -242,18 +242,29 @@ export function InspirationStudio({
   }, []);
 
   useEffect(() => {
-    function onDocClick(e: MouseEvent) {
+    if (!openMenu) return;
+    function onDocPointerDown(e: PointerEvent) {
+      const target = e.target;
       if (
-        shellRef.current &&
-        e.target instanceof Node &&
-        !shellRef.current.contains(e.target)
+        target instanceof Element &&
+        target.closest(`[data-dropdown-menu="${openMenu}"]`)
       ) {
+        return;
+      }
+      setOpenMenu(null);
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
         setOpenMenu(null);
       }
     }
-    document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
-  }, []);
+    document.addEventListener("pointerdown", onDocPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onDocPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenu]);
 
   useEffect(() => {
     if (!toast) return;
@@ -369,7 +380,7 @@ export function InspirationStudio({
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
           {/* Timeframe Custom Popover */}
-          <div className="relative">
+          <div className="relative" data-dropdown-menu="time">
             <button
               type="button"
               onClick={() =>
@@ -410,7 +421,7 @@ export function InspirationStudio({
           </div>
 
           {/* Sort Custom Popover */}
-          <div className="relative">
+          <div className="relative" data-dropdown-menu="sort">
             <button
               type="button"
               onClick={() =>
@@ -451,7 +462,7 @@ export function InspirationStudio({
           </div>
 
           {/* Track LinkedIn Creator Popover */}
-          <div className="relative">
+          <div className="relative" data-dropdown-menu="follow">
             <button
               type="button"
               onClick={() =>
@@ -549,7 +560,7 @@ export function InspirationStudio({
           })}
         </div>
 
-        <div className="relative">
+        <div className="relative" data-dropdown-menu="add_topic">
           <button
             type="button"
             onClick={() =>

@@ -4,6 +4,7 @@ import {
   getOrCreateOnboardingState,
   updateOnboardingState,
 } from "./onboarding-store";
+import { sanitizeLegacyDummySnapshot } from "./postgres-sync";
 import {
   getExistingWorkspaceCoreState,
   getOrCreateWorkspaceCoreState,
@@ -102,5 +103,55 @@ describe("Phase 2 WorkspaceCoreState store", () => {
       `workspaces/${workspaceId}/brand/logo.svg`
     );
     expect(updated.draftPrefill?.proof).toBe("+44% activation");
+  });
+
+  it("scrubs built-in dummy Vault voice archetypes on liveCleanV3 snapshot migration while keeping cloned creators", () => {
+    const workspaceId = `ws_phase2_liveclean_${randomUUID()}`;
+    const ws = getOrCreateWorkspaceCoreState({
+      workspaceId,
+      ownerUserId: "user_4",
+      fullName: "Garvit Bansal",
+    });
+    ws.styles.push({
+      id: "creator_sahilbloom",
+      name: "Sahil Bloom",
+      initials: "SB",
+      avatarBg: "#134E8E",
+      avatarUrl: "",
+      tag: "Cloned · Founder Systems",
+      type: "Custom",
+      status: "ready",
+      sourceMeta: "linkedin.com/in/sahilbloom · 24 posts analysed",
+      stats: {
+        avgChars: "940",
+        oneLine: "42%",
+        hookMax: "12w",
+        clean: "Yes",
+      },
+      hooks: ["The quiet compounding rule nobody teaches."],
+      rhythm: ["Short punchy openings"],
+      banned: ["synergy"],
+      moves: [{ label: "Hook", desc: "Counter-intuitive one-liner" }],
+      samplePost: "Real sample",
+    });
+    ws.activeStyleId = "blunt";
+
+    const cleaned = sanitizeLegacyDummySnapshot(workspaceId, {
+      liveCleanV2: true,
+      core: ws,
+    });
+
+    expect(cleaned.liveCleanV3).toBe(true);
+    const cleanedStyles = cleaned.core?.styles ?? [];
+    expect(cleanedStyles.some((s) => s.type === "Vault")).toBe(false);
+    expect(cleanedStyles.some((s) => s.id === "blunt")).toBe(false);
+    expect(cleanedStyles.some((s) => s.id === "contrarian")).toBe(false);
+    expect(cleanedStyles.some((s) => s.id === "playbook")).toBe(false);
+    expect(cleanedStyles.some((s) => s.id === "story")).toBe(false);
+    expect(cleanedStyles.map((s) => s.id)).toEqual([
+      "own",
+      "creator_sahilbloom",
+    ]);
+    expect(cleaned.core?.activeStyleId).toBe("creator_sahilbloom");
   });
 });

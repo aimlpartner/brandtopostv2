@@ -576,6 +576,53 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
           },
         };
       }
+      case "idea_suggestions": {
+        const brand =
+          typeof variables.brandName === "string" && variables.brandName.trim()
+            ? variables.brandName.trim()
+            : "";
+        const offer =
+          typeof variables.brandOneLiner === "string" &&
+          variables.brandOneLiner.trim()
+            ? variables.brandOneLiner.trim()
+            : "";
+        const voice =
+          typeof variables.voiceStyleName === "string" &&
+          variables.voiceStyleName.trim()
+            ? variables.voiceStyleName.trim()
+            : "your voice";
+        const subject = brand || "our work";
+        return {
+          ideas: [
+            {
+              label: brand ? `Inside ${brand}` : "Real lesson this week",
+              type: "story",
+              topic: offer
+                ? `What building ${brand} taught us: ${offer.slice(0, 140)}`
+                : `A real lesson from this week's work shared in ${voice}`,
+              proof: "",
+            },
+            {
+              label: brand ? `Why ${brand} exists` : "Contrarian industry take",
+              type: "contrarian",
+              topic: `The broken status quo we keep seeing across ${subject} and what works better instead`,
+              proof: "",
+            },
+            {
+              label: "How we actually do it",
+              type: "howto",
+              topic: `A practical 3-step breakdown of how we approach ${subject} without wasted motion`,
+              proof: "",
+            },
+            {
+              label: "Behind the build",
+              type: "bts",
+              topic: `One honest behind-the-scenes trade-off we made recently while working on ${subject}`,
+              proof: "",
+            },
+          ],
+        };
+      }
     }
   }
 

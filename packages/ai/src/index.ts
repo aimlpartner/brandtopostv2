@@ -2,8 +2,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   PostDraftJsonSchema,
+  PostIdeaSuggestionsBatchSchema,
   VisualSpecSchema,
   type PostDraftJson,
+  type PostIdeaSuggestion,
   type VisualFormat,
   type VisualSpec,
 } from "@brandtopost/contracts";
@@ -63,8 +65,10 @@ export interface SixLayerAssemblyInput {
   proof?: string;
   // Layer 2 · My Brain
   authorDisplayName: string;
+  authorHeadline?: string;
   authorBio: string;
   activeGoals: string[];
+  brainStories?: Array<{ title: string; detail: string; lesson: string }>;
   // Layer 3 · Voice v6
   voiceStyleName: string;
   voiceHooks: string[];
@@ -75,6 +79,8 @@ export interface SixLayerAssemblyInput {
   brandBlend: boolean;
   brandName?: string;
   brandOneLiner?: string;
+  brandWhyNow?: string;
+  brandElevatorPitch?: string;
   brandWebsiteUrl?: string;
   brandFirstCommentCta?: string;
   // Layer 6 · Hard Guardrails
@@ -96,8 +102,10 @@ export async function assembleSixLayerCaption(
     proof: input.proof ?? "",
     layer2Brain: {
       authorDisplayName: input.authorDisplayName,
+      authorHeadline: input.authorHeadline ?? "",
       authorBio: input.authorBio,
       activeGoals: input.activeGoals,
+      recentStories: (input.brainStories ?? []).slice(0, 3),
     },
     layer3Voice: {
       voiceStyleName: input.voiceStyleName,
@@ -106,8 +114,10 @@ export async function assembleSixLayerCaption(
     },
     layer4Inspiration: input.inspirationSkeleton ?? null,
     brandBlend: input.brandBlend,
-    brandName: input.brandBlend ? input.brandName ?? "BrandToPost" : undefined,
+    brandName: input.brandBlend && input.brandName ? input.brandName : undefined,
     brandOneLiner: input.brandBlend ? input.brandOneLiner : undefined,
+    brandWhyNow: input.brandBlend ? input.brandWhyNow : undefined,
+    brandElevatorPitch: input.brandBlend ? input.brandElevatorPitch : undefined,
     brandWebsiteUrl: input.brandBlend ? input.brandWebsiteUrl : undefined,
     bannedPhrases: input.bannedPhrases,
   };
@@ -250,5 +260,78 @@ export async function planAutonomousVisualSpec(
     resolvedFormat,
     spec,
     costMicros: llmRes.costMicros,
+  };
+}
+
+export interface BrandVoiceIdeaSuggestionsInput {
+  gateway: LlmGatewayPort;
+  workspaceId: string;
+  brandBlend: boolean;
+  brandName?: string;
+  brandWebsiteUrl?: string;
+  brandOneLiner?: string;
+  brandWhyNow?: string;
+  brandElevatorPitch?: string;
+  brandFoundingOrigin?: string;
+  brandDocsExcerpt?: string;
+  verifiedStats?: Array<{ metric: string; context: string }>;
+  authorDisplayName: string;
+  authorHeadline?: string;
+  authorBio?: string;
+  currentChapter?: string;
+  activeGoals?: string[];
+  pillars?: Array<{ title: string; description: string }>;
+  stories?: Array<{ category: string; title: string; detail: string; lesson: string }>;
+  contrarianTakes?: Array<{ myth: string; stance: string }>;
+  voiceStyleName: string;
+  voiceTag?: string;
+  voiceHooks?: string[];
+  voiceRhythm?: string[];
+  excludeLabels?: string[];
+}
+
+export async function generateBrandVoicePostIdeas(
+  input: BrandVoiceIdeaSuggestionsInput
+): Promise<{
+  ideas: PostIdeaSuggestion[];
+  modelUsed: string;
+  costMicros: number;
+}> {
+  const res = await input.gateway.generateStructured({
+    task: "idea_suggestions",
+    promptId: "idea-suggestions",
+    schema: PostIdeaSuggestionsBatchSchema,
+    variables: {
+      brandBlend: input.brandBlend,
+      brandName: input.brandBlend ? input.brandName ?? "" : "",
+      brandWebsiteUrl: input.brandBlend ? input.brandWebsiteUrl ?? "" : "",
+      brandOneLiner: input.brandBlend ? input.brandOneLiner ?? "" : "",
+      brandWhyNow: input.brandBlend ? input.brandWhyNow ?? "" : "",
+      brandElevatorPitch: input.brandBlend ? input.brandElevatorPitch ?? "" : "",
+      brandFoundingOrigin: input.brandBlend ? input.brandFoundingOrigin ?? "" : "",
+      brandDocsExcerpt: input.brandBlend ? input.brandDocsExcerpt ?? "" : "",
+      verifiedStats: input.brandBlend ? (input.verifiedStats ?? []).slice(0, 6) : [],
+      authorDisplayName: input.authorDisplayName,
+      authorHeadline: input.authorHeadline ?? "",
+      authorBio: input.authorBio ?? "",
+      currentChapter: input.currentChapter ?? "",
+      activeGoals: input.activeGoals ?? [],
+      pillars: (input.pillars ?? []).slice(0, 4),
+      stories: (input.stories ?? []).slice(0, 4),
+      contrarianTakes: (input.contrarianTakes ?? []).slice(0, 4),
+      voiceStyleName: input.voiceStyleName,
+      voiceTag: input.voiceTag ?? "",
+      voiceHooks: (input.voiceHooks ?? []).slice(0, 4),
+      voiceRhythm: (input.voiceRhythm ?? []).slice(0, 4),
+      excludeLabels: (input.excludeLabels ?? []).slice(0, 16),
+    },
+    workspaceId: input.workspaceId,
+    correlationId: getCorrelationId(),
+  });
+
+  return {
+    ideas: res.data.ideas.slice(0, 4),
+    modelUsed: res.modelUsed,
+    costMicros: res.costMicros,
   };
 }

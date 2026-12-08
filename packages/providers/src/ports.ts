@@ -21,7 +21,8 @@ export type LlmTaskKind =
   | "art_director"
   | "team_rewriter"
   | "brain_synthesizer"
-  | "starter_posts";
+  | "starter_posts"
+  | "idea_suggestions";
 
 export interface SocialPublisherPort {
   createAuthUrl(input: {
@@ -46,6 +47,7 @@ export interface SocialPublisherPort {
   ): Promise<{ commentId: string }>;
   fetchAccountAnalytics(input: {
     externalAccountId: string;
+    externalTeamId?: string;
     days: number;
   }): Promise<AccountAnalyticsDto>;
 }

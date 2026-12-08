@@ -57,6 +57,7 @@ export interface WorkspaceAnalyticsState {
   externalAccountId: string;
   lastSyncedAtIso: string;
   syncCount: number;
+  syncNotice?: string;
   ranges: Record<AnalyticsRangeKey, AnalyticsRangeSnapshot>;
   formatBreakdown: AnalyticsFormatBreakdownItem[];
   topPatternInsight: {

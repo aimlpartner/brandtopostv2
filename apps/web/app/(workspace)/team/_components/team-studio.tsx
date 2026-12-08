@@ -58,7 +58,8 @@ export function TeamStudio({
   }, [toast]);
 
   useEffect(() => {
-    function onDocClick(e: MouseEvent) {
+    if (!addOpen) return;
+    function onDocPointerDown(e: PointerEvent) {
       if (
         popoverRef.current &&
         e.target instanceof Node &&
@@ -72,13 +73,13 @@ export function TeamStudio({
         setAddOpen(false);
       }
     }
-    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("pointerdown", onDocPointerDown);
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("pointerdown", onDocPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [addOpen]);
 
   const selectedMembers = voiceTeam.teamMembers.filter((m) => m.selected);
 

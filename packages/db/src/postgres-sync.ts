@@ -35,7 +35,10 @@ import type {
   PublicMagicLinkRecord,
   VoiceAndTeamWorkspaceState,
 } from "./voice-team-store";
-import type { WorkspaceCoreState } from "./workspace-store";
+import {
+  DUMMY_ARCHETYPE_STYLE_IDS,
+  type WorkspaceCoreState,
+} from "./workspace-store";
 
 const logger = createLogger("packages/db:postgres-sync");
 
@@ -52,6 +55,7 @@ export interface LiveSessionUserHint {
 interface LivePersistedWorkspaceSnapshot {
   savedAtMs: number;
   liveCleanV2?: boolean;
+  liveCleanV3?: boolean;
   userEmail?: string;
   userFullName?: string;
   userAvatarUrl?: string;
@@ -74,13 +78,15 @@ export function sanitizeLegacyDummySnapshot(
   workspaceId: string,
   snap: LivePersistedWorkspaceSnapshot
 ): LivePersistedWorkspaceSnapshot {
-  if (snap.liveCleanV2) {
+  if (snap.liveCleanV2 && snap.liveCleanV3) {
     return snap;
   }
 
   const next = structuredClone(snap);
   const ob = next.onboarding;
   const hasRealLinkedIn = Boolean(ob?.linkedinAccount?.externalAccountId);
+
+  if (!snap.liveCleanV2) {
 
   if (ob) {
     if (ob.linkedinAccount?.linkedinSlug === "arjunmehta") {
@@ -312,8 +318,56 @@ export function sanitizeLegacyDummySnapshot(
       new Set(next.inspiration.posts.filter((p) => p.following).map((p) => p.creatorSlug))
     );
   }
+  } // end !snap.liveCleanV2
+
+  // liveCleanV3: strip built-in dummy editorial archetypes (Blunt Operator, Contrarian Challenger, etc.)
+  // so live workspaces ONLY contain the user's own voice + real cloned/ICP LinkedIn creators.
+  if (!snap.liveCleanV3) {
+    if (ob && DUMMY_ARCHETYPE_STYLE_IDS.has(ob.selectedVoiceId)) {
+      ob.selectedVoiceId = ob.clonedStyles[0]?.id ?? "own";
+    }
+    if (next.core) {
+      next.core.styles = next.core.styles.filter(
+        (s) => s.type !== "Vault" && !DUMMY_ARCHETYPE_STYLE_IDS.has(s.id)
+      );
+      for (const style of next.core.styles) {
+        if (style.id === "own") {
+          if (style.avatarUrl?.includes("pravatar.cc")) {
+            style.avatarUrl = next.core.brain.avatarUrl || "";
+          }
+          style.rhythm = style.rhythm.map((line) =>
+            line.includes("6 demos, 20 accounts, 180ms")
+              ? "Use concrete numbers and plain specifics over generic claims"
+              : line
+          );
+          if (
+            style.samplePost.includes(
+              "Everyone tells founders to post daily AI templates"
+            )
+          ) {
+            style.samplePost = "";
+          }
+        }
+      }
+      if (!next.core.styles.some((s) => s.id === next.core!.activeStyleId)) {
+        next.core.activeStyleId =
+          next.core.styles.find((s) => s.type === "Custom")?.id ??
+          next.core.styles[0]?.id ??
+          "own";
+      }
+      next.core.brain.hardRules = next.core.brain.hardRules.map((rule) =>
+        rule.id === "always_numerals" && rule.desc.includes("180ms")
+          ? {
+              ...rule,
+              desc: "Write plain digits (e.g. 6, 31%, 24h) instead of spelling out numbers",
+            }
+          : rule
+      );
+    }
+  }
 
   next.liveCleanV2 = true;
+  next.liveCleanV3 = true;
   return next;
 }
 
@@ -575,6 +629,7 @@ function buildSnapshotFromMemory(
   return {
     savedAtMs: Date.now(),
     liveCleanV2: true,
+    liveCleanV3: true,
     userEmail: userMeta?.email,
     userFullName: userMeta?.fullName,
     userAvatarUrl: userMeta?.avatarUrl,
@@ -1070,7 +1125,7 @@ export async function hydrateWorkspaceFromPostgres(
 
       const localAt = getHydratedAtMap().get(workspaceId) ?? 0;
       if (rawSnap && rawSnap.savedAtMs >= localAt) {
-        const wasLegacy = !rawSnap.liveCleanV2;
+        const wasLegacy = !rawSnap.liveCleanV2 || !rawSnap.liveCleanV3;
         const cleanSnap = sanitizeLegacyDummySnapshot(workspaceId, rawSnap);
         applySnapshotToMemory(workspaceId, cleanSnap);
         if (wasLegacy) {

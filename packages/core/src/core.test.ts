@@ -1,4 +1,7 @@
-import { getOrCreateWorkspaceCoreState } from "@brandtopost/db";
+import {
+  getOrCreateWorkspaceCoreState,
+  updateWorkspaceCoreState,
+} from "@brandtopost/db";
 import { describe, expect, it } from "vitest";
 import {
   detectSpokenOptOut,
@@ -7,6 +10,7 @@ import {
   runBrainEmbedChapterWorkflow,
   runCloneCreatorStyleWorkflow,
   runPostGenerateWorkflow,
+  runSuggestPostIdeasWorkflow,
   runVisualGenerateWorkflow,
   StateTransitionError,
   transitionDailyCallStatus,
@@ -171,5 +175,41 @@ describe("@brandtopost/core state machines & TCPA policies", () => {
     expect(switchedToPdf?.visualStatus).toBe("ready");
     expect(switchedToPdf?.visualSpec?.slides.length).toBeGreaterThanOrEqual(5);
     expect(switchedToPdf?.finalAssetR2Key).toContain("/deck.pdf");
+  });
+
+  it("generates and caches dynamic brand- and voice-grounded post ideas", async () => {
+    const workspaceId = "00000000-0000-4000-a000-000000000088";
+    getOrCreateWorkspaceCoreState({
+      workspaceId,
+      ownerUserId: "user_88",
+      fullName: "Garvit Bansal",
+    });
+    updateWorkspaceCoreState(workspaceId, (draft) => {
+      draft.brand.brandName = "KNWN";
+      draft.brand.websiteUrl = "https://uat.weareknwn.com";
+      draft.brand.categoryOneLiner =
+        "Peer-vetted talent network and booking platform for film and commercial production crews";
+      draft.brand.whyNow =
+        "Commercial producers waste days chasing unvetted crew across WhatsApp chains";
+    });
+
+    const first = await runSuggestPostIdeasWorkflow({
+      workspaceId,
+      voiceStyleId: "own",
+      brandBlend: true,
+    });
+    expect(first.ideas.length).toBe(4);
+    expect(first.fromCache).toBe(false);
+    expect(
+      first.ideas.some((i) => /knwn|production|film|crew/i.test(`${i.label} ${i.topic}`))
+    ).toBe(true);
+
+    const second = await runSuggestPostIdeasWorkflow({
+      workspaceId,
+      voiceStyleId: "own",
+      brandBlend: true,
+    });
+    expect(second.fromCache).toBe(true);
+    expect(second.ideas).toEqual(first.ideas);
   });
 });

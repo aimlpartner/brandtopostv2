@@ -2,8 +2,6 @@
 
 import {
   cleanDomainFromUrl,
-  CREATOR_STYLE_BY_ICP,
-  getAllCuratedCreators,
   getAllIcpLibraryCreators,
   getIcpCreatorsForRole,
   ICP_CATALOG,
@@ -157,15 +155,14 @@ export function Step7BrandBrain({
     state.logoUrl,
   ]);
 
-  const [voiceTab, setVoiceTab] = useState<
-    "icp_creators" | "all_creators" | "archetypes"
-  >("icp_creators");
+  const [voiceTab, setVoiceTab] = useState<"icp_creators" | "all_creators">(
+    "icp_creators"
+  );
   const [voiceSearch, setVoiceSearch] = useState("");
   const [cloneUrl, setCloneUrl] = useState("");
   const [isCloning, startClone] = useTransition();
   const [isGenerating, startGenerate] = useTransition();
 
-  const allArchetypes = useMemo(() => getAllCuratedCreators(), []);
   const icpCreators = useMemo(
     () => getIcpCreatorsForRole(state.icpRole),
     [state.icpRole]
@@ -194,28 +191,14 @@ export function Step7BrandBrain({
 
   const visibleVoices = useMemo(() => {
     const basePool: CuratedCreatorVoice[] =
-      voiceTab === "icp_creators"
-        ? icpCreators
-        : voiceTab === "all_creators"
-          ? allIcpCreators
-          : state.icpRole
-            ? [
-                ...CREATOR_STYLE_BY_ICP[state.icpRole],
-                ...allArchetypes.filter(
-                  (a) =>
-                    !CREATOR_STYLE_BY_ICP[state.icpRole].some(
-                      (m) => m.id === a.id
-                    )
-                ),
-              ]
-            : allArchetypes;
+      voiceTab === "icp_creators" ? icpCreators : allIcpCreators;
 
     const list: CuratedCreatorVoice[] = [...customAsCreators];
     const seenIds = new Set(list.map((c) => c.id));
     const seenNames = new Set(list.map((c) => c.name.toLowerCase()));
 
     if (state.selectedVoiceId !== "own") {
-      const chosen = [...allIcpCreators, ...allArchetypes].find(
+      const chosen = allIcpCreators.find(
         (c) => c.id === state.selectedVoiceId
       );
       if (
@@ -243,11 +226,9 @@ export function Step7BrandBrain({
       `${c.name} ${c.shortTag} ${c.niche}`.toLowerCase().includes(q)
     );
   }, [
-    allArchetypes,
     allIcpCreators,
     customAsCreators,
     icpCreators,
-    state.icpRole,
     state.selectedVoiceId,
     voiceSearch,
     voiceTab,
@@ -255,13 +236,11 @@ export function Step7BrandBrain({
 
   const activeVoiceSelection = useMemo(() => {
     if (state.selectedVoiceId === "own") return null;
-    const found = [
-      ...customAsCreators,
-      ...allIcpCreators,
-      ...allArchetypes,
-    ].find((c) => c.id === state.selectedVoiceId);
+    const found = [...customAsCreators, ...allIcpCreators].find(
+      (c) => c.id === state.selectedVoiceId
+    );
     return found ?? null;
-  }, [allArchetypes, allIcpCreators, customAsCreators, state.selectedVoiceId]);
+  }, [allIcpCreators, customAsCreators, state.selectedVoiceId]);
 
   function toggleRow(row: Exclude<ExpandedRow, null>) {
     setExpandedRow((prev) => (prev === row ? null : row));
@@ -804,10 +783,6 @@ export function Step7BrandBrain({
                       {
                         key: "all_creators" as const,
                         label: `All (${allIcpCreators.length})`,
-                      },
-                      {
-                        key: "archetypes" as const,
-                        label: "Archetypes",
                       },
                     ].map((tab) => (
                       <button

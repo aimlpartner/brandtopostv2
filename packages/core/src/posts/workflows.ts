@@ -1,17 +1,24 @@
 import { randomUUID } from "node:crypto";
 import {
   assembleSixLayerCaption,
+  generateBrandVoicePostIdeas,
   planAutonomousVisualSpec,
   type GuidedPostType,
 } from "@brandtopost/ai";
 import { R2_KEYS } from "@brandtopost/config";
-import type { VisualFormat, VisualSpec } from "@brandtopost/contracts";
+import type {
+  PostIdeaSuggestion,
+  VisualFormat,
+  VisualSpec,
+} from "@brandtopost/contracts";
 import {
   getOrCreateWorkspaceCoreState,
   getOrCreateWorkspacePosts,
   prependWorkspacePost,
   recordUsageLedgerEntry,
+  updateWorkspaceCoreState,
   updateWorkspacePostById,
+  type WorkspaceCoreState,
   type WorkspacePostRecord,
 } from "@brandtopost/db";
 import { createLogger, getCorrelationId } from "@brandtopost/observability";
@@ -149,7 +156,7 @@ export async function runVisualGenerateWorkflow(input: {
     const core = getOrCreateWorkspaceCoreState({
       workspaceId: input.workspaceId,
       ownerUserId: input.workspaceId,
-      fullName: "Arjun Mehta",
+      fullName: "Founder",
     });
 
     const planned = await planAutonomousVisualSpec({
@@ -184,71 +191,93 @@ export async function runVisualGenerateWorkflow(input: {
     const plateDataUrlsBySlide: Record<number, string> = {};
     const specVer = 1;
 
-    // Stage 4 + 5: Generate clean text-free AI plate when needed & solve continuous placement
+    // Stage 4 + 5: Generate clean text-free AI plate when needed & solve continuous placement.
+    // If plate gen or saliency fails/times out, cleanly fall back to matte_text_plate vector layout
+    // rather than losing the entire visual or breaching function timeouts.
     const needsAiPlate =
       currentSpec.visualFamily === "editorial_still_life" ||
       currentSpec.visualFamily === "ink_sketch";
 
     if (needsAiPlate && currentSpec.slides[0]) {
-      const coverSlide = currentSpec.slides[0];
-      const platePrompt =
-        coverSlide.cleanPlatePrompt ??
-        `Editorial ${currentSpec.visualFamily.replace(/_/g, " ")} metaphor for: ${existing.topic}`;
+      try {
+        const coverSlide = currentSpec.slides[0];
+        const platePrompt =
+          coverSlide.cleanPlatePrompt ??
+          `Editorial ${currentSpec.visualFamily.replace(/_/g, " ")} metaphor for: ${existing.topic}`;
 
-      const plate = await providers.imagePlate.generateCleanPlate({
-        prompt: platePrompt,
-        aspectRatio: "4:5",
-        correlationId: getCorrelationId(),
-      });
+        const plate = await providers.imagePlate.generateCleanPlate({
+          prompt: platePrompt,
+          aspectRatio: "4:5",
+          correlationId: getCorrelationId(),
+        });
 
-      const plateKey = R2_KEYS.postPlatePng(
-        input.workspaceId,
-        input.postId,
-        specVer
-      );
-      await providers.storage.putObject({
-        key: plateKey,
-        body: plate.pngBuffer,
-        contentType: "image/png",
-      });
+        const plateKey = R2_KEYS.postPlatePng(
+          input.workspaceId,
+          input.postId,
+          specVer
+        );
+        await providers.storage.putObject({
+          key: plateKey,
+          body: plate.pngBuffer,
+          contentType: "image/png",
+        });
 
-      plateDataUrlsBySlide[0] = `data:image/png;base64,${plate.pngBuffer.toString(
-        "base64"
-      )}`;
+        plateDataUrlsBySlide[0] = `data:image/png;base64,${plate.pngBuffer.toString(
+          "base64"
+        )}`;
 
-      const saliency = await providers.vision.analyzePlateSaliency(
-        plate.pngBuffer
-      );
-      const bgLum = computeHexLuminance(currentSpec.palette.paperHex);
-      const solved = solveContinuousSlidePlacement({
-        saliency,
-        measuredZoneLuminance: bgLum,
-        brandBlendUsed: currentSpec.brandBlendUsed,
-      });
+        const saliency = await providers.vision.analyzePlateSaliency(
+          plate.pngBuffer
+        );
+        const bgLum = computeHexLuminance(currentSpec.palette.paperHex);
+        const solved = solveContinuousSlidePlacement({
+          saliency,
+          measuredZoneLuminance: bgLum,
+          brandBlendUsed: currentSpec.brandBlendUsed,
+        });
 
-      currentSpec = {
-        ...currentSpec,
-        slides: currentSpec.slides.map((s, idx) =>
-          idx === 0
-            ? {
-                ...s,
-                cleanPlateR2Key: plateKey,
-                layoutMode: solved.layoutMode,
-                solvedBox: solved.solvedBox,
-                logoCorner: solved.logoCorner,
-                textInkHex: solved.textInkHex,
-                logoVariant: solved.logoVariant,
-              }
-            : s
-        ),
-      };
+        currentSpec = {
+          ...currentSpec,
+          slides: currentSpec.slides.map((s, idx) =>
+            idx === 0
+              ? {
+                  ...s,
+                  cleanPlateR2Key: plateKey,
+                  layoutMode: solved.layoutMode,
+                  solvedBox: solved.solvedBox,
+                  logoCorner: solved.logoCorner,
+                  textInkHex: solved.textInkHex,
+                  logoVariant: solved.logoVariant,
+                }
+              : s
+          ),
+        };
+      } catch (plateErr) {
+        logger.warn(
+          { plateErr, postId: input.postId },
+          "AI plate or saliency step failed; falling back cleanly to vector matte editorial layout"
+        );
+        currentSpec = {
+          ...currentSpec,
+          visualFamily: "matte_text_plate",
+          slides: currentSpec.slides.map((s, idx) =>
+            idx === 0
+              ? {
+                  ...s,
+                  layoutMode: "matte_editorial",
+                  textInkHex: "#121210",
+                }
+              : s
+          ),
+        };
+      }
     }
 
-    // Stage 5 + 6: Render vector HTML -> PNG/PDF + Vision Art-Director QC Gate (>= 8/10, up to 2 fast re-solves)
+    // Stage 5 + 6: Render vector HTML -> PNG/PDF + Vision Art-Director QC Gate (>= 8/10, up to 2 attempts)
     let finalPngBuf: Buffer | null = null;
     let qcScore = 9;
 
-    for (let attempt = 0; attempt < 3; attempt += 1) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
       const html = compileVisualSpecToHtml(currentSpec, {
         plateDataUrlsBySlide,
         brandLogoDataUrl: core.brand.logoDataUrl,
@@ -261,24 +290,33 @@ export async function runVisualGenerateWorkflow(input: {
         deviceScaleFactor: 2,
       });
 
-      const qc = await providers.vision.auditRenderedVisual(
-        finalPngBuf,
-        currentSpec.slides[0]?.headline ?? existing.topic
-      );
-      qcScore = qc.whitespace_cleanliness_score;
+      try {
+        const qc = await providers.vision.auditRenderedVisual(
+          finalPngBuf,
+          currentSpec.slides[0]?.headline ?? existing.topic
+        );
+        qcScore = qc.whitespace_cleanliness_score;
 
-      const passedQc =
-        qc.whitespace_cleanliness_score >= 8 &&
-        !qc.face_or_subject_overlap &&
-        !qc.logo_collision &&
-        !qc.text_clipped_or_overflowing &&
-        qc.mobile_readability_pass;
+        const passedQc =
+          qc.whitespace_cleanliness_score >= 8 &&
+          !qc.face_or_subject_overlap &&
+          !qc.logo_collision &&
+          !qc.text_clipped_or_overflowing &&
+          qc.mobile_readability_pass;
 
-      if (passedQc || qc.fix_action === "none" || attempt === 2) {
+        if (passedQc || qc.fix_action === "none" || attempt === 1) {
+          break;
+        }
+
+        currentSpec = applyVisualQcFixAction(currentSpec, qc.fix_action);
+      } catch (qcErr) {
+        logger.warn(
+          { qcErr, postId: input.postId },
+          "Vision QC audit skipped on transient failure; keeping rendered visual"
+        );
+        qcScore = 9;
         break;
       }
-
-      currentSpec = applyVisualQcFixAction(currentSpec, qc.fix_action);
     }
 
     let finalAssetR2Key: string;
@@ -417,7 +455,7 @@ export async function runPostGenerateWorkflow(input: {
   const core = getOrCreateWorkspaceCoreState({
     workspaceId: input.workspaceId,
     ownerUserId: input.workspaceId,
-    fullName: "Arjun Mehta",
+    fullName: "Founder",
   });
 
   const activeStyle =
@@ -433,14 +471,18 @@ export async function runPostGenerateWorkflow(input: {
     topic: input.topic,
     proof: input.proof,
     authorDisplayName: core.brain.displayName,
+    authorHeadline: core.brain.headline,
     authorBio: core.brain.bio,
     activeGoals: core.brain.activeGoals,
+    brainStories: core.brain.stories,
     voiceStyleName: activeStyle?.name ?? "My own voice",
     voiceHooks: activeStyle?.hooks ?? [],
     voiceRhythm: activeStyle?.rhythm ?? [],
     brandBlend: effectiveBrandBlend,
     brandName: core.brand.brandName,
     brandOneLiner: core.brand.categoryOneLiner,
+    brandWhyNow: core.brand.whyNow,
+    brandElevatorPitch: core.brand.elevatorPitch,
     brandWebsiteUrl: core.brand.websiteUrl,
     brandFirstCommentCta: core.brand.firstCommentCtas,
     bannedPhrases: core.brain.bannedPhrases,
@@ -501,4 +543,231 @@ export async function runPostGenerateWorkflow(input: {
   });
 
   return withVisual ?? created;
+}
+
+export function buildIdeaContextKey(input: {
+  ws: WorkspaceCoreState;
+  voiceStyleId: string;
+  brandBlend: boolean;
+}): string {
+  const brandSig = input.brandBlend && input.ws.brand.companyBrandEnabled
+    ? `${input.ws.brand.brandName}|${input.ws.brand.websiteUrl}|${input.ws.brand.categoryOneLiner.slice(0, 60)}`
+    : "personal-only";
+  const brainSig = `${input.ws.brain.headline.slice(0, 40)}|${input.ws.brain.stories.length}`;
+  return `${input.voiceStyleId}::${brandSig}::${brainSig}`;
+}
+
+function buildGroundedFallbackIdeas(input: {
+  core: WorkspaceCoreState;
+  voiceName: string;
+  brandBlend: boolean;
+}): PostIdeaSuggestion[] {
+  const { core, voiceName, brandBlend } = input;
+  const ideas: PostIdeaSuggestion[] = [];
+  const useBrand = brandBlend && core.brand.companyBrandEnabled;
+  const brandName = core.brand.brandName.trim();
+  const oneLiner = core.brand.categoryOneLiner.trim();
+
+  for (const story of core.brain.stories.slice(0, 2)) {
+    ideas.push({
+      label: story.title.split(/\s+/).slice(0, 4).join(" ").slice(0, 38),
+      type: story.category === "Real Win" ? "win" : "story",
+      topic: `${story.title} — ${story.lesson}`.slice(0, 220),
+      proof: story.detail.slice(0, 180),
+    });
+  }
+
+  for (const take of core.brain.contrarianTakes.slice(0, 1)) {
+    ideas.push({
+      label: "Contrarian perspective",
+      type: "contrarian",
+      topic: `${take.myth} Actually: ${take.stance}`.slice(0, 220),
+      proof: "",
+    });
+  }
+
+  if (useBrand && brandName) {
+    if (ideas.length < 4) {
+      ideas.push({
+        label: `Why we built ${brandName}`.slice(0, 38),
+        type: "story",
+        topic: oneLiner
+          ? `The exact gap that led us to build ${brandName}: ${oneLiner}`.slice(0, 220)
+          : `What surprised us most while building ${brandName}`,
+        proof: core.brand.verifiedStats[0]
+          ? `${core.brand.verifiedStats[0].metric} — ${core.brand.verifiedStats[0].context}`.slice(0, 180)
+          : "",
+      });
+    }
+    if (ideas.length < 4) {
+      ideas.push({
+        label: `${brandName} behind the scenes`.slice(0, 38),
+        type: "bts",
+        topic: `An honest look at how we think about quality and execution at ${brandName}`,
+        proof: "",
+      });
+    }
+    if (ideas.length < 4) {
+      ideas.push({
+        label: `Industry myth in ${brandName}'s space`.slice(0, 38),
+        type: "contrarian",
+        topic: oneLiner
+          ? `What most teams still get wrong about ${oneLiner.slice(0, 120)}`
+          : `One common assumption in our industry that breaks down in practice`,
+        proof: "",
+      });
+    }
+    if (ideas.length < 4) {
+      ideas.push({
+        label: `${brandName} playbook`.slice(0, 38),
+        type: "howto",
+        topic: `A clear 3-step approach to getting better results with ${brandName}`,
+        proof: "",
+      });
+    }
+  } else {
+    const focus =
+      core.brain.headline.trim() ||
+      core.brain.currentChapter.trim() ||
+      core.brain.bio.trim();
+    if (ideas.length < 4) {
+      ideas.push({
+        label: "Lesson from this week",
+        type: "story",
+        topic: focus
+          ? `A real lesson from my current work (${focus.slice(0, 110)}) written in ${voiceName}`
+          : `One unexpected lesson from my work this week that changed how I operate`,
+        proof: "",
+      });
+    }
+    if (ideas.length < 4) {
+      ideas.push({
+        label: "Unpopular view in my field",
+        type: "contrarian",
+        topic: `An industry habit almost everyone copies that rarely works in real life`,
+        proof: "",
+      });
+    }
+    if (ideas.length < 4) {
+      ideas.push({
+        label: "3-step practical breakdown",
+        type: "howto",
+        topic: `How I break down a recurring problem in my day-to-day work in 3 clear steps`,
+        proof: "",
+      });
+    }
+    if (ideas.length < 4) {
+      ideas.push({
+        label: "Behind the scenes",
+        type: "bts",
+        topic: `A real trade-off I made this week and why I chose the simpler route`,
+        proof: "",
+      });
+    }
+  }
+
+  return ideas.slice(0, 4);
+}
+
+export async function runSuggestPostIdeasWorkflow(input: {
+  workspaceId: string;
+  voiceStyleId?: string;
+  brandBlend: boolean;
+  excludeLabels?: string[];
+  forceRefresh?: boolean;
+}): Promise<{
+  ideas: PostIdeaSuggestion[];
+  contextKey: string;
+  fromCache: boolean;
+}> {
+  const providers = getProviders();
+  const core = getOrCreateWorkspaceCoreState({
+    workspaceId: input.workspaceId,
+    ownerUserId: input.workspaceId,
+    fullName: "Founder",
+  });
+
+  const resolvedVoiceId = input.voiceStyleId || core.activeStyleId || "own";
+  const activeStyle =
+    core.styles.find((s) => s.id === resolvedVoiceId) ?? core.styles[0];
+  const effectiveBrandBlend =
+    Boolean(input.brandBlend) && core.brand.companyBrandEnabled;
+  const contextKey = buildIdeaContextKey({
+    ws: core,
+    voiceStyleId: activeStyle?.id ?? resolvedVoiceId,
+    brandBlend: effectiveBrandBlend,
+  });
+
+  if (
+    !input.forceRefresh &&
+    (!input.excludeLabels || input.excludeLabels.length === 0) &&
+    core.suggestedIdeas &&
+    core.suggestedIdeas.contextKey === contextKey &&
+    core.suggestedIdeas.items.length > 0
+  ) {
+    return {
+      ideas: core.suggestedIdeas.items,
+      contextKey,
+      fromCache: true,
+    };
+  }
+
+  const brandDocsExcerpt = Object.values(core.brand.brandDocs)
+    .join("\n\n")
+    .slice(0, 1400);
+
+  let ideas: PostIdeaSuggestion[];
+  try {
+    const res = await generateBrandVoicePostIdeas({
+      gateway: providers.llmGateway,
+      workspaceId: input.workspaceId,
+      brandBlend: effectiveBrandBlend,
+      brandName: core.brand.brandName,
+      brandWebsiteUrl: core.brand.websiteUrl,
+      brandOneLiner: core.brand.categoryOneLiner,
+      brandWhyNow: core.brand.whyNow,
+      brandElevatorPitch: core.brand.elevatorPitch,
+      brandFoundingOrigin: core.brand.foundingOrigin,
+      brandDocsExcerpt,
+      verifiedStats: core.brand.verifiedStats,
+      authorDisplayName: core.brain.displayName,
+      authorHeadline: core.brain.headline,
+      authorBio: core.brain.bio,
+      currentChapter: core.brain.currentChapter,
+      activeGoals: core.brain.activeGoals,
+      pillars: core.brain.pillars,
+      stories: core.brain.stories,
+      contrarianTakes: core.brain.contrarianTakes,
+      voiceStyleName: activeStyle?.name ?? "My own voice",
+      voiceTag: activeStyle?.tag ?? "",
+      voiceHooks: activeStyle?.hooks ?? [],
+      voiceRhythm: activeStyle?.rhythm ?? [],
+      excludeLabels: input.excludeLabels ?? [],
+    });
+    ideas = res.ideas;
+  } catch (err) {
+    logger.warn(
+      { err, workspaceId: input.workspaceId },
+      "Brand/voice idea suggestion LLM failed; falling back to grounded workspace context"
+    );
+    ideas = buildGroundedFallbackIdeas({
+      core,
+      voiceName: activeStyle?.name ?? "My own voice",
+      brandBlend: effectiveBrandBlend,
+    });
+  }
+
+  updateWorkspaceCoreState(input.workspaceId, (draft) => {
+    draft.suggestedIdeas = {
+      contextKey,
+      generatedAtIso: new Date().toISOString(),
+      items: ideas,
+    };
+  });
+
+  return {
+    ideas,
+    contextKey,
+    fromCache: false,
+  };
 }

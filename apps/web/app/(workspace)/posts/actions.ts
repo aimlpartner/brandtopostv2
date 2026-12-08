@@ -10,9 +10,11 @@ import {
   recomputeWorkspaceScheduledCount,
   runPostGenerateWorkflow,
   runPublishScheduledPostWorkflow,
+  runSuggestPostIdeasWorkflow,
   runVisualGenerateWorkflow,
   transitionPostStatus,
 } from "@brandtopost/core";
+import type { PostIdeaSuggestion } from "@brandtopost/contracts";
 import {
   getOrCreateWorkspaceCoreState,
   getOrCreateWorkspacePosts,
@@ -47,6 +49,14 @@ async function requireAuthenticatedUser(): Promise<AuthenticatedSessionUser> {
 export interface PostsWorkspaceSnapshot {
   ws: WorkspaceCoreState;
   posts: WorkspacePostRecord[];
+  error?: string;
+}
+
+function formatActionError(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message.trim().length > 0) {
+    return err.message.slice(0, 220);
+  }
+  return fallback;
 }
 
 function buildSnapshot(user: AuthenticatedSessionUser): PostsWorkspaceSnapshot {
@@ -89,40 +99,109 @@ const GenerateGuidedPostSchema = z.object({
   customArtDirection: z.string().trim().max(240).optional(),
 });
 
+const SuggestPostIdeasSchema = z.object({
+  voiceStyleId: z.string().min(1).max(100),
+  brandBlend: z.boolean(),
+  excludeLabels: z.array(z.string().max(80)).max(24).optional(),
+  forceRefresh: z.boolean().optional(),
+});
+
+export async function suggestPostIdeasAction(
+  rawInput: z.input<typeof SuggestPostIdeasSchema>
+): Promise<{
+  ideas: PostIdeaSuggestion[];
+  contextKey: string;
+  ws: WorkspaceCoreState;
+  error?: string;
+}> {
+  const input = SuggestPostIdeasSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      try {
+        const res = await runSuggestPostIdeasWorkflow({
+          workspaceId: user.workspaceId,
+          voiceStyleId: input.voiceStyleId,
+          brandBlend: input.brandBlend,
+          excludeLabels: input.excludeLabels,
+          forceRefresh: input.forceRefresh,
+        });
+        const ws = getOrCreateWorkspaceCoreState({
+          workspaceId: user.workspaceId,
+          ownerUserId: user.userId,
+          fullName: user.fullName,
+        });
+        return {
+          ideas: res.ideas,
+          contextKey: res.contextKey,
+          ws,
+        };
+      } catch (err) {
+        const ws = getOrCreateWorkspaceCoreState({
+          workspaceId: user.workspaceId,
+          ownerUserId: user.userId,
+          fullName: user.fullName,
+        });
+        return {
+          ideas: ws.suggestedIdeas?.items ?? [],
+          contextKey: ws.suggestedIdeas?.contextKey ?? "",
+          ws,
+          error: formatActionError(
+            err,
+            "Could not refresh brand ideas right now — try again."
+          ),
+        };
+      }
+    }
+  );
+}
+
 export async function generateGuidedPostAction(
   rawInput: z.input<typeof GenerateGuidedPostSchema>
-): Promise<PostsWorkspaceSnapshot & { createdPost: WorkspacePostRecord }> {
+): Promise<PostsWorkspaceSnapshot & { createdPost?: WorkspacePostRecord }> {
   const input = GenerateGuidedPostSchema.parse(rawInput);
   const user = await requireAuthenticatedUser();
 
   return withCorrelationContext(
     { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
     async () => {
-      ensureFakeOnboardingJobRunnerRegistered();
+      try {
+        ensureFakeOnboardingJobRunnerRegistered();
 
-      // Clear Story Vault prefill once consumed
-      updateWorkspaceCoreState(user.workspaceId, (draft) => {
-        draft.draftPrefill = null;
-        draft.activeStyleId = input.voiceStyleId;
-      });
+        // Clear Story Vault prefill once consumed
+        updateWorkspaceCoreState(user.workspaceId, (draft) => {
+          draft.draftPrefill = null;
+          draft.activeStyleId = input.voiceStyleId;
+        });
 
-      const createdPost = await runPostGenerateWorkflow({
-        workspaceId: user.workspaceId,
-        postType: input.postType,
-        topic: input.topic,
-        proof: input.proof,
-        voiceStyleId: input.voiceStyleId,
-        brandBlend: input.brandBlend,
-        requestedVisualFormat: input.requestedVisualFormat,
-        customArtDirection: input.customArtDirection,
-      });
+        const createdPost = await runPostGenerateWorkflow({
+          workspaceId: user.workspaceId,
+          postType: input.postType,
+          topic: input.topic,
+          proof: input.proof,
+          voiceStyleId: input.voiceStyleId,
+          brandBlend: input.brandBlend,
+          requestedVisualFormat: input.requestedVisualFormat,
+          customArtDirection: input.customArtDirection,
+        });
 
-      revalidatePath("/posts");
-      revalidatePath("/calendar");
-      return {
-        ...buildSnapshot(user),
-        createdPost,
-      };
+        revalidatePath("/posts");
+        revalidatePath("/calendar");
+        return {
+          ...buildSnapshot(user),
+          createdPost,
+        };
+      } catch (err) {
+        return {
+          ...buildSnapshot(user),
+          error: formatActionError(
+            err,
+            "Post generation timed out or failed — please try again."
+          ),
+        };
+      }
     }
   );
 }
@@ -137,86 +216,96 @@ const CreateManualPostSchema = z.object({
 
 export async function createManualPostAction(
   rawInput: z.input<typeof CreateManualPostSchema>
-): Promise<PostsWorkspaceSnapshot & { createdPost: WorkspacePostRecord }> {
+): Promise<PostsWorkspaceSnapshot & { createdPost?: WorkspacePostRecord }> {
   const input = CreateManualPostSchema.parse(rawInput);
   const user = await requireAuthenticatedUser();
 
   return withCorrelationContext(
     { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
     async () => {
-      ensureFakeOnboardingJobRunnerRegistered();
-      const core = getOrCreateWorkspaceCoreState({
-        workspaceId: user.workspaceId,
-        ownerUserId: user.userId,
-        fullName: user.fullName,
-      });
-
-      const activeStyle =
-        core.styles.find((s) => s.id === input.voiceStyleId) ?? core.styles[0];
-      const inspected = inspectAndCleanCaption(input.bodyText, {
-        extraBannedPhrases: core.brain.bannedPhrases,
-      });
-
-      const firstLine = (
-        inspected.cleanedBody.split("\n")[0] ?? input.bodyText
-      ).slice(0, 84);
-      const postId = randomUUID();
-      const nowIso = new Date().toISOString();
-
-      const manualPost: WorkspacePostRecord = {
-        id: postId,
-        workspaceId: user.workspaceId,
-        status: "draft",
-        statusLabel: "Draft",
-        sourceKind: "manual",
-        postType: "story",
-        topic: firstLine,
-        proof: "",
-        voiceStyleId: activeStyle?.id ?? "own",
-        voiceName: activeStyle?.name ?? "My own voice",
-        brandBlendUsed: input.brandBlend && core.brand.companyBrandEnabled,
-        bodyText: inspected.cleanedBody || input.bodyText,
-        firstCommentText: inspected.suggestedFirstComment ?? "",
-        autoFirstComment: Boolean(inspected.suggestedFirstComment),
-        scheduledForIso: null,
-        visualFormat:
-          input.requestedVisualFormat === "none" ? "none" : "single",
-        visualStatus:
-          input.requestedVisualFormat === "none" ? "none" : "queued",
-        visualSpec: null,
-        visualConceptLabel:
-          input.requestedVisualFormat === "none"
-            ? "Text-only post"
-            : "Generating Native 4:5 visual…",
-        customArtDirection: input.customArtDirection ?? "",
-        uploadedMediaDataUrl: null,
-        finalAssetR2Key: null,
-        qcScore: null,
-        version: 1,
-        createdAtIso: nowIso,
-        updatedAtIso: nowIso,
-      };
-
-      prependWorkspacePost(user.workspaceId, manualPost);
-
-      let finalPost = manualPost;
-      if (input.requestedVisualFormat !== "none") {
-        const rendered = await runVisualGenerateWorkflow({
+      try {
+        ensureFakeOnboardingJobRunnerRegistered();
+        const core = getOrCreateWorkspaceCoreState({
           workspaceId: user.workspaceId,
-          postId,
-          requestedFormat: input.requestedVisualFormat,
-          customArtDirection: input.customArtDirection,
+          ownerUserId: user.userId,
+          fullName: user.fullName,
         });
-        if (rendered) {
-          finalPost = rendered;
-        }
-      }
 
-      revalidatePath("/posts");
-      return {
-        ...buildSnapshot(user),
-        createdPost: finalPost,
-      };
+        const activeStyle =
+          core.styles.find((s) => s.id === input.voiceStyleId) ?? core.styles[0];
+        const inspected = inspectAndCleanCaption(input.bodyText, {
+          extraBannedPhrases: core.brain.bannedPhrases,
+        });
+
+        const firstLine = (
+          inspected.cleanedBody.split("\n")[0] ?? input.bodyText
+        ).slice(0, 84);
+        const postId = randomUUID();
+        const nowIso = new Date().toISOString();
+
+        const manualPost: WorkspacePostRecord = {
+          id: postId,
+          workspaceId: user.workspaceId,
+          status: "draft",
+          statusLabel: "Draft",
+          sourceKind: "manual",
+          postType: "story",
+          topic: firstLine,
+          proof: "",
+          voiceStyleId: activeStyle?.id ?? "own",
+          voiceName: activeStyle?.name ?? "My own voice",
+          brandBlendUsed: input.brandBlend && core.brand.companyBrandEnabled,
+          bodyText: inspected.cleanedBody || input.bodyText,
+          firstCommentText: inspected.suggestedFirstComment ?? "",
+          autoFirstComment: Boolean(inspected.suggestedFirstComment),
+          scheduledForIso: null,
+          visualFormat:
+            input.requestedVisualFormat === "none" ? "none" : "single",
+          visualStatus:
+            input.requestedVisualFormat === "none" ? "none" : "queued",
+          visualSpec: null,
+          visualConceptLabel:
+            input.requestedVisualFormat === "none"
+              ? "Text-only post"
+              : "Generating Native 4:5 visual…",
+          customArtDirection: input.customArtDirection ?? "",
+          uploadedMediaDataUrl: null,
+          finalAssetR2Key: null,
+          qcScore: null,
+          version: 1,
+          createdAtIso: nowIso,
+          updatedAtIso: nowIso,
+        };
+
+        prependWorkspacePost(user.workspaceId, manualPost);
+
+        let finalPost = manualPost;
+        if (input.requestedVisualFormat !== "none") {
+          const rendered = await runVisualGenerateWorkflow({
+            workspaceId: user.workspaceId,
+            postId,
+            requestedFormat: input.requestedVisualFormat,
+            customArtDirection: input.customArtDirection,
+          });
+          if (rendered) {
+            finalPost = rendered;
+          }
+        }
+
+        revalidatePath("/posts");
+        return {
+          ...buildSnapshot(user),
+          createdPost: finalPost,
+        };
+      } catch (err) {
+        return {
+          ...buildSnapshot(user),
+          error: formatActionError(
+            err,
+            "Could not save manual post right now — please try again."
+          ),
+        };
+      }
     }
   );
 }
@@ -234,21 +323,28 @@ export async function regeneratePostVisualAction(
   return withCorrelationContext(
     { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
     async () => {
-      const existing = getOrCreateWorkspacePosts(user.workspaceId).find(
-        (p) => p.id === input.postId
-      );
-      if (existing) {
-        const fmt =
-          existing.visualFormat === "pdf_deck" ? "pdf_deck" : "single";
-        await runVisualGenerateWorkflow({
-          workspaceId: user.workspaceId,
-          postId: input.postId,
-          requestedFormat: fmt,
-          customArtDirection: existing.customArtDirection,
-        });
+      try {
+        const existing = getOrCreateWorkspacePosts(user.workspaceId).find(
+          (p) => p.id === input.postId
+        );
+        if (existing) {
+          const fmt =
+            existing.visualFormat === "pdf_deck" ? "pdf_deck" : "single";
+          await runVisualGenerateWorkflow({
+            workspaceId: user.workspaceId,
+            postId: input.postId,
+            requestedFormat: fmt,
+            customArtDirection: existing.customArtDirection,
+          });
+        }
+        revalidatePath("/posts");
+        return buildSnapshot(user);
+      } catch (err) {
+        return {
+          ...buildSnapshot(user),
+          error: formatActionError(err, "Visual regeneration failed — try again."),
+        };
       }
-      revalidatePath("/posts");
-      return buildSnapshot(user);
     }
   );
 }
@@ -267,13 +363,20 @@ export async function switchPostVisualFormatAction(
   return withCorrelationContext(
     { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
     async () => {
-      await runVisualGenerateWorkflow({
-        workspaceId: user.workspaceId,
-        postId: input.postId,
-        requestedFormat: input.targetFormat,
-      });
-      revalidatePath("/posts");
-      return buildSnapshot(user);
+      try {
+        await runVisualGenerateWorkflow({
+          workspaceId: user.workspaceId,
+          postId: input.postId,
+          requestedFormat: input.targetFormat,
+        });
+        revalidatePath("/posts");
+        return buildSnapshot(user);
+      } catch (err) {
+        return {
+          ...buildSnapshot(user),
+          error: formatActionError(err, "Could not switch visual format — try again."),
+        };
+      }
     }
   );
 }
@@ -516,50 +619,60 @@ export async function publishNowAction(
   return withCorrelationContext(
     { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
     async () => {
-      ensureFakeOnboardingJobRunnerRegistered();
-      const existing = getOrCreateWorkspacePosts(user.workspaceId).find(
-        (p) => p.id === input.postId
-      );
-      if (!existing || existing.status === "published") {
-        return buildSnapshot(user);
-      }
+      try {
+        ensureFakeOnboardingJobRunnerRegistered();
+        const existing = getOrCreateWorkspacePosts(user.workspaceId).find(
+          (p) => p.id === input.postId
+        );
+        if (!existing || existing.status === "published") {
+          return buildSnapshot(user);
+        }
 
-      let readyVersion = existing.version;
-      if (existing.status !== "scheduled") {
-        const toScheduled = transitionPostStatus({
-          postId: existing.id,
+        let readyVersion = existing.version;
+        if (existing.status !== "scheduled") {
+          const toScheduled = transitionPostStatus({
+            postId: existing.id,
+            workspaceId: user.workspaceId,
+            currentStatus: existing.status,
+            nextStatus: "scheduled",
+            currentVersion: existing.version,
+            expectedVersion: input.expectedVersion,
+            actor: `user:${user.userId}`,
+            correlationId: getCorrelationId(),
+          });
+          readyVersion = toScheduled.nextVersion;
+        }
+
+        const nowIso = new Date().toISOString();
+        updateWorkspacePostById(user.workspaceId, input.postId, (draft) => {
+          draft.status = "scheduled";
+          draft.scheduledForIso = nowIso;
+          draft.autoFirstComment = input.autoFirstComment;
+          draft.version = readyVersion;
+        });
+
+        await runPublishScheduledPostWorkflow({
           workspaceId: user.workspaceId,
-          currentStatus: existing.status,
-          nextStatus: "scheduled",
-          currentVersion: existing.version,
-          expectedVersion: input.expectedVersion,
-          actor: `user:${user.userId}`,
+          postId: input.postId,
+          expectedVersion: readyVersion,
+          idempotencyKey: `publish_now:${user.workspaceId}:${input.postId}:v${readyVersion}`,
+          firstCommentDelayMs: 0,
           correlationId: getCorrelationId(),
         });
-        readyVersion = toScheduled.nextVersion;
+
+        revalidatePath("/posts");
+        revalidatePath("/calendar");
+        revalidatePath("/analytics");
+        return buildSnapshot(user);
+      } catch (err) {
+        return {
+          ...buildSnapshot(user),
+          error: formatActionError(
+            err,
+            "LinkedIn publish failed — check your LinkedIn connection and retry."
+          ),
+        };
       }
-
-      const nowIso = new Date().toISOString();
-      updateWorkspacePostById(user.workspaceId, input.postId, (draft) => {
-        draft.status = "scheduled";
-        draft.scheduledForIso = nowIso;
-        draft.autoFirstComment = input.autoFirstComment;
-        draft.version = readyVersion;
-      });
-
-      await runPublishScheduledPostWorkflow({
-        workspaceId: user.workspaceId,
-        postId: input.postId,
-        expectedVersion: readyVersion,
-        idempotencyKey: `publish_now:${user.workspaceId}:${input.postId}:v${readyVersion}`,
-        firstCommentDelayMs: 0,
-        correlationId: getCorrelationId(),
-      });
-
-      revalidatePath("/posts");
-      revalidatePath("/calendar");
-      revalidatePath("/analytics");
-      return buildSnapshot(user);
     }
   );
 }

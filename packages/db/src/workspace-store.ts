@@ -124,6 +124,19 @@ export interface WritingStyleEntry {
   samplePost: string;
 }
 
+export interface SuggestedPostIdeaItem {
+  label: string;
+  type: "story" | "contrarian" | "howto" | "win" | "bts";
+  topic: string;
+  proof: string;
+}
+
+export interface WorkspaceSuggestedIdeasCache {
+  contextKey: string;
+  generatedAtIso: string;
+  items: SuggestedPostIdeaItem[];
+}
+
 export interface WorkspaceCoreState {
   workspaceId: string;
   ownerUserId: string;
@@ -141,11 +154,23 @@ export interface WorkspaceCoreState {
     proof: string;
     requestedVisualFormat?: "auto" | "single" | "pdf_deck" | "none";
   } | null;
+  suggestedIdeas?: WorkspaceSuggestedIdeasCache | null;
   brain: BrainStateData;
   brand: BrandDnaStateData;
   styles: WritingStyleEntry[];
   version: number;
 }
+
+export const DUMMY_ARCHETYPE_STYLE_IDS: ReadonlySet<string> = new Set([
+  "blunt_operator",
+  "contrarian_challenger",
+  "tactical_playbook",
+  "story_first_builder",
+  "proof_teardown",
+  "executive_memo",
+  "anti_slop_essayist",
+  "transparent_shipper",
+]);
 
 const DEFAULT_WRITING_STYLES: WritingStyleEntry[] = [
   {
@@ -670,21 +695,66 @@ export function getOrCreateWorkspaceCoreState(input: {
         ? derivedBrandRoot.charAt(0).toUpperCase() + derivedBrandRoot.slice(1)
         : derivedBrandRoot;
 
-    const liveStyles: WritingStyleEntry[] = DEFAULT_WRITING_STYLES.map((s) => {
-      const cloned = structuredClone(s);
-      if (cloned.id === "own") {
-        cloned.initials = ownerInitials;
-        cloned.avatarUrl = realAvatarUrl;
-        cloned.tag = hasLinkedIn
-          ? `${ob?.analyzedPostsCount ?? 0} posts synced`
-          : "Not synced yet";
-        cloned.sourceMeta = hasLinkedIn
-          ? "Synced from your LinkedIn history & voice notes · schema v6"
-          : "Connect LinkedIn or record a voice note to calibrate · schema v6";
-        cloned.samplePost = "";
-      }
-      return cloned;
-    });
+    const ownLiveStyle: WritingStyleEntry = {
+      id: "own",
+      name: "My own voice",
+      initials: ownerInitials,
+      avatarBg: "#121210",
+      avatarUrl: realAvatarUrl,
+      tag: hasLinkedIn
+        ? `${ob?.analyzedPostsCount ?? 0} posts synced`
+        : "Not synced yet",
+      type: "Own",
+      status: "ready",
+      sourceMeta: hasLinkedIn
+        ? "Synced from your LinkedIn history & voice notes · schema v6"
+        : "Connect LinkedIn or record a voice note to calibrate · schema v6",
+      stats: {
+        avgChars:
+          hasLinkedIn && (ob?.analyzedPostsCount ?? 0) > 0 ? "780 chars" : "—",
+        oneLine:
+          hasLinkedIn && (ob?.analyzedPostsCount ?? 0) > 0
+            ? "Short blocks"
+            : "—",
+        hookMax: "< 55 chars",
+        clean: "0 emojis · 0 —",
+      },
+      hooks: [
+        "Open directly on a real moment, lesson, or observation",
+        "Keep the opening line under 55 characters for mobile fold",
+      ],
+      rhythm: [
+        "1 to 2 lines per paragraph block",
+        "Use concrete numbers and plain specifics over generic claims",
+        "End on one quiet grounded takeaway",
+      ],
+      banned: [
+        "Never use em dashes (—)",
+        "Zero emojis & zero keyword #hashtags",
+        'No "Delve", "Game-changer", or engagement bait',
+      ],
+      moves: [
+        {
+          label: "Direct Scene Opener",
+          desc: "Drop straight into a real customer call, build moment, or insight with zero warm-up.",
+        },
+        {
+          label: "Grounded Principle Close",
+          desc: "Close on one crisp sentence — never beg for comments or reposts.",
+        },
+      ],
+      samplePost: "",
+    };
+
+    const liveStyles: WritingStyleEntry[] = [
+      ownLiveStyle,
+      ...importedCustomStyles,
+    ];
+    const resolvedActiveStyleId =
+      ob?.selectedVoiceId &&
+      liveStyles.some((s) => s.id === ob.selectedVoiceId)
+        ? ob.selectedVoiceId
+        : importedCustomStyles[0]?.id ?? "own";
 
     const initialStories: BrainStoryItem[] = [];
     if (ob?.spokenAnswer1 && ob.spokenAnswer1.trim().length > 0) {
@@ -710,7 +780,7 @@ export function getOrCreateWorkspaceCoreState(input: {
       workspaceId: input.workspaceId,
       ownerUserId: input.ownerUserId,
       plan: "free",
-      activeStyleId: ob?.selectedVoiceId ?? "own",
+      activeStyleId: resolvedActiveStyleId,
       timezone: "Asia/Kolkata",
       linkedinConnected: hasLinkedIn,
       visualsUsed: 0,
@@ -718,6 +788,7 @@ export function getOrCreateWorkspaceCoreState(input: {
       swipesCount: 0,
       scheduledCount: 0,
       draftPrefill: null,
+      suggestedIdeas: null,
       brain: {
         displayName: resolvedDisplayName,
         linkedinSlug: ob?.linkedinAccount?.linkedinSlug ?? "",
@@ -760,7 +831,7 @@ export function getOrCreateWorkspaceCoreState(input: {
           {
             id: "always_numerals",
             label: "Always write numerals",
-            desc: 'Write 6, 31%, 180ms instead of spelling out "six" or "thirty-one percent"',
+            desc: 'Write plain digits (e.g. 6, 31%, 24h) instead of spelling out numbers',
             active: true,
           },
           {
@@ -821,11 +892,7 @@ export function getOrCreateWorkspaceCoreState(input: {
         verifiedStats: [],
         brandDocs: {},
       },
-      styles: [
-        ...liveStyles,
-        ...selectedExtraArchetype,
-        ...importedCustomStyles,
-      ],
+      styles: liveStyles,
       version: 1,
     };
 

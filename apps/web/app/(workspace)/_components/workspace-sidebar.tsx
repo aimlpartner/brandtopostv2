@@ -53,7 +53,8 @@ export function WorkspaceSidebar({
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    function onDocMouseDown(e: MouseEvent) {
+    if (!menuOpen) return;
+    function onDocPointerDown(e: PointerEvent) {
       if (
         dropdownRef.current &&
         e.target instanceof Node &&
@@ -62,9 +63,18 @@ export function WorkspaceSidebar({
         setMenuOpen(false);
       }
     }
-    document.addEventListener("mousedown", onDocMouseDown);
-    return () => document.removeEventListener("mousedown", onDocMouseDown);
-  }, []);
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setMenuOpen(false);
+      }
+    }
+    document.addEventListener("pointerdown", onDocPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onDocPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
 
   useEffect(() => {
     if (!sidebarToast) return;
