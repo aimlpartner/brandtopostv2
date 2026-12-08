@@ -18,12 +18,15 @@ import {
   recordUsageLedgerEntry,
   updateWorkspaceCoreState,
   updateWorkspacePostById,
+  type BrandMediaAssetItem,
   type WorkspaceCoreState,
   type WorkspacePostRecord,
 } from "@brandtopost/db";
 import { createLogger, getCorrelationId } from "@brandtopost/observability";
 import {
   broadcastWorkspaceRealtimeEvent,
+  detectRasterImageMime,
+  fetchSafePublicImageBuffer,
   getProviders,
   isSafePublicHttpUrl,
 } from "@brandtopost/providers";
@@ -154,11 +157,155 @@ function buildDomainEditorialPlatePrompt(input: {
   return `${medium}. Visual concept interpreting "${input.topic.slice(0, 120)}". ${domainHint}${paletteSuffix}`;
 }
 
+export function pickBrandMediaAssetForPost(input: {
+  assets: BrandMediaAssetItem[] | undefined;
+  mode: "none" | "auto" | "selected";
+  selectedAssetId?: string | null;
+  topic: string;
+  bodyText: string;
+  recentUsedAssetIds?: string[];
+  entropyNonce?: string;
+}): BrandMediaAssetItem[] {
+  const assets = input.assets ?? [];
+  if (input.mode === "none" || assets.length === 0) {
+    return [];
+  }
+
+  if (input.mode === "selected") {
+    if (!input.selectedAssetId) return [];
+    const exact = assets.find((a) => a.id === input.selectedAssetId);
+    return exact ? [exact] : [];
+  }
+
+  const active = assets.filter((a) => a.enabled !== false);
+  if (active.length === 0) {
+    return [];
+  }
+
+  const recentSet = new Set(input.recentUsedAssetIds ?? []);
+  const queryTokens = new Set(
+    `${input.topic} ${input.bodyText.slice(0, 300)}`
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 3)
+  );
+  const seed = `${input.entropyNonce ?? ""}:${input.topic}`;
+  let seedHash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    seedHash = (seedHash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+
+  const scored = active.map((asset, idx) => {
+    let score = 0;
+    if (!recentSet.has(asset.id)) {
+      score += 100;
+    }
+    const assetTokens = `${asset.label} ${asset.altText ?? ""}`
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 3);
+    for (const tok of assetTokens) {
+      if (queryTokens.has(tok)) {
+        score += 15;
+      }
+    }
+    if (asset.source === "upload" || asset.kind === "upload") {
+      score += 12;
+    } else if (asset.kind === "photo") {
+      score += 10;
+    } else if (asset.kind === "video_poster") {
+      score += 6;
+    } else if (asset.kind === "background") {
+      score += 2;
+    }
+
+    const rotatedTie = (idx + (seedHash % active.length)) % active.length;
+    return { asset, score, tie: active.length - rotatedTie };
+  });
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return b.tie - a.tie;
+  });
+
+  return scored.map((s) => s.asset);
+}
+
+async function loadBrandMediaAssetBuffer(
+  asset: BrandMediaAssetItem,
+  workspaceId: string,
+  providers: ReturnType<typeof getProviders>
+): Promise<{
+  buffer: Buffer;
+  mimeType: "image/png" | "image/jpeg" | "image/webp";
+} | null> {
+  if (
+    asset.r2Key &&
+    providers.mode === "live" &&
+    asset.r2Key.startsWith(`workspaces/${workspaceId}/`)
+  ) {
+    try {
+      const signed = await providers.storage.createPresignedDownloadUrl({
+        key: asset.r2Key,
+        expiresInSec: 300,
+      });
+      const res = await fetch(signed.downloadUrl, {
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.ok) {
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.byteLength >= 64 && buf.byteLength <= 8 * 1024 * 1024) {
+          const mime = detectRasterImageMime(buf);
+          if (mime) {
+            return { buffer: buf, mimeType: mime };
+          }
+        }
+      }
+    } catch {
+      // fall through to dataUrl / sourceUrl
+    }
+  }
+
+  if (asset.dataUrl) {
+    const match = asset.dataUrl.match(
+      /^data:image\/(?:png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/i
+    );
+    if (match?.[1]) {
+      const buf = Buffer.from(match[1], "base64");
+      const mime = detectRasterImageMime(buf);
+      if (mime && buf.byteLength >= 32 && buf.byteLength <= 8 * 1024 * 1024) {
+        return { buffer: buf, mimeType: mime };
+      }
+    }
+  }
+
+  if (asset.sourceUrl && isSafePublicHttpUrl(asset.sourceUrl)) {
+    const fetched = await fetchSafePublicImageBuffer(asset.sourceUrl, {
+      timeoutMs: 8000,
+      maxBytes: 8 * 1024 * 1024,
+      minBytes: 1024,
+    });
+    if (fetched) {
+      return { buffer: fetched.buffer, mimeType: fetched.mimeType };
+    }
+  }
+
+  return null;
+}
+
 function describeVisualConcept(
   spec: VisualSpec,
   format: Exclude<VisualFormat, "custom_upload" | "none">,
   customArtDirection?: string
 ): string {
+  if (spec.brandAssetUsed) {
+    const rawLabel = (spec.brandAssetLabel || "Website image").trim();
+    const prefix =
+      format === "pdf_deck"
+        ? `${spec.slides.length}-Slide PDF · `
+        : "Brand asset · ";
+    return `${prefix}${rawLabel}`.slice(0, 56);
+  }
   if (customArtDirection && customArtDirection.trim().length > 0) {
     return `Custom direction · ${customArtDirection.trim().slice(0, 38)}`;
   }
@@ -190,6 +337,8 @@ export async function runVisualGenerateWorkflow(input: {
   postId: string;
   requestedFormat: "auto" | Exclude<VisualFormat, "custom_upload">;
   customArtDirection?: string;
+  brandAssetMode?: "none" | "auto" | "selected";
+  selectedBrandAssetId?: string | null;
   fromPostGenerate?: boolean;
   onProgress?: (evt: PostPipelineProgressEvent) => void;
 }): Promise<WorkspacePostRecord | null> {
@@ -398,19 +547,117 @@ export async function runVisualGenerateWorkflow(input: {
     };
     const plateDataUrlsBySlide: Record<number, string> = {};
     let platePngBuffer: Buffer | undefined;
+    let plateSource: "ai_generated" | "brand_asset" | undefined;
+    let selectedBrandAssetMeta: { id: string; label: string } | null = null;
+
+    const effectiveAssetMode: "none" | "auto" | "selected" =
+      input.brandAssetMode ?? existing.brandAssetMode ?? "none";
+    const requestedAssetId =
+      input.selectedBrandAssetId !== undefined
+        ? input.selectedBrandAssetId
+        : existing.selectedBrandAssetId ?? null;
+
+    if (
+      effectiveAssetMode !== "none" &&
+      (core.brand.mediaAssets?.length ?? 0) > 0 &&
+      currentSpec.slides[0]
+    ) {
+      const recentUsedAssetIds = posts
+        .filter((p) => p.id !== input.postId && p.visualSpec?.brandAssetId)
+        .slice(0, 5)
+        .map((p) => p.visualSpec!.brandAssetId!);
+
+      const rankedAssets = pickBrandMediaAssetForPost({
+        assets: core.brand.mediaAssets,
+        mode: effectiveAssetMode,
+        selectedAssetId: requestedAssetId,
+        topic: existing.topic,
+        bodyText: existing.bodyText,
+        recentUsedAssetIds,
+        entropyNonce,
+      }).slice(0, effectiveAssetMode === "selected" ? 1 : 3);
+
+      if (rankedAssets.length > 0) {
+        emit(
+          26,
+          48,
+          50,
+          64,
+          "loading_brand_asset",
+          "Loading your website brand image asset…"
+        );
+      }
+
+      for (const candidate of rankedAssets) {
+        try {
+          const loaded = await loadBrandMediaAssetBuffer(
+            candidate,
+            input.workspaceId,
+            providers
+          );
+          if (!loaded) continue;
+
+          platePngBuffer = loaded.buffer;
+          plateSource = "brand_asset";
+          const assetLabel = (
+            candidate.label ||
+            candidate.altText ||
+            "Brand image"
+          ).trim();
+          selectedBrandAssetMeta = { id: candidate.id, label: assetLabel };
+
+          const plateKey = R2_KEYS.postPlatePng(
+            input.workspaceId,
+            input.postId,
+            specVer
+          );
+          await providers.storage.putObject({
+            key: plateKey,
+            body: loaded.buffer,
+            contentType: loaded.mimeType,
+          });
+          plateDataUrlsBySlide[0] = `data:${loaded.mimeType};base64,${loaded.buffer.toString("base64")}`;
+
+          currentSpec = {
+            ...currentSpec,
+            needsAiPlate: true,
+            brandAssetUsed: true,
+            brandAssetId: candidate.id,
+            brandAssetLabel: assetLabel.slice(0, 140),
+            visualFamily: "editorial_still_life",
+            slides: currentSpec.slides.map((s, idx) =>
+              idx === 0
+                ? {
+                    ...s,
+                    cleanPlateR2Key: plateKey,
+                  }
+                : s
+            ),
+          };
+          break;
+        } catch (assetErr) {
+          logger.warn(
+            { assetErr, assetId: candidate.id, postId: input.postId },
+            "Failed loading candidate brand media asset; trying next fallback"
+          );
+        }
+      }
+    }
 
     const explicitNoPhoto =
       /\b(text[- ]?only|quote\s*card|no\s*(photo|image)|typograph|bar\s*chart|line\s*chart|diagram|infographic\s*chart)\b/i.test(
         input.customArtDirection ?? existing.customArtDirection ?? ""
       );
 
-    const needsAiPlate = explicitNoPhoto
-      ? false
-      : currentSpec.needsAiPlate ??
-        (currentSpec.visualFamily === "editorial_still_life" ||
-          currentSpec.visualFamily === "ink_sketch");
+    const needsAiPlate = Boolean(platePngBuffer)
+      ? true
+      : explicitNoPhoto
+        ? false
+        : currentSpec.needsAiPlate ??
+          (currentSpec.visualFamily === "editorial_still_life" ||
+            currentSpec.visualFamily === "ink_sketch");
 
-    if (needsAiPlate && currentSpec.slides[0]) {
+    if (!platePngBuffer && needsAiPlate && currentSpec.slides[0]) {
       try {
         const coverSlide = currentSpec.slides[0];
         const brandPaletteHint = effectiveBrandBlend
@@ -450,6 +697,7 @@ export async function runVisualGenerateWorkflow(input: {
         });
 
         platePngBuffer = plate.pngBuffer;
+        plateSource = "ai_generated";
         const plateMime = detectImageMimeType(plate.pngBuffer);
         const plateKey = R2_KEYS.postPlatePng(
           input.workspaceId,
@@ -568,6 +816,10 @@ export async function runVisualGenerateWorkflow(input: {
           input.customArtDirection ?? existing.customArtDirection,
         slides: composerSlides,
         platePngBuffer,
+        ...(plateSource ? { plateSource } : {}),
+        ...(selectedBrandAssetMeta
+          ? { plateAssetLabel: selectedBrandAssetMeta.label }
+          : {}),
         avoidRecentCompositions,
         entropyNonce,
       });
@@ -735,6 +987,10 @@ export async function runVisualGenerateWorkflow(input: {
                 input.customArtDirection ?? existing.customArtDirection,
               slides: composerSlides,
               platePngBuffer,
+              ...(plateSource ? { plateSource } : {}),
+              ...(selectedBrandAssetMeta
+                ? { plateAssetLabel: selectedBrandAssetMeta.label }
+                : {}),
               avoidRecentCompositions,
               entropyNonce: `${entropyNonce}-fix`,
               repairContext: {
@@ -875,6 +1131,9 @@ export async function runVisualGenerateWorkflow(input: {
           resolvedFormat,
           input.customArtDirection ?? draft.customArtDirection
         );
+        draft.brandAssetMode = effectiveAssetMode;
+        draft.selectedBrandAssetId =
+          selectedBrandAssetMeta?.id ?? requestedAssetId ?? null;
         draft.uploadedMediaDataUrl = null;
         draft.finalAssetR2Key = finalAssetR2Key;
         draft.qcScore = qcScore;
@@ -968,6 +1227,8 @@ export async function runPostGenerateWorkflow(input: {
   brandBlend: boolean;
   requestedVisualFormat: "auto" | Exclude<VisualFormat, "custom_upload">;
   customArtDirection?: string;
+  brandAssetMode?: "none" | "auto" | "selected";
+  selectedBrandAssetId?: string | null;
   onProgress?: (evt: PostPipelineProgressEvent) => void;
 }): Promise<WorkspacePostRecord> {
   const providers = getProviders();
@@ -1050,6 +1311,10 @@ export async function runPostGenerateWorkflow(input: {
         ? "Text-only post"
         : "Generating Native 4:5 visual…",
     customArtDirection: input.customArtDirection ?? "",
+    ...(input.brandAssetMode ? { brandAssetMode: input.brandAssetMode } : {}),
+    ...(input.selectedBrandAssetId !== undefined
+      ? { selectedBrandAssetId: input.selectedBrandAssetId }
+      : {}),
     uploadedMediaDataUrl: null,
     finalAssetR2Key: null,
     qcScore: null,
@@ -1091,6 +1356,8 @@ export async function runPostGenerateWorkflow(input: {
     postId,
     requestedFormat: input.requestedVisualFormat,
     customArtDirection: input.customArtDirection,
+    brandAssetMode: input.brandAssetMode,
+    selectedBrandAssetId: input.selectedBrandAssetId,
     fromPostGenerate: true,
     onProgress: input.onProgress,
   });

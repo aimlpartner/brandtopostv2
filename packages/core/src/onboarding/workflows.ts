@@ -14,12 +14,14 @@ import {
 import {
   findGlobalCachedCreatorVoice,
   flushPendingPostgresWrites,
+  getExistingOnboardingState,
   getExistingWorkspaceCoreState,
   getOrCreateOnboardingState,
   hydrateWorkspaceFromPostgres,
   saveGlobalCachedCreatorVoice,
   updateOnboardingState,
   updateWorkspaceCoreState,
+  type BrandMediaAssetItem,
   type GlobalCachedCreatorVoice,
   type OnboardingWorkspaceState,
   type StarterPostCardRecord,
@@ -28,8 +30,10 @@ import { inspectAndCleanCaption } from "@brandtopost/lint";
 import { createLogger, getCorrelationId } from "@brandtopost/observability";
 import {
   broadcastWorkspaceRealtimeEvent,
+  extractSiteMediaCandidates,
   getProviders,
   isSafePublicHttpUrl,
+  probeSiteMediaCandidates,
 } from "@brandtopost/providers";
 import {
   compileVisualSpecToHtml,
@@ -325,6 +329,155 @@ function deriveCleanBrandName(pageTitle: string | undefined, websiteUrl: string)
     : firstPart;
 }
 
+function normalizeMediaUrlForMerge(rawUrl: string): string {
+  try {
+    const p = new URL(rawUrl);
+    p.hash = "";
+    const toDelete: string[] = [];
+    for (const k of p.searchParams.keys()) {
+      if (
+        k.startsWith("utm_") ||
+        k === "fbclid" ||
+        k === "gclid" ||
+        (p.hostname.includes("squarespace-cdn.com") && k === "format")
+      ) {
+        toDelete.push(k);
+      }
+    }
+    for (const k of toDelete) p.searchParams.delete(k);
+    return p.toString().toLowerCase();
+  } catch {
+    return rawUrl.trim().split("#")[0]?.toLowerCase() ?? "";
+  }
+}
+
+function normalizeOriginPath(rawUrl: string | null | undefined): string {
+  if (!rawUrl) return "";
+  try {
+    const p = new URL(rawUrl);
+    return `${p.origin}${p.pathname}`.toLowerCase();
+  } catch {
+    return rawUrl.split("?")[0]?.split("#")[0]?.toLowerCase() ?? "";
+  }
+}
+
+function deriveMediaAssetLabel(
+  url: string,
+  altText: string | undefined,
+  fallbackIndex: number
+): string {
+  const cleanAlt = altText?.trim().replace(/\s+/g, " ");
+  if (
+    cleanAlt &&
+    cleanAlt.length >= 3 &&
+    !/^(site featured share image|image|photo|img|picture)$/i.test(cleanAlt)
+  ) {
+    return cleanAlt.slice(0, 72);
+  }
+  try {
+    const seg = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
+    const base = seg
+      .replace(/\.[a-z0-9]{2,5}$/i, "")
+      .replace(/[-_]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (base.length >= 3 && !/^[0-9a-f]{16,}$/i.test(base)) {
+      return (base.charAt(0).toUpperCase() + base.slice(1)).slice(0, 72);
+    }
+  } catch {
+    // ignore malformed URL
+  }
+  if (cleanAlt) {
+    return cleanAlt.slice(0, 72);
+  }
+  return `Website image ${fallbackIndex}`;
+}
+
+export function mergeCrawledBrandMediaAssets(
+  existing: BrandMediaAssetItem[] | undefined,
+  discovered: Array<{
+    url: string;
+    altText?: string;
+    kind?: "photo" | "og_image" | "video_poster" | "background";
+    width?: number;
+    height?: number;
+    mimeType?: "image/png" | "image/jpeg" | "image/webp";
+  }>,
+  pageUrl: string,
+  excludeLogoUrl?: string | null
+): BrandMediaAssetItem[] {
+  const list = existing ?? [];
+  const uploads = list.filter((a) => a.source === "upload").slice(0, 30);
+  const existingWebsite = list.filter((a) => a.source === "website");
+  const excludeLogoKey = normalizeOriginPath(excludeLogoUrl);
+
+  const existingByKey = new Map<string, BrandMediaAssetItem>();
+  for (const item of existingWebsite) {
+    if (item.sourceUrl) {
+      existingByKey.set(normalizeMediaUrlForMerge(item.sourceUrl), item);
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const seenKeys = new Set<string>();
+  const freshForPage: BrandMediaAssetItem[] = [];
+  let idx = 1;
+
+  for (const cand of discovered) {
+    if (!cand.url || !isSafePublicHttpUrl(cand.url)) continue;
+    if (excludeLogoKey && normalizeOriginPath(cand.url) === excludeLogoKey) {
+      continue;
+    }
+    const key = normalizeMediaUrlForMerge(cand.url);
+    if (!key || seenKeys.has(key)) continue;
+    seenKeys.add(key);
+
+    const prev = existingByKey.get(key);
+    if (prev) {
+      freshForPage.push({
+        ...prev,
+        sourceUrl: cand.url,
+        altText: cand.altText ?? prev.altText,
+        kind: cand.kind ?? prev.kind,
+        width: cand.width ?? prev.width,
+        height: cand.height ?? prev.height,
+        mimeType: cand.mimeType ?? prev.mimeType,
+        sourcePageUrl: pageUrl,
+      });
+    } else {
+      freshForPage.push({
+        id: randomUUID(),
+        source: "website",
+        label: deriveMediaAssetLabel(cand.url, cand.altText, idx),
+        ...(cand.altText ? { altText: cand.altText } : {}),
+        sourceUrl: cand.url,
+        r2Key: null,
+        dataUrl: null,
+        mimeType: cand.mimeType ?? "image/jpeg",
+        kind: cand.kind ?? "photo",
+        ...(cand.width ? { width: cand.width } : {}),
+        ...(cand.height ? { height: cand.height } : {}),
+        sourcePageUrl: pageUrl,
+        enabled: true,
+        addedAtIso: nowIso,
+      });
+    }
+    idx += 1;
+  }
+
+  const otherPages = existingWebsite.filter((item) => {
+    const key = item.sourceUrl ? normalizeMediaUrlForMerge(item.sourceUrl) : "";
+    if (!key || seenKeys.has(key)) return false;
+    if (excludeLogoKey && normalizeOriginPath(item.sourceUrl) === excludeLogoKey) {
+      return false;
+    }
+    return item.sourcePageUrl !== pageUrl;
+  });
+
+  const mergedWebsite = [...freshForPage, ...otherPages].slice(0, 24);
+  return [...uploads, ...mergedWebsite];
+}
+
 export async function runOnboardingBrandCrawlWorkflow(input: {
   workspaceId: string;
   websiteUrl: string;
@@ -369,6 +522,34 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
       logger.warn({ synthErr }, "Brand synthesis LLM enrichment skipped; using visual + summary extraction");
     }
 
+    const rawMediaCandidates = crawled.domAssets.mediaCandidates ?? [];
+    let verifiedMediaCandidates: Array<{
+      url: string;
+      altText?: string;
+      kind: "photo" | "og_image" | "video_poster" | "background";
+      width?: number;
+      height?: number;
+      mimeType?: "image/png" | "image/jpeg" | "image/webp";
+    }> = rawMediaCandidates.filter((c) => isSafePublicHttpUrl(c.url));
+
+    if (providers.mode === "live" && verifiedMediaCandidates.length > 0) {
+      try {
+        const probed = await probeSiteMediaCandidates(verifiedMediaCandidates, {
+          maxCount: 16,
+          concurrency: 6,
+          timeoutMs: 3500,
+        });
+        if (probed.length > 0) {
+          verifiedMediaCandidates = probed;
+        }
+      } catch (probeErr) {
+        logger.warn(
+          { probeErr, websiteUrl: input.websiteUrl },
+          "Site media probing failed; keeping filtered DOM candidates"
+        );
+      }
+    }
+
     // Re-hydrate from Postgres right before mutating so any Step 5/6 edits saved while
     // the crawl was running are preserved instead of overwritten by an older snapshot.
     await hydrateWorkspaceFromPostgres(input.workspaceId);
@@ -407,6 +588,12 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
       if (crawled.domAssets.fontFaceCss) {
         draft.fontFaceCss = crawled.domAssets.fontFaceCss;
       }
+      draft.mediaAssets = mergeCrawledBrandMediaAssets(
+        draft.mediaAssets,
+        verifiedMediaCandidates,
+        input.websiteUrl,
+        extracted.selectedLogoUrl
+      );
       draft.crawledPagesCount = Math.max(crawled.pages.length, 1);
       if (extractedSummary.length > 0) {
         draft.extractedOfferSummary = extractedSummary.slice(0, 380);
@@ -433,6 +620,12 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
         wsDraft.brand.extractedBodyFont = extracted.bodyFont;
         wsDraft.brand.extractedFontCssUrls = crawled.domAssets.fontStylesheetUrls;
         wsDraft.brand.extractedFontFaceCss = crawled.domAssets.fontFaceCss;
+        wsDraft.brand.mediaAssets = mergeCrawledBrandMediaAssets(
+          wsDraft.brand.mediaAssets,
+          verifiedMediaCandidates,
+          input.websiteUrl,
+          extracted.selectedLogoUrl
+        );
         if (!wsDraft.brand.logoSvgR2Key && extracted.selectedLogoUrl) {
           wsDraft.brand.logoDataUrl = extracted.selectedLogoUrl;
         }
@@ -527,6 +720,129 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
       payload: { siteCrawlStatus: updated.siteCrawlStatus },
     });
   }
+}
+
+export async function refreshBrandMediaAssetsWorkflow(input: {
+  workspaceId: string;
+  websiteUrl?: string;
+}): Promise<{
+  assets: BrandMediaAssetItem[];
+  addedCount: number;
+  crawledUrl: string;
+}> {
+  const providers = getProviders();
+  await hydrateWorkspaceFromPostgres(input.workspaceId);
+
+  const core = getExistingWorkspaceCoreState(input.workspaceId);
+  const rawUrl = (input.websiteUrl ?? core?.brand.websiteUrl ?? "").trim();
+  const normalizedUrl = rawUrl.startsWith("http") ? rawUrl : rawUrl ? `https://${rawUrl}` : "";
+
+  if (!normalizedUrl || !isSafePublicHttpUrl(normalizedUrl)) {
+    throw new Error("Enter a valid public website URL first to fetch images.");
+  }
+
+  let candidates: Array<{
+    url: string;
+    altText?: string;
+    kind: "photo" | "og_image" | "video_poster" | "background";
+    width?: number;
+    height?: number;
+    mimeType?: "image/png" | "image/jpeg" | "image/webp";
+  }> = [];
+
+  try {
+    const crawled = await providers.browserRun.crawlSite(normalizedUrl, 1);
+    candidates = (crawled.domAssets.mediaCandidates ?? []).filter((c) =>
+      isSafePublicHttpUrl(c.url)
+    );
+  } catch (crawlErr) {
+    logger.warn(
+      { crawlErr, websiteUrl: normalizedUrl },
+      "Browser crawl failed during image refresh; trying direct HTML extraction"
+    );
+    if (providers.mode === "live") {
+      try {
+        const res = await fetch(normalizedUrl, {
+          headers: {
+            "User-Agent": "Mozilla/5.0 (compatible; BrandToPostBot/1.0)",
+            Accept: "text/html,application/xhtml+xml",
+          },
+          signal: AbortSignal.timeout(6000),
+        });
+        if (res.ok && isSafePublicHttpUrl(res.url || normalizedUrl)) {
+          const html = await res.text();
+          candidates = extractSiteMediaCandidates({
+            html,
+            pageUrl: res.url || normalizedUrl,
+            excludeUrls: core?.brand.logoDataUrl ? [core.brand.logoDataUrl] : [],
+            maxItems: 16,
+          });
+        }
+      } catch {
+        // leave empty if direct fetch also fails
+      }
+    }
+  }
+
+  if (providers.mode === "live" && candidates.length > 0) {
+    try {
+      const probed = await probeSiteMediaCandidates(candidates, {
+        maxCount: 16,
+        concurrency: 6,
+        timeoutMs: 3500,
+      });
+      if (probed.length > 0) {
+        candidates = probed;
+      }
+    } catch {
+      // keep filtered DOM candidates
+    }
+  }
+
+  await hydrateWorkspaceFromPostgres(input.workspaceId);
+  const beforeCount =
+    getExistingWorkspaceCoreState(input.workspaceId)?.brand.mediaAssets?.filter(
+      (a) => a.source === "website"
+    ).length ?? 0;
+
+  let mergedAssets: BrandMediaAssetItem[] = [];
+  const logoToExclude =
+    getExistingWorkspaceCoreState(input.workspaceId)?.brand.logoDataUrl ?? null;
+
+  if (getExistingWorkspaceCoreState(input.workspaceId)) {
+    const updatedCore = updateWorkspaceCoreState(input.workspaceId, (wsDraft) => {
+      mergedAssets = mergeCrawledBrandMediaAssets(
+        wsDraft.brand.mediaAssets,
+        candidates,
+        normalizedUrl,
+        logoToExclude
+      );
+      wsDraft.brand.mediaAssets = mergedAssets;
+    });
+    mergedAssets = updatedCore.brand.mediaAssets ?? mergedAssets;
+  }
+
+  if (getExistingOnboardingState(input.workspaceId)) {
+    updateOnboardingState(input.workspaceId, (obDraft) => {
+      obDraft.mediaAssets =
+        mergedAssets.length > 0
+          ? structuredClone(mergedAssets)
+          : mergeCrawledBrandMediaAssets(
+              obDraft.mediaAssets,
+              candidates,
+              normalizedUrl,
+              obDraft.logoUrl
+            );
+    });
+  }
+
+  await flushPendingPostgresWrites();
+  const afterCount = mergedAssets.filter((a) => a.source === "website").length;
+  return {
+    assets: mergedAssets,
+    addedCount: Math.max(0, afterCount - beforeCount),
+    crawledUrl: normalizedUrl,
+  };
 }
 
 function computeScrapedPostMobileStats(

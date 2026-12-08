@@ -181,6 +181,10 @@ export function PostsStudio({
     initialWs.draftPrefill?.requestedVisualFormat ?? "auto"
   );
   const [customArtDirection, setCustomArtDirection] = useState("");
+  const [brandAssetMode, setBrandAssetMode] = useState<"none" | "auto" | "selected">("none");
+  const [selectedBrandAssetId, setSelectedBrandAssetId] = useState<string | null>(null);
+  const [uploadingBrandAsset, setUploadingBrandAsset] = useState(false);
+  const brandAssetUploadInputRef = useRef<HTMLInputElement | null>(null);
   const [brandBlend, setBrandBlend] = useState<boolean>(
     initialWs.brand.companyBrandEnabled
   );
@@ -420,6 +424,65 @@ export function PostsStudio({
     POST_TYPE_OPTIONS.find((o) => o.value === postType) ?? POST_TYPE_OPTIONS[0];
   const activeVisualOpt =
     VISUAL_OPTIONS.find((o) => o.value === visualChoice) ?? VISUAL_OPTIONS[0];
+  const allBrandAssets = ws.brand.mediaAssets ?? [];
+  const enabledBrandAssets = allBrandAssets.filter((a) => a.enabled !== false);
+  const selectedBrandAsset =
+    brandAssetMode === "selected" && selectedBrandAssetId
+      ? allBrandAssets.find((a) => a.id === selectedBrandAssetId) ?? null
+      : null;
+
+  useEffect(() => {
+    if (
+      brandAssetMode === "selected" &&
+      selectedBrandAssetId &&
+      !allBrandAssets.some((a) => a.id === selectedBrandAssetId)
+    ) {
+      setSelectedBrandAssetId(null);
+      setBrandAssetMode(enabledBrandAssets.length > 0 ? "auto" : "none");
+    }
+  }, [brandAssetMode, selectedBrandAssetId, allBrandAssets, enabledBrandAssets.length]);
+
+  const handleQuickUploadBrandAsset = async (files: FileList | File[]) => {
+    const arr = Array.from(files);
+    if (arr.length === 0) return;
+    setUploadingBrandAsset(true);
+    try {
+      const formData = new FormData();
+      for (const f of arr) {
+        formData.append("files", f);
+      }
+      const res = await fetch("/api/brand/assets", {
+        method: "POST",
+        body: formData,
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        added?: Array<{ id: string; label?: string }>;
+        ws?: WorkspaceCoreState;
+      };
+      if (!res.ok || !json.ws) {
+        showToast(json.error || "Could not upload image.");
+        return;
+      }
+      lastLocalMutationAtRef.current = Date.now();
+      setWs(json.ws);
+      const firstId = json.added?.[0]?.id ?? null;
+      if (firstId) {
+        setBrandAssetMode("selected");
+        setSelectedBrandAssetId(firstId);
+      }
+      router.refresh();
+      showToast(
+        firstId
+          ? `Uploaded & selected "${json.added?.[0]?.label ?? "brand image"}"`
+          : "Uploaded image to Brand Library"
+      );
+    } catch {
+      showToast("Upload failed — use PNG, JPEG, or WebP up to 5MB.");
+    } finally {
+      setUploadingBrandAsset(false);
+    }
+  };
 
   const effectiveBrandBlend = ws.brand.companyBrandEnabled && brandBlend;
   const currentIdeaContextKey = useMemo(
@@ -685,6 +748,11 @@ export function PostsStudio({
               brandBlend: effectiveBrandBlend,
               requestedVisualFormat: visualChoice,
               customArtDirection: customArtDirection.trim() || undefined,
+              brandAssetMode: visualChoice === "none" ? "none" : brandAssetMode,
+              selectedBrandAssetId:
+                visualChoice === "none" || brandAssetMode !== "selected"
+                  ? null
+                  : selectedBrandAssetId,
             }),
           });
           const done = await consumeNdjsonStream<
@@ -760,6 +828,11 @@ export function PostsStudio({
               brandBlend: effectiveBrandBlend,
               requestedVisualFormat: visualChoice,
               customArtDirection: customArtDirection.trim() || undefined,
+              brandAssetMode: visualChoice === "none" ? "none" : brandAssetMode,
+              selectedBrandAssetId:
+                visualChoice === "none" || brandAssetMode !== "selected"
+                  ? null
+                  : selectedBrandAssetId,
             }),
           });
           const done = await consumeNdjsonStream<
@@ -1876,15 +1949,26 @@ export function PostsStudio({
                       onClick={() =>
                         setOpenMenu((m) => (m === "visual" ? null : "visual"))
                       }
-                      className="inline-flex items-center gap-1.5 py-1 px-2 -mx-1 rounded-lg hover:bg-surface/90 text-xs font-medium text-ink transition-colors"
+                      className="cursor-pointer active:scale-[0.98] inline-flex items-center gap-1.5 py-1 px-2 -mx-1 rounded-lg hover:bg-surface/90 text-xs font-medium text-ink transition-colors"
                     >
+                      {selectedBrandAsset && visualChoice !== "none" && (
+                        <img
+                          src={`/api/brand/assets/${encodeURIComponent(selectedBrandAsset.id)}`}
+                          alt={selectedBrandAsset.label}
+                          className="w-4 h-4 rounded object-cover shrink-0 border border-rule"
+                        />
+                      )}
                       <span>
-                        {customArtDirection && visualChoice !== "none"
-                          ? `${activeVisualOpt?.label.split(" ")[0]} · "${customArtDirection.slice(
-                              0,
-                              18
-                            )}${customArtDirection.length > 18 ? "…" : ""}"`
-                          : activeVisualOpt?.label}
+                        {visualChoice !== "none" && selectedBrandAsset
+                          ? `${activeVisualOpt?.label.split(" ")[0]} · ${selectedBrandAsset.label.slice(0, 16)}${selectedBrandAsset.label.length > 16 ? "…" : ""}`
+                          : visualChoice !== "none" && brandAssetMode === "auto"
+                            ? `${activeVisualOpt?.label.split(" ")[0]} · Brand asset (Auto)`
+                            : customArtDirection && visualChoice !== "none"
+                              ? `${activeVisualOpt?.label.split(" ")[0]} · "${customArtDirection.slice(
+                                  0,
+                                  18
+                                )}${customArtDirection.length > 18 ? "…" : ""}"`
+                              : activeVisualOpt?.label}
                       </span>
                       <svg
                         className="w-3.5 h-3.5 text-muted shrink-0"
@@ -1897,8 +1981,22 @@ export function PostsStudio({
                       </svg>
                     </button>
 
+                    <input
+                      ref={brandAssetUploadInputRef}
+                      type="file"
+                      multiple
+                      accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                      onChange={(e) => {
+                        if (e.target.files) {
+                          void handleQuickUploadBrandAsset(e.target.files);
+                        }
+                        e.target.value = "";
+                      }}
+                      className="hidden"
+                    />
+
                     {openMenu === "visual" && (
-                      <div className="absolute left-0 top-full mt-1.5 w-[315px] bg-white border border-rule rounded-xl shadow-lg py-2 z-40">
+                      <div className="absolute left-0 top-full mt-1.5 w-[350px] max-h-[75vh] overflow-y-auto bg-white border border-rule rounded-xl shadow-lg py-2 z-40">
                         {VISUAL_OPTIONS.map((opt) => {
                           const selected = opt.value === visualChoice;
                           return (
@@ -1909,10 +2007,12 @@ export function PostsStudio({
                                 setVisualChoice(opt.value);
                                 if (opt.value === "none") {
                                   setCustomArtDirection("");
+                                  setBrandAssetMode("none");
+                                  setSelectedBrandAssetId(null);
+                                  setOpenMenu(null);
                                 }
-                                setOpenMenu(null);
                               }}
-                              className={`w-full px-3.5 py-2 text-left flex items-start justify-between gap-2 transition-colors ${
+                              className={`cursor-pointer w-full px-3.5 py-2 text-left flex items-start justify-between gap-2 transition-colors ${
                                 selected ? "bg-surface/90" : "hover:bg-paper"
                               }`}
                             >
@@ -1934,6 +2034,128 @@ export function PostsStudio({
                             </button>
                           );
                         })}
+
+                        {visualChoice !== "none" && (
+                          <div className="mt-1.5 pt-2.5 px-3.5 pb-1 border-t border-rule space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted">
+                                Website &amp; Brand Images ({enabledBrandAssets.length} ready)
+                              </div>
+                              <Link
+                                href="/company?page=visual#brand-assets"
+                                onClick={() => setOpenMenu(null)}
+                                className="text-[10.5px] font-medium text-cobalt hover:underline"
+                              >
+                                Manage all →
+                              </Link>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setBrandAssetMode("none");
+                                  setSelectedBrandAssetId(null);
+                                }}
+                                className={`cursor-pointer active:scale-[0.98] px-2 py-1.5 rounded-lg border text-[10.5px] text-left transition-colors ${
+                                  brandAssetMode === "none"
+                                    ? "bg-ink text-paper border-ink font-semibold"
+                                    : "bg-paper border-rule text-ink-soft hover:text-ink"
+                                }`}
+                              >
+                                Off (AI only)
+                              </button>
+                              <button
+                                type="button"
+                                disabled={enabledBrandAssets.length === 0}
+                                onClick={() => {
+                                  setBrandAssetMode("auto");
+                                  setSelectedBrandAssetId(null);
+                                }}
+                                className={`cursor-pointer active:scale-[0.98] px-2 py-1.5 rounded-lg border text-[10.5px] text-left transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
+                                  brandAssetMode === "auto"
+                                    ? "bg-ink text-paper border-ink font-semibold"
+                                    : "bg-paper border-rule text-ink-soft hover:text-ink"
+                                }`}
+                              >
+                                Auto pick
+                              </button>
+                              <button
+                                type="button"
+                                disabled={allBrandAssets.length === 0}
+                                onClick={() => {
+                                  setBrandAssetMode("selected");
+                                  if (!selectedBrandAssetId && allBrandAssets[0]) {
+                                    setSelectedBrandAssetId(allBrandAssets[0].id);
+                                  }
+                                }}
+                                className={`cursor-pointer active:scale-[0.98] px-2 py-1.5 rounded-lg border text-[10.5px] text-left transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
+                                  brandAssetMode === "selected"
+                                    ? "bg-ink text-paper border-ink font-semibold"
+                                    : "bg-paper border-rule text-ink-soft hover:text-ink"
+                                }`}
+                              >
+                                Choose photo
+                              </button>
+                            </div>
+
+                            {allBrandAssets.length > 0 &&
+                              (brandAssetMode === "selected" || brandAssetMode === "auto") && (
+                                <div className="grid grid-cols-4 gap-1.5 pt-0.5">
+                                  {allBrandAssets.slice(0, 8).map((asset) => {
+                                    const isChosen =
+                                      brandAssetMode === "selected" &&
+                                      selectedBrandAssetId === asset.id;
+                                    return (
+                                      <button
+                                        key={asset.id}
+                                        type="button"
+                                        title={asset.label}
+                                        onClick={() => {
+                                          setBrandAssetMode("selected");
+                                          setSelectedBrandAssetId(asset.id);
+                                        }}
+                                        className={`cursor-pointer active:scale-[0.97] relative aspect-square rounded-lg overflow-hidden border transition-all bg-surface ${
+                                          isChosen
+                                            ? "ring-2 ring-cobalt border-cobalt"
+                                            : "border-rule hover:border-ink/40"
+                                        }`}
+                                      >
+                                        <img
+                                          src={`/api/brand/assets/${encodeURIComponent(asset.id)}`}
+                                          alt={asset.label}
+                                          className="w-full h-full object-cover"
+                                        />
+                                        {isChosen && (
+                                          <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-cobalt text-white text-[9px] font-bold flex items-center justify-center">
+                                            ✓
+                                          </span>
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                            <div className="flex items-center justify-between gap-2 pt-0.5">
+                              <button
+                                type="button"
+                                disabled={uploadingBrandAsset}
+                                onClick={() => brandAssetUploadInputRef.current?.click()}
+                                className="cursor-pointer active:scale-[0.98] text-[11px] font-medium text-cobalt hover:underline disabled:opacity-50"
+                              >
+                                {uploadingBrandAsset ? "Uploading…" : "+ Upload image (PNG/JPG/WebP)"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setOpenMenu(null)}
+                                className="cursor-pointer text-[11px] font-medium text-ink hover:text-cobalt"
+                              >
+                                Done
+                              </button>
+                            </div>
+                          </div>
+                        )}
 
                         {visualChoice !== "none" && (
                           <div className="mt-1.5 pt-2.5 px-3.5 pb-1.5 border-t border-rule space-y-1.5">

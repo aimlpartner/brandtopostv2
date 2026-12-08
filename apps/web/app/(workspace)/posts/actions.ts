@@ -98,6 +98,8 @@ const GenerateGuidedPostSchema = z.object({
   brandBlend: z.boolean(),
   requestedVisualFormat: RequestedVisualFormatSchema,
   customArtDirection: z.string().trim().max(240).optional(),
+  brandAssetMode: z.enum(["none", "auto", "selected"]).optional(),
+  selectedBrandAssetId: z.string().max(120).nullable().optional(),
 });
 
 const SuggestPostIdeasSchema = z.object({
@@ -189,6 +191,8 @@ export async function generateGuidedPostAction(
           brandBlend: input.brandBlend,
           requestedVisualFormat: input.requestedVisualFormat,
           customArtDirection: input.customArtDirection,
+          brandAssetMode: input.brandAssetMode,
+          selectedBrandAssetId: input.selectedBrandAssetId,
         });
 
         revalidatePath("/posts");
@@ -216,6 +220,8 @@ const CreateManualPostSchema = z.object({
   brandBlend: z.boolean(),
   requestedVisualFormat: RequestedVisualFormatSchema,
   customArtDirection: z.string().trim().max(240).optional(),
+  brandAssetMode: z.enum(["none", "auto", "selected"]).optional(),
+  selectedBrandAssetId: z.string().max(120).nullable().optional(),
 });
 
 export async function createManualPostAction(
@@ -273,6 +279,10 @@ export async function createManualPostAction(
               ? "Text-only post"
               : "Generating Native 4:5 visual…",
           customArtDirection: input.customArtDirection ?? "",
+          ...(input.brandAssetMode ? { brandAssetMode: input.brandAssetMode } : {}),
+          ...(input.selectedBrandAssetId !== undefined
+            ? { selectedBrandAssetId: input.selectedBrandAssetId }
+            : {}),
           uploadedMediaDataUrl: null,
           finalAssetR2Key: null,
           qcScore: null,
@@ -290,6 +300,8 @@ export async function createManualPostAction(
             postId,
             requestedFormat: input.requestedVisualFormat,
             customArtDirection: input.customArtDirection,
+            brandAssetMode: input.brandAssetMode,
+            selectedBrandAssetId: input.selectedBrandAssetId,
           });
           if (rendered) {
             finalPost = rendered;
@@ -316,6 +328,8 @@ export async function createManualPostAction(
 
 const PostIdOnlySchema = z.object({
   postId: z.string().min(1).max(100),
+  brandAssetMode: z.enum(["none", "auto", "selected"]).optional(),
+  selectedBrandAssetId: z.string().max(120).nullable().optional(),
 });
 
 export async function regeneratePostVisualAction(
@@ -339,6 +353,11 @@ export async function regeneratePostVisualAction(
             postId: input.postId,
             requestedFormat: fmt,
             customArtDirection: existing.customArtDirection,
+            brandAssetMode: input.brandAssetMode ?? existing.brandAssetMode,
+            selectedBrandAssetId:
+              input.selectedBrandAssetId !== undefined
+                ? input.selectedBrandAssetId
+                : existing.selectedBrandAssetId,
           });
         }
         revalidatePath("/posts");

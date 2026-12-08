@@ -9,6 +9,7 @@ import {
   extractCanonicalLinkedInSlug,
   getAllIcpLibraryCreators,
   parseCreatorFromLinkedInInput,
+  refreshBrandMediaAssetsWorkflow,
 } from "@brandtopost/core";
 import {
   buildCompiledVoiceFromSpec,
@@ -871,6 +872,156 @@ export async function uploadBrandLogoAction(
       revalidatePath("/posts");
       revalidatePath("/", "layout");
       return next;
+    }
+  );
+}
+
+const ToggleBrandMediaAssetSchema = z.object({
+  assetId: z.string().min(1).max(120),
+  enabled: z.boolean(),
+});
+
+export async function toggleBrandMediaAssetAction(
+  rawInput: z.input<typeof ToggleBrandMediaAssetSchema>
+): Promise<WorkspaceCoreState> {
+  const input = ToggleBrandMediaAssetSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
+        draft.brand.mediaAssets = (draft.brand.mediaAssets ?? []).map((item) =>
+          item.id === input.assetId ? { ...item, enabled: input.enabled } : item
+        );
+      });
+      if (getExistingOnboardingState(user.workspaceId)) {
+        updateOnboardingState(user.workspaceId, (ob) => {
+          ob.mediaAssets = structuredClone(next.brand.mediaAssets ?? []);
+        });
+      }
+      await flushPendingPostgresWrites();
+      revalidatePath("/company");
+      revalidatePath("/posts");
+      return next;
+    }
+  );
+}
+
+const UpdateBrandMediaAssetLabelSchema = z.object({
+  assetId: z.string().min(1).max(120),
+  label: z.string().trim().min(1).max(80),
+});
+
+export async function updateBrandMediaAssetLabelAction(
+  rawInput: z.input<typeof UpdateBrandMediaAssetLabelSchema>
+): Promise<WorkspaceCoreState> {
+  const input = UpdateBrandMediaAssetLabelSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
+        draft.brand.mediaAssets = (draft.brand.mediaAssets ?? []).map((item) =>
+          item.id === input.assetId ? { ...item, label: input.label } : item
+        );
+      });
+      if (getExistingOnboardingState(user.workspaceId)) {
+        updateOnboardingState(user.workspaceId, (ob) => {
+          ob.mediaAssets = structuredClone(next.brand.mediaAssets ?? []);
+        });
+      }
+      await flushPendingPostgresWrites();
+      revalidatePath("/company");
+      revalidatePath("/posts");
+      return next;
+    }
+  );
+}
+
+const RemoveBrandMediaAssetSchema = z.object({
+  assetId: z.string().min(1).max(120),
+});
+
+export async function removeBrandMediaAssetAction(
+  rawInput: z.input<typeof RemoveBrandMediaAssetSchema>
+): Promise<WorkspaceCoreState> {
+  const input = RemoveBrandMediaAssetSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const providers = getProviders();
+      const current = getOrCreateWorkspaceCoreState({
+        workspaceId: user.workspaceId,
+        ownerUserId: user.userId,
+        fullName: user.fullName,
+      });
+      const existing = (current.brand.mediaAssets ?? []).find(
+        (item) => item.id === input.assetId
+      );
+      if (
+        existing?.r2Key &&
+        existing.r2Key.startsWith(`workspaces/${user.workspaceId}/`)
+      ) {
+        await providers.storage.deleteObject(existing.r2Key).catch(() => undefined);
+      }
+
+      const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
+        draft.brand.mediaAssets = (draft.brand.mediaAssets ?? []).filter(
+          (item) => item.id !== input.assetId
+        );
+      });
+      if (getExistingOnboardingState(user.workspaceId)) {
+        updateOnboardingState(user.workspaceId, (ob) => {
+          ob.mediaAssets = structuredClone(next.brand.mediaAssets ?? []);
+        });
+      }
+      await flushPendingPostgresWrites();
+      revalidatePath("/company");
+      revalidatePath("/posts");
+      return next;
+    }
+  );
+}
+
+const RefreshBrandMediaAssetsSchema = z.object({
+  websiteUrl: z.string().trim().max(260).optional(),
+});
+
+export async function refreshBrandMediaAssetsAction(
+  rawInput?: z.input<typeof RefreshBrandMediaAssetsSchema>
+): Promise<{
+  state: WorkspaceCoreState;
+  addedCount: number;
+  totalCount: number;
+  crawledUrl: string;
+}> {
+  const input = RefreshBrandMediaAssetsSchema.parse(rawInput ?? {});
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const result = await refreshBrandMediaAssetsWorkflow({
+        workspaceId: user.workspaceId,
+        websiteUrl: input.websiteUrl || undefined,
+      });
+      revalidatePath("/company");
+      revalidatePath("/posts");
+      const state = getOrCreateWorkspaceCoreState({
+        workspaceId: user.workspaceId,
+        ownerUserId: user.userId,
+        fullName: user.fullName,
+      });
+      return {
+        state,
+        addedCount: result.addedCount,
+        totalCount: result.assets.length,
+        crawledUrl: result.crawledUrl,
+      };
     }
   );
 }

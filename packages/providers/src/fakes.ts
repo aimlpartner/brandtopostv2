@@ -883,6 +883,22 @@ export class FakeBrowserRunAdapter implements BrowserRunPort {
             altText: "Brand Logo",
           },
         ],
+        mediaCandidates: [
+          {
+            url: `${url.replace(/\/$/, "")}/images/hero-showcase.jpg`,
+            altText: "Product showcase hero",
+            kind: "photo" as const,
+            width: 1200,
+            height: 800,
+          },
+          {
+            url: `${url.replace(/\/$/, "")}/images/studio-team.jpg`,
+            altText: "Team workspace scene",
+            kind: "photo" as const,
+            width: 1200,
+            height: 900,
+          },
+        ],
       },
     };
   }

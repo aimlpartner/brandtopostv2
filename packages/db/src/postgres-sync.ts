@@ -491,6 +491,7 @@ export function isPopulatedBrandDna(
       brand.categoryOneLiner.trim().length > 0 ||
       brand.logoDataUrl ||
       brand.logoSvgR2Key ||
+      (brand.mediaAssets?.length ?? 0) > 0 ||
       brand.crawledPages.length > 0 ||
       brand.verifiedStats.length > 0 ||
       Object.keys(brand.brandDocs ?? {}).length > 0

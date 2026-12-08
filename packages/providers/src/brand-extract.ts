@@ -1,4 +1,5 @@
 import { inflateSync } from "node:zlib";
+import type { SiteMediaCandidate } from "@brandtopost/contracts";
 
 export interface CssColorToken {
   role: string;
@@ -1053,4 +1054,577 @@ export function extractCssAndDomBrandSignals(input: {
     screenshotPalette,
     detectedHexColors: orderedHexes.slice(0, 10),
   };
+}
+
+export function detectRasterImageMime(
+  buf: Buffer
+): "image/png" | "image/jpeg" | "image/webp" | null {
+  if (
+    buf.length >= 4 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47
+  ) {
+    return "image/png";
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+    buf.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
+export async function fetchSafePublicImageBuffer(
+  rawUrl: string,
+  opts?: { timeoutMs?: number; maxBytes?: number; minBytes?: number }
+): Promise<{
+  buffer: Buffer;
+  mimeType: "image/png" | "image/jpeg" | "image/webp";
+  finalUrl: string;
+} | null> {
+  const timeoutMs = opts?.timeoutMs ?? 8000;
+  const maxBytes = opts?.maxBytes ?? 8 * 1024 * 1024;
+  const minBytes = opts?.minBytes ?? 1024;
+
+  let currentUrl = rawUrl.trim();
+  if (!isSafePublicHttpUrl(currentUrl)) {
+    return null;
+  }
+
+  for (let hop = 0; hop <= 2; hop += 1) {
+    try {
+      const res = await fetch(currentUrl, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; BrandToPostBot/1.0)",
+          Accept: "image/jpeg,image/png,image/webp,image/*;q=0.8",
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get("location");
+        if (!loc || hop === 2) return null;
+        let nextUrl: string;
+        try {
+          nextUrl = new URL(loc, currentUrl).toString();
+        } catch {
+          return null;
+        }
+        if (!isSafePublicHttpUrl(nextUrl)) return null;
+        currentUrl = nextUrl;
+        continue;
+      }
+
+      if (!res.ok) return null;
+
+      const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+      if (
+        contentType &&
+        (contentType.includes("svg") ||
+          contentType.includes("text/html") ||
+          contentType.includes("application/json"))
+      ) {
+        return null;
+      }
+
+      const contentLengthHeader = res.headers.get("content-length");
+      if (contentLengthHeader) {
+        const len = Number.parseInt(contentLengthHeader, 10);
+        if (Number.isFinite(len) && (len > maxBytes || len < minBytes)) {
+          return null;
+        }
+      }
+
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.byteLength < minBytes || buf.byteLength > maxBytes) {
+        return null;
+      }
+
+      const mimeType = detectRasterImageMime(buf);
+      if (!mimeType) {
+        return null;
+      }
+
+      return { buffer: buf, mimeType, finalUrl: currentUrl };
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+function decodeHtmlAttrEntities(raw: string): string {
+  return raw
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .trim();
+}
+
+function getTagAttr(tag: string, attrName: string): string | undefined {
+  const re = new RegExp(
+    `(?:^|\\s)${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`,
+    "i"
+  );
+  const m = tag.match(re);
+  const raw = m?.[1] ?? m?.[2] ?? m?.[3];
+  return raw ? decodeHtmlAttrEntities(raw) : undefined;
+}
+
+function pickHighestSrcsetUrl(srcsetRaw: string): { url: string; width?: number } | null {
+  const parts = srcsetRaw
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  let best: { url: string; width: number } | null = null;
+  for (const part of parts) {
+    const tokens = part.split(/\s+/);
+    const url = tokens[0];
+    if (!url || url.startsWith("data:") || url.startsWith("blob:")) continue;
+    const desc = tokens[1] ?? "";
+    const wMatch = desc.match(/^(\d+)w$/i);
+    const xMatch = desc.match(/^([\d.]+)x$/i);
+    const score = wMatch?.[1]
+      ? Number.parseInt(wMatch[1], 10)
+      : xMatch?.[1]
+        ? Math.round(Number.parseFloat(xMatch[1]) * 1000)
+        : 1000;
+    if (!best || score > best.width) {
+      best = { url, width: score };
+    }
+  }
+  return best;
+}
+
+function unwrapNextImageProxy(rawUrl: string, pageUrl: string): string {
+  try {
+    const resolved = new URL(rawUrl, pageUrl);
+    if (resolved.pathname.includes("/_next/image")) {
+      const inner = resolved.searchParams.get("url");
+      if (inner) {
+        return new URL(inner, pageUrl).toString();
+      }
+    }
+    return resolved.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+function normalizeSiteMediaDedupKey(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.hash = "";
+    const toDelete: string[] = [];
+    for (const key of parsed.searchParams.keys()) {
+      if (
+        key.startsWith("utm_") ||
+        key === "fbclid" ||
+        key === "gclid" ||
+        (parsed.hostname.includes("squarespace-cdn.com") && key === "format")
+      ) {
+        toDelete.push(key);
+      }
+    }
+    for (const k of toDelete) parsed.searchParams.delete(k);
+    return parsed.toString();
+  } catch {
+    return rawUrl.split("#")[0] ?? rawUrl;
+  }
+}
+
+function upgradeSquarespaceUrlResolution(resolvedUrl: string): string {
+  try {
+    const parsed = new URL(resolvedUrl);
+    if (parsed.hostname.includes("squarespace-cdn.com")) {
+      const fmt = parsed.searchParams.get("format");
+      if (!fmt || /^(\d+)w$/i.test(fmt)) {
+        const w = fmt ? Number.parseInt(fmt, 10) : 0;
+        if (!fmt || w < 1500) {
+          parsed.searchParams.set("format", "1500w");
+          return parsed.toString();
+        }
+      }
+    }
+    return resolvedUrl;
+  } catch {
+    return resolvedUrl;
+  }
+}
+
+function isNoisySiteMediaUrlOrTag(urlLower: string, tagAttrsLower: string): boolean {
+  if (/\.(svg|ico)(\?|$|#)/i.test(urlLower)) return true;
+  if (
+    /(favicon|apple-touch-icon|sprite|wordmark|brandmark|logo|badge|emoji|spinner|loader|loading|placeholder|1x1|spacer|pixel|beacon|gravatar)/i.test(
+      urlLower
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\/(clients|partners|press-logos|press|customers|sponsors|avatars|icons)\//i.test(
+      urlLower
+    ) ||
+    /\/icon[-_]/i.test(urlLower)
+  ) {
+    return true;
+  }
+  if (
+    /(google-analytics|googletagmanager|doubleclick\.net|facebook\.com\/tr|px\.ads|mc\.yandex|bat\.bing)/i.test(
+      urlLower
+    )
+  ) {
+    return true;
+  }
+  if (
+    /(class|id)\s*=\s*["'][^"']*\b(logo|wordmark|favicon|avatar|icon-|sprite|spinner)\b/i.test(
+      tagAttrsLower
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function extractSiteMediaCandidates(input: {
+  html: string;
+  pageUrl: string;
+  excludeUrls?: string[];
+  maxItems?: number;
+}): SiteMediaCandidate[] {
+  const maxItems = input.maxItems ?? 16;
+  const excludeBaseSet = new Set(
+    (input.excludeUrls ?? []).map((u) => {
+      try {
+        const p = new URL(u, input.pageUrl);
+        return `${p.origin}${p.pathname}`.toLowerCase();
+      } catch {
+        return u.split("?")[0]?.split("#")[0]?.toLowerCase() ?? "";
+      }
+    })
+  );
+
+  interface ScoredCandidate {
+    candidate: SiteMediaCandidate;
+    score: number;
+    squarespaceWidth: number;
+  }
+
+  const byDedupKey = new Map<string, ScoredCandidate>();
+
+  const registerCandidate = (opts: {
+    rawUrl: string | undefined;
+    kind: SiteMediaCandidate["kind"];
+    altText?: string;
+    width?: number;
+    height?: number;
+    tagAttrsLower?: string;
+  }) => {
+    const raw = opts.rawUrl?.trim();
+    if (!raw || raw.startsWith("data:") || raw.startsWith("blob:")) return;
+
+    const unwrapped = unwrapNextImageProxy(raw, input.pageUrl);
+    let resolved: string;
+    try {
+      resolved = new URL(unwrapped, input.pageUrl).toString();
+    } catch {
+      return;
+    }
+
+    if (!isSafePublicHttpUrl(resolved)) return;
+
+    const baseKeyLower = (() => {
+      try {
+        const p = new URL(resolved);
+        return `${p.origin}${p.pathname}`.toLowerCase();
+      } catch {
+        return resolved.toLowerCase();
+      }
+    })();
+    if (excludeBaseSet.has(baseKeyLower)) return;
+
+    const urlLower = resolved.toLowerCase();
+    if (isNoisySiteMediaUrlOrTag(urlLower, opts.tagAttrsLower ?? "")) return;
+
+    if (
+      (opts.width !== undefined && opts.width < 160) ||
+      (opts.height !== undefined && opts.height < 120)
+    ) {
+      return;
+    }
+
+    let squarespaceWidth = 0;
+    try {
+      const p = new URL(resolved);
+      const fmt = p.searchParams.get("format");
+      if (fmt && /^(\d+)w$/i.test(fmt)) {
+        squarespaceWidth = Number.parseInt(fmt, 10);
+      }
+    } catch {
+      // ignore
+    }
+
+    const finalUrl = upgradeSquarespaceUrlResolution(resolved);
+    const dedupKey = normalizeSiteMediaDedupKey(finalUrl);
+
+    let score =
+      opts.kind === "photo"
+        ? 60
+        : opts.kind === "video_poster"
+          ? 52
+          : opts.kind === "og_image"
+            ? 44
+            : 32;
+    const cleanAlt = opts.altText?.trim().replace(/\s+/g, " ");
+    if (cleanAlt && cleanAlt.length >= 4 && !/^(image|photo|img|picture)$/i.test(cleanAlt)) {
+      score += 14;
+    }
+    if ((opts.width ?? 0) >= 600 || (opts.height ?? 0) >= 400) {
+      score += 18;
+    }
+    if (/\.(jpe?g|webp|png)(\?|$)/i.test(finalUrl)) {
+      score += 6;
+    }
+
+    const candidate: SiteMediaCandidate = {
+      url: finalUrl,
+      kind: opts.kind,
+      ...(cleanAlt ? { altText: cleanAlt.slice(0, 200) } : {}),
+      ...(opts.width ? { width: opts.width } : {}),
+      ...(opts.height ? { height: opts.height } : {}),
+    };
+
+    const existing = byDedupKey.get(dedupKey);
+    if (
+      !existing ||
+      score > existing.score ||
+      squarespaceWidth > existing.squarespaceWidth
+    ) {
+      byDedupKey.set(dedupKey, { candidate, score, squarespaceWidth });
+    }
+  };
+
+  // 1. <img> tags (src, data-src, data-image, data-lazy-src, data-original, srcset)
+  const imgTags = input.html.match(/<img\b[^>]*>/gi) ?? [];
+  for (const tag of imgTags) {
+    const srcsetRaw =
+      getTagAttr(tag, "srcset") ?? getTagAttr(tag, "data-srcset");
+    const bestFromSrcset = srcsetRaw ? pickHighestSrcsetUrl(srcsetRaw) : null;
+    const rawUrl =
+      bestFromSrcset?.url ??
+      getTagAttr(tag, "data-src") ??
+      getTagAttr(tag, "data-image") ??
+      getTagAttr(tag, "data-lazy-src") ??
+      getTagAttr(tag, "data-original") ??
+      getTagAttr(tag, "src");
+
+    const alt = getTagAttr(tag, "alt");
+    let width = getTagAttr(tag, "width")
+      ? Number.parseInt(getTagAttr(tag, "width")!, 10)
+      : undefined;
+    let height = getTagAttr(tag, "height")
+      ? Number.parseInt(getTagAttr(tag, "height")!, 10)
+      : undefined;
+    const sqDims = getTagAttr(tag, "data-image-dimensions")?.match(
+      /^(\d+)x(\d+)$/i
+    );
+    if (sqDims) {
+      width = Number.parseInt(sqDims[1]!, 10);
+      height = Number.parseInt(sqDims[2]!, 10);
+    }
+
+    registerCandidate({
+      rawUrl,
+      kind: "photo",
+      altText: alt,
+      width: Number.isFinite(width) && (width ?? 0) > 0 ? width : bestFromSrcset?.width,
+      height: Number.isFinite(height) && (height ?? 0) > 0 ? height : undefined,
+      tagAttrsLower: tag.toLowerCase(),
+    });
+  }
+
+  // 2. <picture><source srcset="...">
+  const sourceTags = input.html.match(/<source\b[^>]*>/gi) ?? [];
+  for (const tag of sourceTags) {
+    if (/type\s*=\s*["']image\/svg\+xml["']/i.test(tag)) continue;
+    const srcsetRaw = getTagAttr(tag, "srcset") ?? getTagAttr(tag, "data-srcset");
+    const best = srcsetRaw ? pickHighestSrcsetUrl(srcsetRaw) : null;
+    if (best) {
+      registerCandidate({
+        rawUrl: best.url,
+        kind: "photo",
+        width: best.width,
+        tagAttrsLower: tag.toLowerCase(),
+      });
+    }
+  }
+
+  // 3. <video poster="...">
+  const videoTags = input.html.match(/<video\b[^>]*>/gi) ?? [];
+  for (const tag of videoTags) {
+    const poster = getTagAttr(tag, "poster");
+    if (poster) {
+      registerCandidate({
+        rawUrl: poster,
+        kind: "video_poster",
+        altText: getTagAttr(tag, "title") ?? getTagAttr(tag, "aria-label"),
+        tagAttrsLower: tag.toLowerCase(),
+      });
+    }
+  }
+
+  // 4. Inline style background-image: url(...)
+  const bgMatches =
+    input.html.matchAll(
+      /background-image\s*:\s*url\(\s*['"]?([^'")]+)['"]?\s*\)/gi
+    ) ?? [];
+  for (const match of bgMatches) {
+    if (match[1]) {
+      registerCandidate({
+        rawUrl: decodeHtmlAttrEntities(match[1]),
+        kind: "background",
+      });
+    }
+  }
+
+  // 5. OpenGraph / Twitter meta images
+  const metaTags = input.html.match(/<meta\b[^>]*>/gi) ?? [];
+  for (const tag of metaTags) {
+    const prop = (
+      getTagAttr(tag, "property") ??
+      getTagAttr(tag, "name") ??
+      ""
+    ).toLowerCase();
+    if (
+      prop === "og:image" ||
+      prop === "og:image:secure_url" ||
+      prop === "twitter:image" ||
+      prop === "twitter:image:src"
+    ) {
+      const content = getTagAttr(tag, "content");
+      if (content) {
+        registerCandidate({
+          rawUrl: content,
+          kind: "og_image",
+          altText: "Site featured share image",
+        });
+      }
+    }
+  }
+
+  return Array.from(byDedupKey.values())
+    .sort((a, b) => b.score - a.score)
+    .slice(0, maxItems)
+    .map((entry) => entry.candidate);
+}
+
+export async function probeSiteMediaCandidates(
+  candidates: SiteMediaCandidate[],
+  opts?: { maxCount?: number; concurrency?: number; timeoutMs?: number }
+): Promise<
+  Array<
+    SiteMediaCandidate & {
+      mimeType: "image/png" | "image/jpeg" | "image/webp";
+    }
+  >
+> {
+  const maxCount = opts?.maxCount ?? 16;
+  const concurrency = Math.max(1, opts?.concurrency ?? 6);
+  const timeoutMs = opts?.timeoutMs ?? 3500;
+
+  const probeOne = async (
+    candidate: SiteMediaCandidate
+  ): Promise<
+    | (SiteMediaCandidate & {
+        mimeType: "image/png" | "image/jpeg" | "image/webp";
+      })
+    | null
+  > => {
+    if (!isSafePublicHttpUrl(candidate.url)) return null;
+
+    const parseMime = (ct: string): "image/png" | "image/jpeg" | "image/webp" | null => {
+      const low = ct.toLowerCase();
+      if (low.includes("image/png")) return "image/png";
+      if (low.includes("image/webp")) return "image/webp";
+      if (low.includes("image/jpeg") || low.includes("image/jpg")) return "image/jpeg";
+      return null;
+    };
+
+    try {
+      const headRes = await fetch(candidate.url, {
+        method: "HEAD",
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; BrandToPostBot/1.0)",
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (headRes.ok && isSafePublicHttpUrl(headRes.url || candidate.url)) {
+        const mime = parseMime(headRes.headers.get("content-type") ?? "");
+        const clHeader = headRes.headers.get("content-length");
+        const contentLen = clHeader ? Number.parseInt(clHeader, 10) : NaN;
+        if (mime) {
+          if (
+            Number.isFinite(contentLen) &&
+            (contentLen < 4096 || contentLen > 10 * 1024 * 1024)
+          ) {
+            return null;
+          }
+          return { ...candidate, mimeType: mime };
+        }
+      }
+
+      // Range GET fallback when HEAD returns 403/405/501 or omits content-type
+      const getRes = await fetch(candidate.url, {
+        method: "GET",
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; BrandToPostBot/1.0)",
+          Range: "bytes=0-4095",
+          Accept: "image/jpeg,image/png,image/webp,image/*;q=0.8",
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!getRes.ok || !isSafePublicHttpUrl(getRes.url || candidate.url)) {
+        return null;
+      }
+      const headerMime = parseMime(getRes.headers.get("content-type") ?? "");
+      const sliceBuf = Buffer.from(await getRes.arrayBuffer());
+      const magicMime = detectRasterImageMime(sliceBuf);
+      const resolvedMime = magicMime ?? headerMime;
+      if (!resolvedMime || sliceBuf.byteLength < 64) {
+        return null;
+      }
+      return { ...candidate, mimeType: resolvedMime };
+    } catch {
+      return null;
+    }
+  };
+
+  const results: Array<
+    SiteMediaCandidate & {
+      mimeType: "image/png" | "image/jpeg" | "image/webp";
+    }
+  > = [];
+
+  for (let i = 0; i < candidates.length && results.length < maxCount; i += concurrency) {
+    const batch = candidates.slice(i, i + concurrency);
+    const settled = await Promise.all(batch.map(probeOne));
+    for (const item of settled) {
+      if (item && results.length < maxCount) {
+        results.push(item);
+      }
+    }
+  }
+
+  return results;
 }

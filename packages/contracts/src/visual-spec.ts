@@ -113,6 +113,9 @@ export const VisualSpecSchema = z.object({
   compositionSummary: z.string().max(280).optional(),
   needsAiPlate: z.boolean().optional(),
   bespokeHtmlComposed: z.boolean().optional(),
+  brandAssetUsed: z.boolean().optional(),
+  brandAssetId: z.string().max(120).optional(),
+  brandAssetLabel: z.string().max(160).optional(),
   slides: z.array(VisualSlideSpecSchema).min(1).max(10),
 });
 export type VisualSpec = z.infer<typeof VisualSpecSchema>;
@@ -124,6 +127,9 @@ export const BespokeCompositionDtoSchema = z.object({
 });
 export type BespokeCompositionDto = z.infer<typeof BespokeCompositionDtoSchema>;
 
+export const BrandAssetModeSchema = z.enum(["none", "auto", "selected"]);
+export type BrandAssetMode = z.infer<typeof BrandAssetModeSchema>;
+
 export const LogoCandidateSchema = z.object({
   url: z.string().url(),
   format: z.enum(["svg", "png", "webp", "unknown"]),
@@ -131,12 +137,24 @@ export const LogoCandidateSchema = z.object({
 });
 export type LogoCandidate = z.infer<typeof LogoCandidateSchema>;
 
+export const SiteMediaCandidateSchema = z.object({
+  url: z.string().url(),
+  altText: z.string().max(240).optional(),
+  kind: z
+    .enum(["photo", "og_image", "video_poster", "background"])
+    .default("photo"),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+});
+export type SiteMediaCandidate = z.infer<typeof SiteMediaCandidateSchema>;
+
 export const DomAssetsDtoSchema = z.object({
   title: z.string(),
   description: z.string().optional(),
   detectedFonts: z.array(z.string()),
   detectedHexColors: z.array(HexColorSchema),
   logoCandidates: z.array(LogoCandidateSchema),
+  mediaCandidates: z.array(SiteMediaCandidateSchema).optional(),
   displayFontCandidates: z.array(z.string()).optional(),
   bodyFontCandidates: z.array(z.string()).optional(),
   fontStylesheetUrls: z.array(z.string()).optional(),

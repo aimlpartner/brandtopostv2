@@ -2,7 +2,9 @@ import { deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
   demangleFontFamilyName,
+  detectRasterImageMime,
   extractCssAndDomBrandSignals,
+  extractSiteMediaCandidates,
   isSafePublicHttpUrl,
   parseCssColorToHex,
   samplePngDominantColors,
@@ -187,5 +189,80 @@ describe("Website Brand Color & Font Extraction", () => {
     expect(isSafePublicHttpUrl("http://169.254.169.254/latest/meta-data")).toBe(false);
     expect(isSafePublicHttpUrl("http://10.0.0.1/internal.css")).toBe(false);
     expect(isSafePublicHttpUrl("file:///etc/passwd")).toBe(false);
+  });
+
+  it("extracts high-res site photos/posters/og:image while filtering logos, SVGs, tiny icons, tracking pixels, and SSRF URLs", () => {
+    const html = `
+      <!doctype html>
+      <html>
+        <head>
+          <meta property="og:image" content="https://example.com/images/social-share.jpg" />
+        </head>
+        <body>
+          <img src="/logo.png" class="site-logo" alt="Site Logo" width="200" height="60" />
+          <img src="/favicon.ico" width="32" height="32" />
+          <img src="/hero-small.jpg" srcset="/hero-600.jpg 600w, /hero-1600.jpg 1600w" alt="Director on studio set" width="800" height="500" />
+          <img src="data:image/gif;base64,R0lGODlh" data-src="https://images.squarespace-cdn.com/content/v1/abc/frame.jpg?format=300w" data-image-dimensions="1200x800" alt="Commercial color suite" />
+          <img src="https://images.squarespace-cdn.com/content/v1/abc/frame.jpg?format=100w" />
+          <img src="/_next/image?url=%2Fstudio%2Fcamera-rig.webp&w=1200&q=75" alt="Cinema rig setup" width="1200" height="800" />
+          <img src="https://example.com/clients/acme-logo.png" width="240" height="140" />
+          <img src="http://127.0.0.1/internal-secret.png" width="800" height="600" />
+          <img src="/icon-tiny.png" width="24" height="24" />
+          <picture>
+            <source type="image/svg+xml" srcset="/badge.svg" />
+            <source srcset="/editorial-wide.webp 1400w, /editorial-sm.webp 400w" />
+          </picture>
+          <video poster="/reels/film-poster.jpg" title="Production reel still"></video>
+          <div style="background-image: url('/backgrounds/dark-stage.jpg')"></div>
+          <img src="https://facebook.com/tr?id=123&ev=PageView" width="300" height="300" />
+        </body>
+      </html>
+    `;
+
+    const candidates = extractSiteMediaCandidates({
+      html,
+      pageUrl: "https://example.com/",
+      excludeUrls: ["https://example.com/logo.png?format=1500w"],
+    });
+
+    const urls = candidates.map((c) => c.url);
+    expect(urls).toContain("https://example.com/hero-1600.jpg");
+    expect(urls).toContain(
+      "https://images.squarespace-cdn.com/content/v1/abc/frame.jpg?format=1500w"
+    );
+    expect(urls).toContain("https://example.com/studio/camera-rig.webp");
+    expect(urls).toContain("https://example.com/editorial-wide.webp");
+    expect(urls).toContain("https://example.com/reels/film-poster.jpg");
+    expect(urls).toContain("https://example.com/backgrounds/dark-stage.jpg");
+    expect(urls).toContain("https://example.com/images/social-share.jpg");
+
+    // Deduplicated Squarespace variants -> only once
+    expect(
+      urls.filter((u) => u.includes("images.squarespace-cdn.com")).length
+    ).toBe(1);
+
+    // Excludes logos, tiny icons, client strips, SVGs, tracking, and localhost SSRF
+    expect(urls.some((u) => u.includes("logo.png"))).toBe(false);
+    expect(urls.some((u) => u.includes("favicon"))).toBe(false);
+    expect(urls.some((u) => u.includes("clients/acme"))).toBe(false);
+    expect(urls.some((u) => u.includes("127.0.0.1"))).toBe(false);
+    expect(urls.some((u) => u.includes("icon-tiny"))).toBe(false);
+    expect(urls.some((u) => u.includes("badge.svg"))).toBe(false);
+    expect(urls.some((u) => u.includes("facebook.com/tr"))).toBe(false);
+  });
+
+  it("detects PNG, JPEG, and WebP magic bytes and rejects SVG/text", () => {
+    expect(
+      detectRasterImageMime(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]))
+    ).toBe("image/png");
+    expect(
+      detectRasterImageMime(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]))
+    ).toBe("image/jpeg");
+    expect(
+      detectRasterImageMime(
+        Buffer.from([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50])
+      )
+    ).toBe("image/webp");
+    expect(detectRasterImageMime(Buffer.from("<svg xmlns=\"...\"></svg>"))).toBeNull();
   });
 });

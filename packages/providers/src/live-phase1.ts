@@ -11,6 +11,7 @@ import {
 import { classifyHttpStatus, ProviderError, withTimeoutAndRetry } from "./errors";
 import {
   extractCssAndDomBrandSignals,
+  extractSiteMediaCandidates,
   fetchExternalStylesheetsForHtml,
   type CssColorToken,
   type ScreenshotPaletteEntry,
@@ -520,6 +521,13 @@ function extractHtmlDomSummary(html: string, pageUrl: string): {
     format: "svg" | "png" | "webp" | "unknown";
     altText?: string;
   }>;
+  mediaCandidates: Array<{
+    url: string;
+    altText?: string;
+    kind: "photo" | "og_image" | "video_poster" | "background";
+    width?: number;
+    height?: number;
+  }>;
 } {
   let hostname = pageUrl;
   try {
@@ -655,6 +663,13 @@ function extractHtmlDomSummary(html: string, pageUrl: string): {
     .replace(/<[^>]+>/g, " ");
   const bodyText = decodeBasicHtmlEntities(stripped).slice(0, 5000);
 
+  const mediaCandidates = extractSiteMediaCandidates({
+    html,
+    pageUrl,
+    excludeUrls: logoCandidates.map((c) => c.url),
+    maxItems: 16,
+  });
+
   const readableParts = [
     `# ${title}`,
     description ? `Description: ${description}` : "",
@@ -668,6 +683,7 @@ function extractHtmlDomSummary(html: string, pageUrl: string): {
     detectedFonts: basicSignals.detectedFonts,
     detectedHexColors: basicSignals.detectedHexColors,
     logoCandidates,
+    mediaCandidates,
   };
 }
 
@@ -692,6 +708,13 @@ async function enrichHtmlDomSummaryWithCssAndPixels(
     format: "svg" | "png" | "webp" | "unknown";
     altText?: string;
   }>;
+  mediaCandidates: Array<{
+    url: string;
+    altText?: string;
+    kind: "photo" | "og_image" | "video_poster" | "background";
+    width?: number;
+    height?: number;
+  }>;
 }> {
   const base = extractHtmlDomSummary(html, pageUrl);
   const externalStylesheets = await fetchExternalStylesheetsForHtml(html, pageUrl);
@@ -714,6 +737,7 @@ async function enrichHtmlDomSummaryWithCssAndPixels(
     screenshotPalette: rich.screenshotPalette,
     detectedHexColors: rich.detectedHexColors,
     logoCandidates: base.logoCandidates,
+    mediaCandidates: base.mediaCandidates,
   };
 }
 
@@ -733,6 +757,13 @@ async function fetchDirectHtmlSummary(url: string): Promise<{
     url: string;
     format: "svg" | "png" | "webp" | "unknown";
     altText?: string;
+  }>;
+  mediaCandidates: Array<{
+    url: string;
+    altText?: string;
+    kind: "photo" | "og_image" | "video_poster" | "background";
+    width?: number;
+    height?: number;
   }>;
 } | null> {
   try {
@@ -879,6 +910,7 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
         detectedFonts: directSummary?.detectedFonts ?? [],
         detectedHexColors: directSummary?.detectedHexColors ?? [],
         logoCandidates: directSummary?.logoCandidates ?? [],
+        mediaCandidates: directSummary?.mediaCandidates ?? [],
         displayFontCandidates: directSummary?.displayFontCandidates ?? [],
         bodyFontCandidates: directSummary?.bodyFontCandidates ?? [],
         fontStylesheetUrls: directSummary?.fontStylesheetUrls ?? [],
@@ -935,6 +967,7 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
               detectedFonts: summary.detectedFonts,
               detectedHexColors: summary.detectedHexColors,
               logoCandidates: summary.logoCandidates,
+              mediaCandidates: summary.mediaCandidates,
               displayFontCandidates: summary.displayFontCandidates,
               bodyFontCandidates: summary.bodyFontCandidates,
               fontStylesheetUrls: summary.fontStylesheetUrls,
@@ -974,6 +1007,7 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
             detectedFonts: directSummary?.detectedFonts ?? [],
             detectedHexColors: directSummary?.detectedHexColors ?? [],
             logoCandidates: directSummary?.logoCandidates ?? [],
+            mediaCandidates: directSummary?.mediaCandidates ?? [],
             displayFontCandidates: directSummary?.displayFontCandidates ?? [],
             bodyFontCandidates: directSummary?.bodyFontCandidates ?? [],
             fontStylesheetUrls: directSummary?.fontStylesheetUrls ?? [],

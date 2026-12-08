@@ -31,6 +31,8 @@ const GeneratePostRequestSchema = z.discriminatedUnion("mode", [
     brandBlend: z.boolean(),
     requestedVisualFormat: z.enum(["auto", "single", "pdf_deck", "none"]),
     customArtDirection: z.string().trim().max(240).optional(),
+    brandAssetMode: z.enum(["none", "auto", "selected"]).optional(),
+    selectedBrandAssetId: z.string().max(120).nullable().optional(),
   }),
   z.object({
     mode: z.literal("manual"),
@@ -39,6 +41,8 @@ const GeneratePostRequestSchema = z.discriminatedUnion("mode", [
     brandBlend: z.boolean(),
     requestedVisualFormat: z.enum(["auto", "single", "pdf_deck", "none"]),
     customArtDirection: z.string().trim().max(240).optional(),
+    brandAssetMode: z.enum(["none", "auto", "selected"]).optional(),
+    selectedBrandAssetId: z.string().max(120).nullable().optional(),
   }),
 ]);
 
@@ -101,6 +105,8 @@ export async function POST(request: NextRequest) {
                 brandBlend: body.brandBlend,
                 requestedVisualFormat: body.requestedVisualFormat,
                 customArtDirection: body.customArtDirection,
+                brandAssetMode: body.brandAssetMode,
+                selectedBrandAssetId: body.selectedBrandAssetId,
                 onProgress: (evt) => {
                   send({ type: "progress", ...evt });
                 },
@@ -159,6 +165,10 @@ export async function POST(request: NextRequest) {
                     ? "Text-only post"
                     : "Generating Native 4:5 visual…",
                 customArtDirection: body.customArtDirection ?? "",
+                ...(body.brandAssetMode ? { brandAssetMode: body.brandAssetMode } : {}),
+                ...(body.selectedBrandAssetId !== undefined
+                  ? { selectedBrandAssetId: body.selectedBrandAssetId }
+                  : {}),
                 uploadedMediaDataUrl: null,
                 finalAssetR2Key: null,
                 qcScore: null,
@@ -186,6 +196,8 @@ export async function POST(request: NextRequest) {
                   postId,
                   requestedFormat: body.requestedVisualFormat,
                   customArtDirection: body.customArtDirection,
+                  brandAssetMode: body.brandAssetMode,
+                  selectedBrandAssetId: body.selectedBrandAssetId,
                   fromPostGenerate: true,
                   onProgress: (evt) => {
                     send({ type: "progress", ...evt });

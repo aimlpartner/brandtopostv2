@@ -17,6 +17,8 @@ const VisualStreamRequestSchema = z.object({
   action: z.enum(["regenerate", "switch"]),
   targetFormat: z.enum(["single", "pdf_deck", "none"]).optional(),
   customArtDirection: z.string().trim().max(240).optional(),
+  brandAssetMode: z.enum(["none", "auto", "selected"]).optional(),
+  selectedBrandAssetId: z.string().max(120).nullable().optional(),
 });
 
 export async function POST(
@@ -100,6 +102,11 @@ export async function POST(
               requestedFormat: targetFormat,
               customArtDirection:
                 body.customArtDirection ?? existing.customArtDirection,
+              brandAssetMode: body.brandAssetMode ?? existing.brandAssetMode,
+              selectedBrandAssetId:
+                body.selectedBrandAssetId !== undefined
+                  ? body.selectedBrandAssetId
+                  : existing.selectedBrandAssetId,
               fromPostGenerate: false,
               onProgress: (evt) => {
                 send({ type: "progress", ...evt });

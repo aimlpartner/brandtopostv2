@@ -107,6 +107,8 @@ export interface ComposeBespokeVisualInput {
     supportingText?: string;
   }>;
   platePngBuffer?: Buffer;
+  plateSource?: "ai_generated" | "brand_asset";
+  plateAssetLabel?: string;
   avoidRecentCompositions?: string[];
   entropyNonce?: string;
   repairContext?: {

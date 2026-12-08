@@ -851,6 +851,12 @@ export class GeminiVisionAdapter implements VisionPort {
       artDirectionBrief: input.artDirectionBrief ?? "",
       customArtDirection: input.customArtDirection ?? "",
       hasCleanPlate0: Boolean(input.platePngBuffer && input.platePngBuffer.byteLength > 256),
+      plateSource:
+        input.plateSource ??
+        (input.platePngBuffer && input.platePngBuffer.byteLength > 256
+          ? "ai_generated"
+          : "none"),
+      plateAssetLabel: input.plateAssetLabel ?? "",
       slides: input.slides,
       avoidRecentCompositions: (input.avoidRecentCompositions ?? []).slice(0, 8),
       entropyNonce: input.entropyNonce ?? "",
@@ -869,8 +875,11 @@ export class GeminiVisionAdapter implements VisionPort {
     > = [{ text: JSON.stringify(briefPayload) }];
 
     if (input.platePngBuffer && input.platePngBuffer.byteLength > 256) {
+      const isBrandAsset = input.plateSource === "brand_asset";
       parts.push({
-        text: "ATTACHED CLEAN ARTWORK PLATE ({{PLATE_0}}): Examine where its focal subject, light/dark zones, colors, and negative space actually sit, then compose bespoke typography and geometry around THIS image.",
+        text: isBrandAsset
+          ? `ATTACHED USER WEBSITE / BRAND PHOTO ({{PLATE_0}}${input.plateAssetLabel ? ` · "${input.plateAssetLabel}"` : ""}): This is a REAL brand photo provided by the user. Preserve its visual integrity—never stretch, distort, or cover faces, key products, or readable UI text inside the photo. Inspect whether this photo is landscape, square, or portrait: for wide/horizontal scenes or UI shots, use a crisp inset/framed card or asymmetric split with clean typography rather than aggressively cropping off subjects. Invent a unique zero-template editorial layout tailored to THIS exact real image.`
+          : "ATTACHED CLEAN ARTWORK PLATE ({{PLATE_0}}): Examine where its focal subject, light/dark zones, colors, and negative space actually sit, then compose bespoke typography and geometry around THIS image.",
       });
       parts.push({
         inline_data: {

@@ -19,8 +19,12 @@ import {
   addVerifiedBrandStatAction,
   getWorkspaceCoreStateAction,
   recrawlBrandSiteAction,
+  refreshBrandMediaAssetsAction,
+  removeBrandMediaAssetAction,
   saveBrandKnowledgeDocAction,
+  toggleBrandMediaAssetAction,
   toggleCompanyBrandAction,
+  updateBrandMediaAssetLabelAction,
   updateBrandOverviewAction,
   updateBrandPrimaryHexAction,
   updateBrandVisualKitAction,
@@ -38,7 +42,7 @@ type BrandDnaPageKey =
 
 const BRAND_CHAPTERS: Array<{ key: BrandDnaPageKey; label: string }> = [
   { key: "overview", label: "01 · Overview & Positioning" },
-  { key: "visual", label: "02 · Visual Identity & Kit" },
+  { key: "visual", label: "02 · Visual Identity & Assets" },
   { key: "offers", label: "03 · Products & Pricing" },
   { key: "icps", label: "04 · ICPs & Anti-Audience" },
   { key: "proof", label: "05 · Proof & Case Studies" },
@@ -55,16 +59,34 @@ const PRIMARY_SWATCHES = [
 
 export function CompanyBrandStudio({
   initialState,
+  initialPage,
 }: {
   initialState: WorkspaceCoreState;
+  initialPage?: BrandDnaPageKey;
 }) {
   const router = useRouter();
   const [ws, setWs] = useState<WorkspaceCoreState>(initialState);
-  const [activePage, setActivePage] = useState<BrandDnaPageKey>("overview");
+  const [activePage, setActivePage] = useState<BrandDnaPageKey>(
+    initialPage ?? "overview"
+  );
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const [mediaFilter, setMediaFilter] = useState<"all" | "website" | "upload">(
+    "all"
+  );
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [fetchingSiteMedia, setFetchingSiteMedia] = useState(false);
+  const [dragOverMedia, setDragOverMedia] = useState(false);
+  const [mediaLabelDrafts, setMediaLabelDrafts] = useState<
+    Record<string, string>
+  >({});
+  const [previewMediaId, setPreviewMediaId] = useState<string | null>(null);
+  const [brokenMediaIds, setBrokenMediaIds] = useState<Record<string, boolean>>(
+    {}
+  );
 
   // Editable overview fields
   const [categoryOneLiner, setCategoryOneLiner] = useState(
@@ -154,6 +176,88 @@ export function CompanyBrandStudio({
   };
 
   const showToast = (msg: string) => setToastMsg(msg);
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.location.hash === "#brand-assets") {
+      setActivePage("visual");
+      window.setTimeout(() => {
+        document.getElementById("brand-assets")?.scrollIntoView({ behavior: "smooth" });
+      }, 80);
+    }
+  }, []);
+
+  const uploadBrandMediaFiles = async (files: FileList | File[]) => {
+    const arr = Array.from(files);
+    if (arr.length === 0) return;
+    setUploadingMedia(true);
+    try {
+      const formData = new FormData();
+      for (const f of arr) {
+        formData.append("files", f);
+      }
+      const res = await fetch("/api/brand/assets", {
+        method: "POST",
+        body: formData,
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        added?: Array<{ id: string }>;
+        ws?: WorkspaceCoreState;
+      };
+      if (!res.ok || !json.ws) {
+        showToast(json.error || "Could not upload brand images.");
+        return;
+      }
+      syncFromWorkspace(json.ws);
+      router.refresh();
+      const n = json.added?.length ?? arr.length;
+      showToast(`Uploaded ${n} brand ${n === 1 ? "image" : "images"} to library!`);
+    } catch {
+      showToast("Upload failed — please check file type (PNG/JPG/WebP, <= 5MB).");
+    } finally {
+      setUploadingMedia(false);
+    }
+  };
+
+  const handleRefreshSiteMedia = () => {
+    const targetUrl = (siteUrlDraft || ws.brand.websiteUrl || "").trim();
+    if (!targetUrl) {
+      showToast("Enter your website URL first to fetch images.");
+      return;
+    }
+    setFetchingSiteMedia(true);
+    startTransition(async () => {
+      try {
+        const res = await refreshBrandMediaAssetsAction({ websiteUrl: targetUrl });
+        syncFromWorkspace(res.state);
+        setBrokenMediaIds({});
+        router.refresh();
+        showToast(
+          res.totalCount > 0
+            ? `Synced ${res.totalCount} brand images (${res.addedCount} new from site)`
+            : "No usable raster photos found on this URL — upload images below."
+        );
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : "Could not fetch website images right now."
+        );
+      } finally {
+        setFetchingSiteMedia(false);
+      }
+    });
+  };
+
+  const mediaAssets = ws.brand.mediaAssets ?? [];
+  const websiteAssetsCount = mediaAssets.filter((a) => a.source === "website").length;
+  const uploadAssetsCount = mediaAssets.filter((a) => a.source === "upload").length;
+  const filteredMediaAssets = mediaAssets.filter((a) =>
+    mediaFilter === "all" ? true : a.source === mediaFilter
+  );
+  const previewMediaAsset = previewMediaId
+    ? mediaAssets.find((a) => a.id === previewMediaId) ?? null
+    : null;
 
   useEffect(() => {
     if (!toastMsg) return;
@@ -591,6 +695,12 @@ export function CompanyBrandStudio({
                 </span>
               </div>
               <div className="flex justify-between">
+                <span>Brand images</span>
+                <span className="font-mono text-ink">
+                  {mediaAssets.length}
+                </span>
+              </div>
+              <div className="flex justify-between">
                 <span>Verified stats</span>
                 <span className="font-mono text-ink">
                   {ws.brand.verifiedStats.length}
@@ -782,13 +892,74 @@ export function CompanyBrandStudio({
                     </div>
                   </div>
 
+                  {/* Compact Brand Media Preview Strip on Overview */}
+                  <div className="bg-white border border-rule rounded-xl p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                          Website &amp; Uploaded Brand Images
+                        </div>
+                        <p className="text-xs text-muted mt-0.5">
+                          {mediaAssets.length > 0
+                            ? `${websiteAssetsCount} fetched from site · ${uploadAssetsCount} uploaded — selectable directly inside Posts.`
+                            : "Fetch photos from your site or upload custom brand visuals to reuse in LinkedIn posts."}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActivePage("visual");
+                          window.setTimeout(() => {
+                            document
+                              .getElementById("brand-assets")
+                              ?.scrollIntoView({ behavior: "smooth" });
+                          }, 80);
+                        }}
+                        className="cursor-pointer active:scale-[0.98] px-3 py-1.5 rounded-lg border border-rule bg-paper hover:bg-surface text-xs font-medium text-ink transition-colors"
+                      >
+                        Manage &amp; upload images →
+                      </button>
+                    </div>
+                    {mediaAssets.length > 0 && (
+                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
+                        {mediaAssets.slice(0, 6).map((asset) => (
+                          <button
+                            key={asset.id}
+                            type="button"
+                            onClick={() => setPreviewMediaId(asset.id)}
+                            className="cursor-pointer active:scale-[0.98] relative aspect-[4/3] rounded-lg overflow-hidden border border-rule bg-surface group"
+                            title={asset.label}
+                          >
+                            {!brokenMediaIds[asset.id] ? (
+                              <img
+                                src={`/api/brand/assets/${encodeURIComponent(asset.id)}`}
+                                alt={asset.label}
+                                onError={() =>
+                                  setBrokenMediaIds((p) => ({
+                                    ...p,
+                                    [asset.id]: true,
+                                  }))
+                                }
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                              />
+                            ) : (
+                              <span className="text-[10px] font-mono text-muted px-1">
+                                Img
+                              </span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
                   <div className="pt-4 flex justify-end">
                     <button
                       type="button"
                       onClick={() => switchPage("visual")}
                       className="text-xs font-medium text-ink hover:text-cobalt"
                     >
-                      Next: 02 · Visual Identity &amp; Kit →
+                      Next: 02 · Visual Identity &amp; Assets →
                     </button>
                   </div>
                 </div>
@@ -1137,6 +1308,248 @@ export function CompanyBrandStudio({
                           </div>
                         </div>
                       </div>
+                    </div>
+
+                    {/* Unified Website & Uploaded Brand Media Library */}
+                    <div
+                      id="brand-assets"
+                      className="pt-6 border-t border-rule space-y-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                            Website &amp; Uploaded Brand Images ({mediaAssets.length})
+                          </div>
+                          <p className="text-xs text-muted mt-0.5">
+                            {websiteAssetsCount} fetched from website · {uploadAssetsCount} uploaded. Enable photos you want available inside the Posts visual picker.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            ref={mediaUploadInputRef}
+                            type="file"
+                            multiple
+                            accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                            onChange={(e) => {
+                              if (e.target.files) {
+                                void uploadBrandMediaFiles(e.target.files);
+                              }
+                              e.target.value = "";
+                            }}
+                            className="hidden"
+                          />
+                          <button
+                            type="button"
+                            disabled={fetchingSiteMedia || isPending}
+                            onClick={handleRefreshSiteMedia}
+                            className="cursor-pointer active:scale-[0.98] px-3 py-1.5 rounded-lg border border-rule bg-white hover:bg-surface text-xs font-medium text-ink transition-colors disabled:opacity-60"
+                          >
+                            {fetchingSiteMedia ? "Fetching site images…" : "↻ Re-fetch from site"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={uploadingMedia}
+                            onClick={() => mediaUploadInputRef.current?.click()}
+                            className="cursor-pointer active:scale-[0.98] px-3.5 py-1.5 rounded-lg bg-ink hover:bg-cobalt text-paper text-xs font-medium transition-colors disabled:opacity-60"
+                          >
+                            {uploadingMedia ? "Uploading…" : "+ Upload images"}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Filter Tabs + Drag & Drop Uploader */}
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-surface border border-rule">
+                          {(
+                            [
+                              { id: "all", label: `All (${mediaAssets.length})` },
+                              { id: "website", label: `Website (${websiteAssetsCount})` },
+                              { id: "upload", label: `Uploaded (${uploadAssetsCount})` },
+                            ] as const
+                          ).map((tab) => (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => setMediaFilter(tab.id)}
+                              className={`cursor-pointer px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                                mediaFilter === tab.id
+                                  ? "bg-white text-ink shadow-sm"
+                                  : "text-muted hover:text-ink"
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          setDragOverMedia(true);
+                        }}
+                        onDragLeave={() => setDragOverMedia(false)}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          setDragOverMedia(false);
+                          if (e.dataTransfer.files?.length) {
+                            void uploadBrandMediaFiles(e.dataTransfer.files);
+                          }
+                        }}
+                        onClick={() => mediaUploadInputRef.current?.click()}
+                        className={`cursor-pointer rounded-xl border border-dashed px-4 py-4 text-center transition-colors ${
+                          dragOverMedia
+                            ? "border-cobalt bg-cobalt/5"
+                            : "border-rule bg-white/60 hover:bg-white"
+                        }`}
+                      >
+                        <div className="text-xs font-medium text-ink">
+                          Drop PNG, JPEG, or WebP images here (or click to browse)
+                        </div>
+                        <div className="text-[11px] text-muted mt-0.5">
+                          Product shots, team photos, UI screenshots, event photos · up to 5MB each
+                        </div>
+                      </div>
+
+                      {filteredMediaAssets.length === 0 ? (
+                        <div className="py-8 px-4 rounded-xl border border-rule bg-white text-center text-xs text-muted">
+                          {mediaAssets.length === 0
+                            ? "No brand images yet. Click “Re-fetch from site” or drop photos above to build your library."
+                            : "No images match this filter."}
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+                          {filteredMediaAssets.map((asset) => {
+                            const draftLabel =
+                              mediaLabelDrafts[asset.id] ?? asset.label;
+                            return (
+                              <div
+                                key={asset.id}
+                                className={`rounded-xl border border-rule bg-white overflow-hidden flex flex-col transition-opacity ${
+                                  asset.enabled ? "" : "opacity-60"
+                                }`}
+                              >
+                                <div className="relative aspect-[4/3] bg-surface overflow-hidden group">
+                                  {!brokenMediaIds[asset.id] ? (
+                                    <img
+                                      src={`/api/brand/assets/${encodeURIComponent(asset.id)}`}
+                                      alt={asset.label}
+                                      onError={() =>
+                                        setBrokenMediaIds((prev) => ({
+                                          ...prev,
+                                          [asset.id]: true,
+                                        }))
+                                      }
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <div className="w-full h-full flex items-center justify-center text-[11px] text-muted px-2 text-center">
+                                      Preview unavailable
+                                    </div>
+                                  )}
+                                  <span
+                                    className={`absolute top-2 left-2 px-1.5 py-0.5 rounded text-[10px] font-mono font-medium ${
+                                      asset.source === "upload"
+                                        ? "bg-ink text-paper"
+                                        : "bg-white/95 text-ink border border-rule"
+                                    }`}
+                                  >
+                                    {asset.source === "upload" ? "Upload" : "Site"}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewMediaId(asset.id)}
+                                    className="cursor-pointer active:scale-[0.97] absolute top-2 right-2 px-2 py-0.5 rounded bg-ink/80 hover:bg-ink text-paper text-[10px] font-medium opacity-0 group-hover:opacity-100 transition-opacity"
+                                  >
+                                    Inspect
+                                  </button>
+                                </div>
+
+                                <div className="p-2.5 space-y-2 flex-1 flex flex-col justify-between">
+                                  <input
+                                    type="text"
+                                    value={draftLabel}
+                                    onChange={(e) =>
+                                      setMediaLabelDrafts((prev) => ({
+                                        ...prev,
+                                        [asset.id]: e.target.value,
+                                      }))
+                                    }
+                                    onBlur={() => {
+                                      const trimmed = draftLabel.trim();
+                                      if (trimmed && trimmed !== asset.label) {
+                                        startTransition(async () => {
+                                          const updated =
+                                            await updateBrandMediaAssetLabelAction({
+                                              assetId: asset.id,
+                                              label: trimmed,
+                                            });
+                                          setWs(updated);
+                                          showToast("Updated image label");
+                                        });
+                                      }
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") {
+                                        e.currentTarget.blur();
+                                      }
+                                    }}
+                                    aria-label="Brand image label"
+                                    className="w-full text-[11.5px] font-medium text-ink bg-transparent border-b border-transparent focus:border-rule focus:outline-none pb-0.5 truncate"
+                                  />
+
+                                  <div className="flex items-center justify-between gap-1.5 pt-1">
+                                    <button
+                                      type="button"
+                                      disabled={isPending}
+                                      onClick={() => {
+                                        startTransition(async () => {
+                                          const updated =
+                                            await toggleBrandMediaAssetAction({
+                                              assetId: asset.id,
+                                              enabled: !asset.enabled,
+                                            });
+                                          setWs(updated);
+                                          showToast(
+                                            !asset.enabled
+                                              ? "Enabled image for Posts"
+                                              : "Hidden image from Auto pick"
+                                          );
+                                        });
+                                      }}
+                                      className={`cursor-pointer active:scale-[0.98] px-2 py-1 rounded text-[10.5px] font-medium border transition-colors ${
+                                        asset.enabled
+                                          ? "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100"
+                                          : "bg-surface border-rule text-muted hover:text-ink"
+                                      }`}
+                                    >
+                                      {asset.enabled ? "✓ Use in posts" : "Hidden"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isPending}
+                                      onClick={() => {
+                                        startTransition(async () => {
+                                          const updated =
+                                            await removeBrandMediaAssetAction({
+                                              assetId: asset.id,
+                                            });
+                                          setWs(updated);
+                                          router.refresh();
+                                          showToast("Removed brand image");
+                                        });
+                                      }}
+                                      className="cursor-pointer active:scale-[0.98] px-2 py-1 rounded text-[10.5px] font-medium text-red-700 hover:bg-red-50 transition-colors"
+                                    >
+                                      Remove
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
 
                     <div className="space-y-3">
@@ -1634,6 +2047,45 @@ export function CompanyBrandStudio({
                 Scan Website
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {previewMediaAsset && (
+        <div
+          onClick={() => setPreviewMediaId(null)}
+          className="fixed inset-0 z-50 bg-ink/70 backdrop-blur-[2px] flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-paper border border-rule rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl"
+          >
+            <div className="px-4 py-3 border-b border-rule flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-ink truncate">
+                  {previewMediaAsset.label}
+                </div>
+                {previewMediaAsset.sourceUrl && (
+                  <div className="text-[10.5px] font-mono text-muted truncate">
+                    {previewMediaAsset.sourceUrl}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewMediaId(null)}
+                className="cursor-pointer active:scale-[0.98] px-3 py-1 rounded-lg border border-rule text-xs font-medium text-ink hover:bg-surface"
+              >
+                Close
+              </button>
+            </div>
+            <div className="bg-surface/60 p-4 flex items-center justify-center max-h-[70vh] overflow-auto">
+              <img
+                src={`/api/brand/assets/${encodeURIComponent(previewMediaAsset.id)}`}
+                alt={previewMediaAsset.label}
+                className="max-h-[62vh] max-w-full rounded-lg object-contain"
+              />
+            </div>
           </div>
         </div>
       )}

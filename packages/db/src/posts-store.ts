@@ -41,6 +41,8 @@ export interface WorkspacePostRecord {
   visualSpec: VisualSpec | null;
   visualConceptLabel: string;
   customArtDirection: string;
+  brandAssetMode?: "none" | "auto" | "selected";
+  selectedBrandAssetId?: string | null;
   uploadedMediaDataUrl: string | null;
   finalAssetR2Key: string | null;
   qcScore: number | null;

@@ -8,6 +8,7 @@ import type {
   VoiceProfileV6,
 } from "@brandtopost/contracts";
 import { isLivePostgresMode, scheduleWorkspacePostgresSync } from "./postgres-sync";
+import type { BrandMediaAssetItem } from "./workspace-store";
 
 export type ScanRunStatus = "idle" | "running" | "ready" | "skipped" | "failed";
 
@@ -92,6 +93,7 @@ export interface OnboardingWorkspaceState {
   websiteUrl: string;
   brandName?: string;
   logoUrl?: string;
+  mediaAssets?: BrandMediaAssetItem[];
   primaryHex: string;
   secondaryHex?: string;
   paperHex?: string;

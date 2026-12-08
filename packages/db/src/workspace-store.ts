@@ -79,6 +79,23 @@ export interface VerifiedBrandStatItem {
   context: string;
 }
 
+export interface BrandMediaAssetItem {
+  id: string;
+  source: "website" | "upload";
+  label: string;
+  altText?: string;
+  sourceUrl?: string | null;
+  r2Key?: string | null;
+  dataUrl?: string | null;
+  mimeType: "image/png" | "image/jpeg" | "image/webp";
+  kind?: "photo" | "og_image" | "video_poster" | "background" | "upload";
+  sourcePageUrl?: string;
+  width?: number;
+  height?: number;
+  enabled: boolean;
+  addedAtIso: string;
+}
+
 export interface BrandDnaStateData {
   companyBrandEnabled: boolean;
   brandName: string;
@@ -96,6 +113,7 @@ export interface BrandDnaStateData {
   paletteHexes?: string[];
   logoSvgR2Key: string | null;
   logoDataUrl: string | null;
+  mediaAssets?: BrandMediaAssetItem[];
   categoryOneLiner: string;
   whyNow: string;
   elevatorPitch: string;
@@ -896,6 +914,7 @@ export function getOrCreateWorkspaceCoreState(input: {
         paletteHexes: ob?.paletteHexes,
         logoSvgR2Key: null,
         logoDataUrl: ob?.logoUrl ?? null,
+        mediaAssets: ob?.mediaAssets ? structuredClone(ob.mediaAssets) : [],
         categoryOneLiner: ob?.extractedOfferSummary ?? "",
         whyNow: "",
         elevatorPitch: "",
@@ -1286,6 +1305,7 @@ export function getOrCreateWorkspaceCoreState(input: {
         "brand/proof-bank.md":
           "# Verified Fact Bank (Zero Fabrication)\n- 6 inbound demos in 7 days from a 2-minute voice rant\n- 17 of 20 founder accounts lost reach using daily AI templates\n- +31% demo-to-paid conversion after simplifying 5 pricing tiers to 2",
       },
+      mediaAssets: ob?.mediaAssets ? structuredClone(ob.mediaAssets) : [],
     },
     styles: [
       ...DEFAULT_WRITING_STYLES,

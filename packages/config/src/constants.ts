@@ -43,6 +43,8 @@ export const TCPA_CALL_LIMITS = {
 export const R2_KEYS = {
   brandLogoSvg: (wsId: string) => `workspaces/${wsId}/brand/logo.svg`,
   brandLogoPng: (wsId: string) => `workspaces/${wsId}/brand/logo.png`,
+  brandMediaAsset: (wsId: string, assetId: string, ext: "png" | "jpg" | "webp") =>
+    `workspaces/${wsId}/brand/media/${assetId}.${ext}`,
   postPlatePng: (wsId: string, postId: string, specVer: number) =>
     `workspaces/${wsId}/posts/${postId}/v${specVer}/plate.png`,
   postFinalPng: (wsId: string, postId: string, specVer: number) =>

@@ -7,7 +7,9 @@ import {
   buildGroundedFallbackIdeas,
   detectSpokenOptOut,
   evaluateUsCallDispatchPolicy,
+  mergeCrawledBrandMediaAssets,
   OptimisticLockError,
+  pickBrandMediaAssetForPost,
   runBrainEmbedChapterWorkflow,
   runCloneCreatorStyleWorkflow,
   runPostGenerateWorkflow,
@@ -326,5 +328,129 @@ describe("@brandtopost/core state machines & TCPA policies", () => {
     expect(personalPost.visualSpec?.brandBlendUsed).toBe(false);
     expect(personalPost.visualSpec?.palette.accentHex).not.toBe("#D94E28");
     expect(personalPost.visualSpec?.fonts.displayFont).not.toBe("Syne");
+  });
+
+  it("merges website and uploaded brand media assets across re-crawls and picks/composes selected brand assets without AI plate regeneration", async () => {
+    const mergedInitial = mergeCrawledBrandMediaAssets(
+      [
+        {
+          id: "upload_1",
+          source: "upload",
+          label: "Custom founder studio photo",
+          r2Key: "workspaces/ws/brand/media/upload_1.png",
+          mimeType: "image/png",
+          kind: "upload",
+          enabled: true,
+          addedAtIso: "2026-12-08T08:00:00.000Z",
+        },
+        {
+          id: "site_old_other_page",
+          source: "website",
+          label: "Pricing team shot",
+          sourceUrl: "https://example.com/pricing-team.jpg",
+          mimeType: "image/jpeg",
+          kind: "photo",
+          sourcePageUrl: "https://example.com/pricing",
+          enabled: false,
+          addedAtIso: "2026-12-08T08:05:00.000Z",
+        },
+      ],
+      [
+        {
+          url: "https://example.com/hero.jpg",
+          altText: "Commercial director filming campaign",
+          kind: "photo",
+        },
+        {
+          url: "https://example.com/brand-logo.png",
+          altText: "Logo",
+          kind: "photo",
+        },
+      ],
+      "https://example.com/",
+      "https://example.com/brand-logo.png"
+    );
+
+    // Preserves upload, new homepage image (excluding logo), and hidden flag on /pricing page image
+    expect(mergedInitial.some((a) => a.id === "upload_1")).toBe(true);
+    expect(mergedInitial.some((a) => a.id === "site_old_other_page" && !a.enabled)).toBe(true);
+    expect(mergedInitial.some((a) => a.sourceUrl === "https://example.com/hero.jpg")).toBe(true);
+    expect(mergedInitial.some((a) => a.sourceUrl?.includes("brand-logo"))).toBe(false);
+
+    // Picker tests
+    expect(
+      pickBrandMediaAssetForPost({
+        assets: mergedInitial,
+        mode: "none",
+        topic: "Filming campaign",
+        bodyText: "Studio body",
+      })
+    ).toEqual([]);
+
+    const pickedSelected = pickBrandMediaAssetForPost({
+      assets: mergedInitial,
+      mode: "selected",
+      selectedAssetId: "site_old_other_page",
+      topic: "Anything",
+      bodyText: "Any text",
+    });
+    expect(pickedSelected.map((a) => a.id)).toEqual(["site_old_other_page"]);
+
+    const heroItem = mergedInitial.find((a) => a.sourceUrl === "https://example.com/hero.jpg")!;
+    const pickedAuto = pickBrandMediaAssetForPost({
+      assets: mergedInitial,
+      mode: "auto",
+      topic: "Commercial director filming campaign",
+      bodyText: "How we shot this on set",
+      recentUsedAssetIds: ["upload_1"],
+    });
+    expect(pickedAuto[0]?.id).toBe(heroItem.id);
+    expect(pickedAuto.some((a) => a.id === "site_old_other_page")).toBe(false);
+
+    // End-to-end visual compose with selected inline raster PNG asset (fake mode, offline)
+    const workspaceId = "00000000-0000-4000-a000-000000000099";
+    getOrCreateWorkspaceCoreState({
+      workspaceId,
+      ownerUserId: "user_99",
+      fullName: "Design Business",
+    });
+    const tinyValidPng =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    updateWorkspaceCoreState(workspaceId, (draft) => {
+      draft.brand.companyBrandEnabled = true;
+      draft.brand.brandName = "MINIM";
+      draft.brand.mediaAssets = [
+        {
+          id: "asset_selected_99",
+          source: "upload",
+          label: "Founder studio behind the scenes",
+          dataUrl: tinyValidPng,
+          mimeType: "image/png",
+          kind: "upload",
+          enabled: true,
+          addedAtIso: "2026-12-08T12:00:00.000Z",
+        },
+      ];
+    });
+
+    const postWithAsset = await runPostGenerateWorkflow({
+      workspaceId,
+      postType: "bts",
+      topic: "On-set lighting notes",
+      brandBlend: true,
+      requestedVisualFormat: "single",
+      brandAssetMode: "selected",
+      selectedBrandAssetId: "asset_selected_99",
+    });
+
+    expect(postWithAsset.visualStatus).toBe("ready");
+    expect(postWithAsset.brandAssetMode).toBe("selected");
+    expect(postWithAsset.selectedBrandAssetId).toBe("asset_selected_99");
+    expect(postWithAsset.visualSpec?.brandAssetUsed).toBe(true);
+    expect(postWithAsset.visualSpec?.brandAssetId).toBe("asset_selected_99");
+    expect(postWithAsset.visualSpec?.brandAssetLabel).toBe(
+      "Founder studio behind the scenes"
+    );
+    expect(postWithAsset.visualSpec?.bespokeHtmlComposed).toBe(true);
   });
 });
