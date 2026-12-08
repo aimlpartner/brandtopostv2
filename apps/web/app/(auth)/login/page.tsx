@@ -2,9 +2,22 @@ import { Suspense } from "react";
 import { sendMagicLinkAction, startGoogleOAuthAction } from "./actions";
 
 async function LoginStatusBanner(props: {
-  searchParams: Promise<{ sent?: string; error?: string; preview?: string }>;
+  searchParams: Promise<{
+    sent?: string;
+    error?: string;
+    preview?: string;
+    logged_out?: string;
+  }>;
 }) {
   const params = await props.searchParams;
+
+  if (params.logged_out === "1") {
+    return (
+      <div className="rounded-xl border border-rule bg-surface px-4 py-3 text-xs text-ink-soft">
+        You&apos;ve been signed out cleanly. Sign back in anytime below.
+      </div>
+    );
+  }
 
   if (params.error === "google_setup") {
     return (
@@ -44,7 +57,12 @@ async function LoginStatusBanner(props: {
 }
 
 export default function LoginPage(props: {
-  searchParams: Promise<{ sent?: string; error?: string; preview?: string }>;
+  searchParams: Promise<{
+    sent?: string;
+    error?: string;
+    preview?: string;
+    logged_out?: string;
+  }>;
 }) {
   return (
     <div className="min-h-screen flex flex-col justify-between bg-paper text-ink px-6 py-8">

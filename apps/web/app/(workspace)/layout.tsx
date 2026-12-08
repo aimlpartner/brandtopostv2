@@ -48,6 +48,7 @@ async function AuthenticatedWorkspaceShell({
     <>
       <WorkspaceSidebar
         displayName={ws.brain.displayName}
+        email={user.email}
         linkedinSlug={ws.brain.linkedinSlug}
         linkedinConnected={linkedinConnected}
         avatarUrl={safeAvatarUrl}

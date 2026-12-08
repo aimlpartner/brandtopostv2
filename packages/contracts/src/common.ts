@@ -51,6 +51,9 @@ export const StarterPostsBatchSchema = z.object({
   quotePost: z.object({
     lines: z.array(z.string().min(1)).min(2).max(10),
     quoteHeadline: z.string().min(5).max(180),
+    eyebrow: z.string().max(40).optional(),
+    supportingText: z.string().max(120).optional(),
+    cleanPlatePrompt: z.string().max(400).optional(),
   }),
   comparisonPost: z.object({
     lines: z.array(z.string().min(1)).min(2).max(10),
@@ -58,10 +61,16 @@ export const StarterPostsBatchSchema = z.object({
     compLeftStat: z.string().min(2).max(90),
     compRightTitle: z.string().min(2).max(60),
     compRightStat: z.string().min(2).max(90),
+    eyebrow: z.string().max(40).optional(),
+    visualHeadline: z.string().max(120).optional(),
+    supportingText: z.string().max(120).optional(),
+    cleanPlatePrompt: z.string().max(400).optional(),
   }),
   carouselPost: z.object({
     lines: z.array(z.string().min(1)).min(1).max(6),
     slides: z.array(z.string().min(3).max(160)).min(3).max(6),
+    eyebrow: z.string().max(40).optional(),
+    coverPlatePrompt: z.string().max(400).optional(),
   }),
 });
 export type StarterPostsBatch = z.infer<typeof StarterPostsBatchSchema>;

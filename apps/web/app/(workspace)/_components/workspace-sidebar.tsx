@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
+import { CircularProgressSpinner } from "@/app/_components/progress-spinner";
 import {
   openStripeBillingPortalAction,
   startStripeUpgradeCheckoutAction,
@@ -10,6 +11,7 @@ import {
 
 export interface WorkspaceSidebarProps {
   displayName: string;
+  email?: string;
   linkedinSlug: string;
   linkedinConnected?: boolean;
   avatarUrl: string;
@@ -25,6 +27,7 @@ export interface WorkspaceSidebarProps {
 
 export function WorkspaceSidebar({
   displayName,
+  email,
   linkedinSlug,
   linkedinConnected = false,
   avatarUrl,
@@ -49,8 +52,20 @@ export function WorkspaceSidebar({
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
   const [sidebarToast, setSidebarToast] = useState<string | null>(null);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [isBillingPending, startBillingTransition] = useTransition();
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+
+  async function handleLogout() {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Redirect even if fetch throws
+    }
+    window.location.assign("/login?logged_out=1");
+  }
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -168,7 +183,7 @@ export function WorkspaceSidebar({
                         ? linkedinSlug
                           ? `linkedin.com/in/${linkedinSlug}`
                           : "Connected via bundle.social"
-                        : "Not connected yet"}
+                        : email || "Not connected yet"}
                     </div>
                   </div>
                 </div>
@@ -185,6 +200,13 @@ export function WorkspaceSidebar({
                 >
                   {linkedinConnected ? "Reconnect LinkedIn →" : "Connect LinkedIn →"}
                 </a>
+                <Link
+                  href="/profile"
+                  onClick={() => setMenuOpen(false)}
+                  className="block w-full text-left px-2 py-1.5 rounded-lg text-xs text-ink-soft hover:text-ink hover:bg-surface/70 transition-colors"
+                >
+                  Profile &amp; Account →
+                </Link>
                 <Link
                   href="/brain"
                   onClick={() => setMenuOpen(false)}
@@ -203,6 +225,19 @@ export function WorkspaceSidebar({
                   className="w-full text-left px-2 py-1.5 rounded-lg text-[11px] text-muted hover:text-ink hover:bg-surface/70 transition-colors"
                 >
                   + Add another person (Team / Client)
+                </button>
+              </div>
+              <div className="mt-1 pt-1 border-t border-rule px-2">
+                <button
+                  type="button"
+                  disabled={isLoggingOut}
+                  onClick={() => void handleLogout()}
+                  className="w-full text-left px-2 py-1.5 rounded-lg text-xs font-medium text-red-700 hover:bg-red-50/80 transition-colors flex items-center gap-2 disabled:opacity-60"
+                >
+                  {isLoggingOut ? (
+                    <CircularProgressSpinner percent={76} size="xs" tone="dark" />
+                  ) : null}
+                  <span>{isLoggingOut ? "Signing out…" : "Log out"}</span>
                 </button>
               </div>
             </div>
@@ -422,6 +457,22 @@ export function WorkspaceSidebar({
                   <path d="M6 20v-4" />
                 </svg>
                 <span>Analytics &amp; MCP</span>
+              </Link>
+              <Link
+                href="/profile"
+                className={`nav-item ${isActive("/profile") ? "active" : ""}`}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                >
+                  <circle cx="12" cy="12" r="9" />
+                  <circle cx="12" cy="10" r="3" />
+                  <path d="M7.5 19a5.5 5.5 0 0 1 9 0" />
+                </svg>
+                <span>Profile</span>
               </Link>
             </div>
           </div>

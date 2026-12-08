@@ -321,6 +321,85 @@ function sanitizeTaskPayload(task: LlmTaskKind, raw: unknown): unknown {
     };
   }
 
+  if (task === "starter_posts") {
+    if (!raw || typeof raw !== "object") return raw;
+    const obj = raw as Record<string, unknown>;
+    const cleanOptStr = (val: unknown, max: number): string | undefined => {
+      if (typeof val !== "string") return undefined;
+      const t = val.trim().slice(0, max);
+      return t.length > 0 ? t : undefined;
+    };
+    const cleanLinesArr = (val: unknown, maxItems: number): string[] =>
+      Array.isArray(val)
+        ? val
+            .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+            .map((x) => x.trim())
+            .slice(0, maxItems)
+        : [];
+    const qRaw = (obj.quotePost && typeof obj.quotePost === "object"
+      ? obj.quotePost
+      : {}) as Record<string, unknown>;
+    const cRaw = (obj.comparisonPost && typeof obj.comparisonPost === "object"
+      ? obj.comparisonPost
+      : {}) as Record<string, unknown>;
+    const carRaw = (obj.carouselPost && typeof obj.carouselPost === "object"
+      ? obj.carouselPost
+      : {}) as Record<string, unknown>;
+
+    const qLines = cleanLinesArr(qRaw.lines, 10);
+    const cLines = cleanLinesArr(cRaw.lines, 10);
+    const carLines = cleanLinesArr(carRaw.lines, 6);
+    const carSlides = cleanLinesArr(carRaw.slides, 6).map((s) => s.slice(0, 160));
+
+    return {
+      quotePost: {
+        lines: qLines,
+        quoteHeadline:
+          cleanOptStr(qRaw.quoteHeadline, 180) ??
+          qLines[0]?.slice(0, 180) ??
+          "Real operator perspective",
+        ...(cleanOptStr(qRaw.eyebrow, 40)
+          ? { eyebrow: cleanOptStr(qRaw.eyebrow, 40) }
+          : {}),
+        ...(cleanOptStr(qRaw.supportingText, 120)
+          ? { supportingText: cleanOptStr(qRaw.supportingText, 120) }
+          : {}),
+        ...(cleanOptStr(qRaw.cleanPlatePrompt, 400)
+          ? { cleanPlatePrompt: cleanOptStr(qRaw.cleanPlatePrompt, 400) }
+          : {}),
+      },
+      comparisonPost: {
+        lines: cLines,
+        compLeftTitle: cleanOptStr(cRaw.compLeftTitle, 60) ?? "Old Habit",
+        compLeftStat: cleanOptStr(cRaw.compLeftStat, 90) ?? "Guesswork",
+        compRightTitle: cleanOptStr(cRaw.compRightTitle, 60) ?? "New Standard",
+        compRightStat: cleanOptStr(cRaw.compRightStat, 90) ?? "Clear Signal",
+        ...(cleanOptStr(cRaw.eyebrow, 40)
+          ? { eyebrow: cleanOptStr(cRaw.eyebrow, 40) }
+          : {}),
+        ...(cleanOptStr(cRaw.visualHeadline, 120)
+          ? { visualHeadline: cleanOptStr(cRaw.visualHeadline, 120) }
+          : {}),
+        ...(cleanOptStr(cRaw.supportingText, 120)
+          ? { supportingText: cleanOptStr(cRaw.supportingText, 120) }
+          : {}),
+        ...(cleanOptStr(cRaw.cleanPlatePrompt, 400)
+          ? { cleanPlatePrompt: cleanOptStr(cRaw.cleanPlatePrompt, 400) }
+          : {}),
+      },
+      carouselPost: {
+        lines: carLines,
+        slides: carSlides,
+        ...(cleanOptStr(carRaw.eyebrow, 40)
+          ? { eyebrow: cleanOptStr(carRaw.eyebrow, 40) }
+          : {}),
+        ...(cleanOptStr(carRaw.coverPlatePrompt, 400)
+          ? { coverPlatePrompt: cleanOptStr(carRaw.coverPlatePrompt, 400) }
+          : {}),
+      },
+    };
+  }
+
   return raw;
 }
 
@@ -402,7 +481,38 @@ const TASK_JSON_CONTRACT_SPECS: Record<LlmTaskKind, string> = {
   style_cloner: `Return JSON matching: {"version": 6, "vibeLabel": string, "mobileFormatting": {"targetCharsPerLine": number (30..70), "maxLinesPerParagraph": number (1..4), "hookMaxChars": number (60..210), "usesNumberedLists": boolean}, "signatureMoves": string[] (2..6 items), "hardRules": string[] (2..8 items), "antiSlopClean": true}.`,
   art_director: `Return JSON matching: {"version": 1, "aspectRatio": "4:5", "visualFamily": "editorial_still_life" | "ink_sketch" | "matte_text_plate" | "vector_svg_data", "brandBlendUsed": boolean, "palette": {"paperHex": "#F7F6F2", "inkHex": "#121210", "accentHex": "#RRGGBB"}, "fonts": {"displayFont": "Instrument Serif", "bodyFont": "Inter"}, "authorSignature": string, "slides": Array<{"slideIndex": number (0-based), "kind": "single" | "cover" | "body" | "closer", "eyebrow"?: string (1..3 crisp topic words, <=22 chars), "headline": string (punchy self-contained 4..8 word complete headline, <=56 chars), "supportingText"?: string (optional 1 short complete sentence <=10 words, <=72 chars — never copy-paste raw opening lines of captionBody), "layoutMode": "continuous_overlay" | "bottom_paper_band" | "matte_editorial" | "svg_data", "cleanPlatePrompt"?: string, "solvedBox": {"origin_x": number (0..0.3), "origin_y": number (0.1..0.7), "width": number (0.5..0.88), "height": number (0.2..0.65)}, "measuredLuminance": number (0..255), "textInkHex": "#121210" | "#FAF7F2", "logoCorner": "top_left" | "top_right" | "bottom_left" | "bottom_right", "logoVariant": "none" | "monogram" | "dark_svg" | "light_svg"}>}. Use 1 slide ("single") when visualFormat="single", or 5 slides ("cover", 3x "body", "closer") when visualFormat="pdf_deck". For visualFormat="single", ALWAYS choose "editorial_still_life" or "ink_sketch" with a vivid, concrete, topic- and brand-grounded cleanPlatePrompt (tactile objects, setting, lighting, palette harmony, calm negative space for text) — only choose "matte_text_plate" or "vector_svg_data" if customArtDirection explicitly requests a text-only quote card or chart. NEVER use phrases like "AI ART-DIRECTED", "EDITORIAL PLATE", "4:5 PLATE", or "QC" in eyebrow or headline.`,
   brain_synthesizer: `Return JSON matching: {"overview": string, "visualKitNotes": string, "offers": string, "icp": string, "proofStats": string, "battlecards": string, "lexicon": string}.`,
-  starter_posts: `Write 3 original LinkedIn starter posts strictly grounded in the user's real brand, website positioning, product/service, role, voice vibe, goals, and optional personal story. NEVER mention "BrandToPost", "2-Minute Voice Rant", or generic "daily AI templates" filler unless the user's company literally builds that. Obey blockedPeeves strictly (no banned words, no excessive emojis, no em-dashes). Return strictly valid JSON matching: {"quotePost": {"lines": string[] (2..8 concise scannable LinkedIn lines/paragraphs), "quoteHeadline": string (punchy 6..22 word visual quote grounded in their real domain/product)}, "comparisonPost": {"lines": string[] (2..8 concise LinkedIn lines/paragraphs), "compLeftTitle": string (2..4 word old way label), "compLeftStat": string (short contrast metric/reality), "compRightTitle": string (2..4 word new way label), "compRightStat": string (short brand outcome)}, "carouselPost": {"lines": string[] (1..5 intro LinkedIn caption lines), "slides": string[] (4..5 punchy slide headlines for a 5-slide LinkedIn carousel)}}.`,
+  starter_posts: `Write 3 original LinkedIn starter posts strictly grounded in the user's inputs.
+CRITICAL GROUNDING RULES:
+- If hasCompanyBrand is false (Personal-Only mode): write 100% authentic personal operator/founder posts grounded strictly in authorDisplayName, authorHeadline, role, selectedGoals, selectedVibes, roleVibeOverride, personalStory, and sampleLinkedInPosts. NEVER invent a software product or SaaS company, NEVER say "We built ...", and NEVER mention "BrandToPost", "Brandtopost", "Brandtopost System", "2-Minute Voice Rant", "ChatGPT talking to itself", or "stop sounding like a robot on LinkedIn".
+- If hasCompanyBrand is true: ground all 3 posts in the user's real brandName, websiteUrl, offerSummary, and brandDocsSnippet -- never mention "BrandToPost" unless their own domain/company is literally BrandToPost.
+- Obey blockedPeeves strictly (zero banned AI buzzwords, zero em-dashes, no excessive emojis).
+Return strictly valid JSON matching:
+{
+  "quotePost": {
+    "lines": string[] (2..8 concise scannable LinkedIn paragraphs),
+    "quoteHeadline": string (punchy self-contained 4..8 word editorial visual headline, <= 54 chars),
+    "eyebrow": string (1..3 crisp topic words, <= 22 chars),
+    "supportingText": string (1 complete punchy subline, <= 72 chars),
+    "cleanPlatePrompt": string (vivid tactile warm editorial still-life / workplace photograph grounded in the topic, natural daylight, calm composition, STRICTLY NO text/words/letters/logos/screens)
+  },
+  "comparisonPost": {
+    "lines": string[] (2..8 concise LinkedIn paragraphs),
+    "visualHeadline": string (punchy 4..8 word headline summarizing the shift, <= 54 chars),
+    "eyebrow": string (1..3 crisp topic words, <= 22 chars),
+    "supportingText": string (1 complete punchy subline contrasting before vs after, <= 76 chars),
+    "cleanPlatePrompt": string (vivid tactile warm editorial photograph grounded in the post story/domain, natural daylight, calm composition, STRICTLY NO text/words/letters/logos/screens),
+    "compLeftTitle": string (2..4 word old way label),
+    "compLeftStat": string (short contrast reality),
+    "compRightTitle": string (2..4 word new way label),
+    "compRightStat": string (short real outcome)
+  },
+  "carouselPost": {
+    "lines": string[] (1..5 intro LinkedIn caption paragraphs),
+    "eyebrow": string (1..3 crisp topic words, <= 22 chars),
+    "slides": string[] (5 punchy sequential slide headlines for a 5-slide LinkedIn carousel),
+    "coverPlatePrompt": string (tactile editorial still-life photograph for slide 1 cover grounded in the framework, natural light, STRICTLY NO text/words/letters/logos/screens)
+  }
+}.`,
   idea_suggestions: `Generate 4 original, highly specific LinkedIn post ideas strictly grounded in the user's real brand (brandName, brandOneLiner, brandWhyNow, brandElevatorPitch, brandDocsExcerpt, verifiedStats), personal context (authorDisplayName, authorHeadline, authorBio, activeGoals, stories, contrarianTakes, pillars), and currently selected voice style (voiceStyleName, voiceTag, voiceHooks, voiceRhythm). NEVER output generic BrandToPost or unrelated SaaS filler ("Customer call lesson", "Pricing simplification win", "3-step writing system", "2-minute voice rant", "daily AI templates", "blank AI prompt boxes") unless the user's brand literally builds that. Avoid repeating any label in excludeLabels. Mix post types across "story", "contrarian", "howto", "win", "bts". For "proof", ONLY include a verified stat/detail present in the input or leave "" (empty string) — NEVER fabricate fake numbers. Return strictly valid JSON matching: {"ideas": Array<{"label": string (crisp 2..5 word chip label, <=40 chars), "type": "story" | "contrarian" | "howto" | "win" | "bts", "topic": string (1 sharp sentence tailored to their brand/domain & voice, 12..220 chars), "proof": string (real detail from input or "")}>} with 4 items.`,
 };
 
@@ -428,19 +538,27 @@ export class GeminiLlmGatewayAdapter implements LlmGatewayPort {
       req.task === "style_cloner" ||
       req.task === "brain_synthesizer";
 
-    const failoverChain = isFastStructuredTask
-      ? [
-          GEMINI_MODELS.visionSaliency, // gemini-3.5-flash-lite (~1.6s)
-          "gemini-3-flash-preview",
-          GEMINI_MODELS.visionQc,
-        ]
-      : [
-          GEMINI_MODELS.writerPrimary, // gemini-4-carbon (~8-10s)
-          "gemini-3-flash-preview",
-          GEMINI_MODELS.visionSaliency,
-        ];
+    const failoverChain =
+      req.task === "starter_posts"
+        ? [
+            "gemini-3-flash-preview",
+            GEMINI_MODELS.visionSaliency,
+            GEMINI_MODELS.visionQc,
+          ]
+        : isFastStructuredTask
+          ? [
+              GEMINI_MODELS.visionSaliency, // gemini-3.5-flash-lite (~1.6s)
+              "gemini-3-flash-preview",
+              GEMINI_MODELS.visionQc,
+            ]
+          : [
+              GEMINI_MODELS.writerPrimary, // gemini-4-carbon (~8-10s)
+              "gemini-3-flash-preview",
+              GEMINI_MODELS.visionSaliency,
+            ];
 
-    const perModelTimeoutMs = isFastStructuredTask ? 9000 : 10000;
+    const perModelTimeoutMs =
+      isFastStructuredTask || req.task === "starter_posts" ? 9000 : 10000;
 
     let lastErr: unknown;
     for (const model of failoverChain) {

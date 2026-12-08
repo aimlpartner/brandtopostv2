@@ -1,15 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { R2_KEYS } from "@brandtopost/config";
 import {
+  VisualSpecSchema,
   BrandSynthesisSchema,
   StarterPostsBatchSchema,
   TASK_IDS,
   VoiceProfileV6Schema,
   type BrandSynthesis,
   type TaskId,
+  type VisualSlideSpec,
+  type VisualSpec,
 } from "@brandtopost/contracts";
 import {
   findGlobalCachedCreatorVoice,
+  flushPendingPostgresWrites,
   getExistingWorkspaceCoreState,
   getOrCreateOnboardingState,
   hydrateWorkspaceFromPostgres,
@@ -17,6 +21,7 @@ import {
   updateOnboardingState,
   updateWorkspaceCoreState,
   type GlobalCachedCreatorVoice,
+  type OnboardingWorkspaceState,
   type StarterPostCardRecord,
 } from "@brandtopost/db";
 import { inspectAndCleanCaption } from "@brandtopost/lint";
@@ -25,6 +30,7 @@ import {
   broadcastWorkspaceRealtimeEvent,
   getProviders,
 } from "@brandtopost/providers";
+import { compileVisualSpecToHtml } from "@brandtopost/render";
 import {
   cleanDomainFromUrl,
   CREATOR_STYLE_BY_ICP,
@@ -762,12 +768,412 @@ export async function runBrainEmbedChapterWorkflow(input: {
   return { embedded: true, chapterKey: input.chapterKey };
 }
 
+function detectPlateMimeType(
+  buf: Buffer
+): "image/png" | "image/jpeg" | "image/webp" {
+  if (
+    buf.length >= 4 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47
+  ) {
+    return "image/png";
+  }
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+    buf.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return "image/webp";
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return "image/jpeg";
+  }
+  return "image/jpeg";
+}
+
+function deriveAuthorInitials(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter((p) => /^[a-z0-9]/i.test(p));
+  if (parts.length >= 2) {
+    return `${parts[0]!.charAt(0)}${parts[1]!.charAt(0)}`.toUpperCase();
+  }
+  if (parts.length === 1) {
+    return parts[0]!.slice(0, 2).toUpperCase();
+  }
+  return "ME";
+}
+
+async function withSoftTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`${label} timed out after ${ms}ms`)),
+          ms
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+function resolveVisualThemeColors(state: OnboardingWorkspaceState): {
+  paperHex: string;
+  inkHex: string;
+  accentHex: string;
+} {
+  const accentHex = /^#[0-9A-Fa-f]{6}$/.test(state.primaryHex)
+    ? state.primaryHex
+    : "#134E8E";
+  if (state.visualTheme === "Dark Minimal Obsidian") {
+    return {
+      paperHex: "#F7F6F2",
+      inkHex: "#121210",
+      accentHex,
+    };
+  }
+  return {
+    paperHex:
+      state.paperHex && /^#[0-9A-Fa-f]{6}$/.test(state.paperHex)
+        ? state.paperHex
+        : "#F7F6F2",
+    inkHex:
+      state.inkHex && /^#[0-9A-Fa-f]{6}$/.test(state.inkHex)
+        ? state.inkHex
+        : "#121210",
+    accentHex,
+  };
+}
+
+function clampText(val: string | undefined, max: number): string {
+  return (val ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+function buildStarterSlideVisualSpec(input: {
+  card: StarterPostCardRecord;
+  state: OnboardingWorkspaceState;
+  authorDisplayName: string;
+  effectiveBrandName: string;
+  eyebrow?: string;
+  headline: string;
+  supportingText?: string;
+  cleanPlatePrompt?: string;
+  carouselSlides?: string[];
+}): VisualSpec {
+  const palette = resolveVisualThemeColors(input.state);
+  const displayFont = input.state.displayFont?.trim() || "Instrument Serif";
+  const bodyFont = input.state.bodyFont?.trim() || "Inter";
+  const brandBlendUsed = Boolean(
+    input.state.hasCompanyBrand && input.effectiveBrandName
+  );
+  const logoVariant: "monogram" | "dark_svg" = brandBlendUsed
+    ? "dark_svg"
+    : "monogram";
+  const defaultBox = {
+    origin_x: 0.065,
+    origin_y: 0.72,
+    width: 0.87,
+    height: 0.24,
+  };
+
+  if (input.card.visualFormat === "pdf_deck") {
+    const rawSlides = (input.carouselSlides ?? input.card.lines).filter(Boolean);
+    const normalizedSlides =
+      rawSlides.length >= 4
+        ? rawSlides.slice(0, 5)
+        : [
+            ...rawSlides,
+            ...input.card.lines.filter(Boolean),
+            "Keep every takeaway concrete and grounded.",
+          ].slice(0, 5);
+
+    const slideSpecs: VisualSlideSpec[] = normalizedSlides.map((title, idx) => {
+      const isCover = idx === 0;
+      const isCloser = idx === normalizedSlides.length - 1;
+      return {
+        slideIndex: idx,
+        kind: isCover ? "cover" : isCloser ? "closer" : "body",
+        ...(isCover && input.eyebrow
+          ? { eyebrow: clampText(input.eyebrow, 24) }
+          : { eyebrow: isCloser ? "Takeaway" : `Step 0${idx}` }),
+        headline: clampText(title, 64) || `Step 0${idx + 1}`,
+        layoutMode: isCover ? "bottom_paper_band" : "matte_editorial",
+        ...(isCover && input.cleanPlatePrompt
+          ? { cleanPlatePrompt: clampText(input.cleanPlatePrompt, 420) }
+          : {}),
+        solvedBox: defaultBox,
+        measuredLuminance: 245,
+        textInkHex: "#121210",
+        logoCorner: "bottom_right",
+        logoVariant,
+      };
+    });
+
+    return VisualSpecSchema.parse({
+      version: 1,
+      aspectRatio: "4:5",
+      visualFamily: "editorial_still_life",
+      brandBlendUsed,
+      palette,
+      fonts: { displayFont, bodyFont },
+      authorSignature: clampText(input.authorDisplayName, 60) || "Founder",
+      slides: slideSpecs,
+    });
+  }
+
+  return VisualSpecSchema.parse({
+    version: 1,
+    aspectRatio: "4:5",
+    visualFamily: "editorial_still_life",
+    brandBlendUsed,
+    palette,
+    fonts: { displayFont, bodyFont },
+    authorSignature: clampText(input.authorDisplayName, 60) || "Founder",
+    slides: [
+      {
+        slideIndex: 0,
+        kind: "single",
+        ...(input.eyebrow ? { eyebrow: clampText(input.eyebrow, 24) } : {}),
+        headline: clampText(input.headline, 64) || "Operator takeaway",
+        ...(input.supportingText
+          ? { supportingText: clampText(input.supportingText, 96) }
+          : {}),
+        layoutMode: "bottom_paper_band",
+        ...(input.cleanPlatePrompt
+          ? { cleanPlatePrompt: clampText(input.cleanPlatePrompt, 420) }
+          : {}),
+        solvedBox: defaultBox,
+        measuredLuminance: 245,
+        textInkHex: "#121210",
+        logoCorner: "bottom_right",
+        logoVariant,
+      },
+    ],
+  });
+}
+
+async function runBrowserRenderWithRateLimitRetry<T>(
+  fn: () => Promise<T>
+): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/429|rate[_ ]limit/i.test(msg)) {
+      throw err;
+    }
+    await new Promise((r) => setTimeout(r, 4000));
+    return fn();
+  }
+}
+
+async function generateStarterCardPlate(input: {
+  workspaceId: string;
+  cardId: string;
+  specVersion: number;
+  prompt: string;
+}): Promise<{ plateKey: string; plateDataUrl: string } | null> {
+  const providers = getProviders();
+  try {
+    const plate = await withSoftTimeout(
+      providers.imagePlate.generateCleanPlate({
+        prompt: `${input.prompt}. Editorial warm still-life photography, single seamless full-bleed photograph, no collage, no split frame, no border, natural daylight, minimal clutter, zero text, zero words, zero letters, zero logos.`,
+        aspectRatio: "4:5",
+        correlationId: getCorrelationId(),
+      }),
+      22_000,
+      `starter_plate_${input.cardId}`
+    );
+    if (plate.pngBuffer.byteLength < 512) {
+      return null;
+    }
+    const mime = detectPlateMimeType(plate.pngBuffer);
+    const plateKey = R2_KEYS.postPlatePng(
+      input.workspaceId,
+      input.cardId,
+      input.specVersion
+    );
+    await withSoftTimeout(
+      providers.storage.putObject({
+        key: plateKey,
+        body: plate.pngBuffer,
+        contentType: mime,
+      }),
+      10_000,
+      `upload_starter_plate_${input.cardId}`
+    );
+    return {
+      plateKey,
+      plateDataUrl: `data:${mime};base64,${plate.pngBuffer.toString("base64")}`,
+    };
+  } catch (err) {
+    logger.warn(
+      { workspaceId: input.workspaceId, cardId: input.cardId, err: String(err) },
+      "Starter visual plate generation degraded cleanly"
+    );
+    return null;
+  }
+}
+
+async function renderAndUploadStarterCard(input: {
+  workspaceId: string;
+  card: StarterPostCardRecord;
+  spec: VisualSpec;
+  specVersion: number;
+  plate: { plateKey: string; plateDataUrl: string } | null;
+  brandLogoDataUrl?: string | null;
+  effectiveBrandName?: string;
+}): Promise<StarterPostCardRecord> {
+  const providers = getProviders();
+  const nextSpec: VisualSpec = structuredClone(input.spec);
+  if (nextSpec.slides[0]) {
+    if (input.plate) {
+      nextSpec.slides[0].cleanPlateR2Key = input.plate.plateKey;
+      nextSpec.slides[0].layoutMode = "bottom_paper_band";
+    } else if (nextSpec.slides[0].layoutMode === "bottom_paper_band") {
+      nextSpec.slides[0].layoutMode = "matte_editorial";
+    }
+  }
+
+  const plateDataUrlsBySlide = input.plate
+    ? { 0: input.plate.plateDataUrl }
+    : undefined;
+  const html = compileVisualSpecToHtml(nextSpec, {
+    plateDataUrlsBySlide,
+    brandLogoDataUrl: input.brandLogoDataUrl,
+    brandName: input.effectiveBrandName || undefined,
+  });
+
+  try {
+    if (input.card.visualFormat === "pdf_deck") {
+      const pdfBuf = await runBrowserRenderWithRateLimitRetry(() =>
+        withSoftTimeout(
+          providers.browserRun.renderHtmlToPdf(html, {
+            widthPx: 1080,
+            heightPx: 1350,
+          }),
+          20_000,
+          `render_starter_pdf_${input.card.id}`
+        )
+      );
+      if (pdfBuf.byteLength < 512) {
+        throw new Error("Rendered starter PDF empty");
+      }
+      const key = R2_KEYS.postDeckPdf(
+        input.workspaceId,
+        input.card.id,
+        input.specVersion
+      );
+      await withSoftTimeout(
+        providers.storage.putObject({
+          key,
+          body: pdfBuf,
+          contentType: "application/pdf",
+        }),
+        10_000,
+        `upload_starter_pdf_${input.card.id}`
+      );
+      return {
+        ...input.card,
+        version: input.specVersion,
+        visualStatus: "ready",
+        visualSpec: nextSpec,
+        cleanPlateR2Key: input.plate?.plateKey ?? null,
+        finalAssetR2Key: key,
+        qcScore: input.plate ? 10 : 8,
+      };
+    }
+
+    const pngBuf = await runBrowserRenderWithRateLimitRetry(() =>
+      withSoftTimeout(
+        providers.browserRun.renderHtmlToPng(html, {
+          width: 1080,
+          height: 1350,
+          deviceScaleFactor: 1,
+        }),
+        20_000,
+        `render_starter_png_${input.card.id}`
+      )
+    );
+    if (pngBuf.byteLength < 512) {
+      throw new Error("Rendered starter PNG empty");
+    }
+    const key = R2_KEYS.postFinalPng(
+      input.workspaceId,
+      input.card.id,
+      input.specVersion
+    );
+    await withSoftTimeout(
+      providers.storage.putObject({
+        key,
+        body: pngBuf,
+        contentType: "image/png",
+      }),
+      10_000,
+      `upload_starter_png_${input.card.id}`
+    );
+    return {
+      ...input.card,
+      version: input.specVersion,
+      visualStatus: "ready",
+      visualSpec: nextSpec,
+      cleanPlateR2Key: input.plate?.plateKey ?? null,
+      finalAssetR2Key: key,
+      qcScore: input.plate ? 10 : 8,
+    };
+  } catch (err) {
+    logger.warn(
+      { workspaceId: input.workspaceId, cardId: input.card.id, err: String(err) },
+      "Starter visual BrowserRun render degraded cleanly"
+    );
+    return {
+      ...input.card,
+      version: input.specVersion,
+      visualStatus: input.plate ? "ready" : "degraded_text_only",
+      visualSpec: nextSpec,
+      cleanPlateR2Key: input.plate?.plateKey ?? null,
+      finalAssetR2Key: null,
+      qcScore: input.plate ? 8 : null,
+    };
+  }
+}
+
 export async function runGenerateStarterPostsWorkflow(input: {
   workspaceId: string;
+  onProgress?: (evt: {
+    percent: number;
+    nextCeiling: number;
+    stage: string;
+    label: string;
+  }) => void;
 }): Promise<StarterPostCardRecord[]> {
   const providers = getProviders();
 
   if (providers.mode === "live") {
+    const workflowStartedAt = Date.now();
+    const renderBudgetDeadlineMs = workflowStartedAt + 49_000;
+    const emit = (
+      percent: number,
+      nextCeiling: number,
+      stage: string,
+      label: string
+    ) => {
+      input.onProgress?.({ percent, nextCeiling, stage, label });
+    };
+
+    emit(8, 28, "drafting_copy", "Writing 3 personalized posts in your voice…");
+
     await hydrateWorkspaceFromPostgres(input.workspaceId);
     const state = getOrCreateOnboardingState({
       workspaceId: input.workspaceId,
@@ -776,25 +1182,46 @@ export async function runGenerateStarterPostsWorkflow(input: {
     });
     const core = getExistingWorkspaceCoreState(input.workspaceId);
     const cfg = ICP_CATALOG[state.icpRole];
+    const displayRole =
+      state.icpRole === "custom"
+        ? state.customRoleLabel || "Independent Creator"
+        : cfg.label;
+
     const cleanDomain = state.websiteUrl
       ? cleanDomainFromUrl(state.websiteUrl, "")
       : "";
-    const strippedHost = cleanDomain.replace(
-      /^(?:www|uat|staging|stage|dev|app|beta)\./i,
-      ""
-    );
-    const brandName =
-      state.brandName?.trim() ||
-      core?.brand.brandName?.trim() ||
-      (strippedHost
-        ? (strippedHost.split(".")[0] ?? "Founder").replace(/^./, (c) =>
-            c.toUpperCase()
-          )
-        : "Personal Brand");
-    const offerSummary =
-      state.extractedOfferSummary?.trim() ||
-      core?.brand.categoryOneLiner?.trim() ||
-      "";
+    const isStalePlaceholderDomain =
+      cleanDomain.toLowerCase() === "brandtopost.com" &&
+      state.siteCrawlStatus !== "ready";
+    const effectiveWebsiteUrl =
+      state.hasCompanyBrand && !isStalePlaceholderDomain
+        ? state.websiteUrl.trim()
+        : "";
+    const strippedHost = (
+      effectiveWebsiteUrl ? cleanDomainFromUrl(effectiveWebsiteUrl, "") : ""
+    ).replace(/^(?:www|uat|staging|stage|dev|app|beta)\./i, "");
+
+    const rawBrandCandidate = state.hasCompanyBrand
+      ? state.brandName?.trim() ||
+        core?.brand.brandName?.trim() ||
+        (strippedHost
+          ? (strippedHost.split(".")[0] ?? "").replace(/^./, (c) =>
+              c.toUpperCase()
+            )
+          : "")
+      : "";
+    const effectiveBrandName =
+      !state.hasCompanyBrand ||
+      (isStalePlaceholderDomain &&
+        rawBrandCandidate.toLowerCase() === "brandtopost")
+        ? ""
+        : rawBrandCandidate;
+
+    const offerSummary = state.hasCompanyBrand
+      ? state.extractedOfferSummary?.trim() ||
+        core?.brand.categoryOneLiner?.trim() ||
+        ""
+      : "";
     const personalStory =
       state.voiceTakeOverride?.trim() ||
       [state.spokenAnswer1, state.spokenAnswer2]
@@ -802,25 +1229,43 @@ export async function runGenerateStarterPostsWorkflow(input: {
         .filter(Boolean)
         .join(" -> ");
     const activeVoice = resolveActiveStyleMode(input.workspaceId);
-    const brandDocsSnippet = core?.brand.brandDocs
-      ? Object.entries(core.brand.brandDocs)
-          .map(([k, v]) => `[${k}]\n${v}`)
-          .join("\n\n")
-          .slice(0, 4000)
-      : "";
+    const brandDocsSnippet =
+      state.hasCompanyBrand && core?.brand.brandDocs
+        ? Object.entries(core.brand.brandDocs)
+            .map(([k, v]) => `[${k}]\n${v}`)
+            .join("\n\n")
+            .slice(0, 4000)
+        : "";
+
+    const rawAuthorName =
+      state.linkedinAccount?.displayName?.trim() ||
+      core?.brain.displayName?.trim() ||
+      (state.fullName &&
+      state.fullName !== "Arjun Mehta" &&
+      state.fullName !== "Founder"
+        ? state.fullName.trim()
+        : "");
+    const authorDisplayName = rawAuthorName || displayRole;
+    const authorHeadline =
+      state.linkedinAccount?.headline?.trim() ||
+      core?.brain.headline?.trim() ||
+      "";
+    const sampleLinkedInPosts = [core?.brain.exemplar1, core?.brain.exemplar2]
+      .map((s) => s?.trim())
+      .filter((s): s is string => Boolean(s));
 
     const res = await providers.llmGateway.generateStructured({
       task: "starter_posts",
       promptId: "onboarding-starter-posts",
       schema: StarterPostsBatchSchema,
       variables: {
-        role:
-          state.icpRole === "custom"
-            ? state.customRoleLabel || "Operator"
-            : cfg.label,
+        authorDisplayName,
+        authorHeadline,
+        sampleLinkedInPosts,
+        role: displayRole,
         hasCompanyBrand: state.hasCompanyBrand,
-        brandName,
-        websiteUrl: state.websiteUrl,
+        brandName: effectiveBrandName,
+        websiteUrl: effectiveWebsiteUrl,
         offerSummary,
         brandDocsSnippet,
         selectedGoals: state.selectedGoals,
@@ -835,10 +1280,16 @@ export async function runGenerateStarterPostsWorkflow(input: {
       correlationId: getCorrelationId(),
     });
 
-    const footerLabel = state.hasCompanyBrand
-      ? brandName
-      : cfg.label;
-    const badgeLetter = brandName.charAt(0).toUpperCase() || "B";
+    const footerLabel =
+      state.hasCompanyBrand && effectiveBrandName
+        ? rawAuthorName
+          ? `${rawAuthorName} · ${effectiveBrandName}`
+          : effectiveBrandName
+        : authorDisplayName;
+    const badgeLetter =
+      state.hasCompanyBrand && effectiveBrandName
+        ? effectiveBrandName.charAt(0).toUpperCase()
+        : deriveAuthorInitials(authorDisplayName);
 
     const cleanLines = (lines: string[]) =>
       lines.map((l) => inspectAndCleanCaption(l).cleanedBody).filter(Boolean);
@@ -847,11 +1298,11 @@ export async function runGenerateStarterPostsWorkflow(input: {
     const cLines = cleanLines(res.data.comparisonPost.lines);
     const carLines = cleanLines(res.data.carouselPost.lines);
 
-    const cards: StarterPostCardRecord[] = [
+    const baseCards: StarterPostCardRecord[] = [
       {
         id: randomUUID(),
         workspaceId: input.workspaceId,
-        tag: "01 · Contrarian Take + Quote Card",
+        tag: "01 · Contrarian Take + Editorial Visual",
         status: "draft",
         visualFormat: "single",
         visualStatus: "ready",
@@ -868,7 +1319,9 @@ export async function runGenerateStarterPostsWorkflow(input: {
       {
         id: randomUUID(),
         workspaceId: input.workspaceId,
-        tag: "02 · Product Story + Comparison Graphic",
+        tag: state.hasCompanyBrand
+          ? "02 · Product Story + Editorial Visual"
+          : "02 · Operator Story + Editorial Visual",
         status: "draft",
         visualFormat: "single",
         visualStatus: "ready",
@@ -904,9 +1357,163 @@ export async function runGenerateStarterPostsWorkflow(input: {
       },
     ];
 
+    const fallbackPlateScene = `Warm minimalist founder workspace still life, natural window sunlight, ceramic espresso cup and linen notebook on timber desk${effectiveBrandName ? `, subtle aesthetic nodding to ${effectiveBrandName}` : ""}, clean composition`;
+
+    const cardSpecs: VisualSpec[] = [
+      buildStarterSlideVisualSpec({
+        card: baseCards[0]!,
+        state,
+        authorDisplayName,
+        effectiveBrandName,
+        eyebrow: res.data.quotePost.eyebrow,
+        headline: res.data.quotePost.quoteHeadline,
+        supportingText: res.data.quotePost.supportingText,
+        cleanPlatePrompt:
+          res.data.quotePost.cleanPlatePrompt ??
+          `${fallbackPlateScene}, calm architectural shadows`,
+      }),
+      buildStarterSlideVisualSpec({
+        card: baseCards[1]!,
+        state,
+        authorDisplayName,
+        effectiveBrandName,
+        eyebrow: res.data.comparisonPost.eyebrow,
+        headline:
+          res.data.comparisonPost.visualHeadline ??
+          `${res.data.comparisonPost.compLeftTitle} to ${res.data.comparisonPost.compRightTitle}`,
+        supportingText:
+          res.data.comparisonPost.supportingText ??
+          `${res.data.comparisonPost.compLeftStat} · ${res.data.comparisonPost.compRightStat}`,
+        cleanPlatePrompt:
+          res.data.comparisonPost.cleanPlatePrompt ??
+          `${fallbackPlateScene}, tactile paper dossier and brass pen`,
+      }),
+      buildStarterSlideVisualSpec({
+        card: baseCards[2]!,
+        state,
+        authorDisplayName,
+        effectiveBrandName,
+        eyebrow: res.data.carouselPost.eyebrow ?? "Playbook",
+        headline: res.data.carouselPost.slides[0] ?? "5-Step Framework",
+        carouselSlides: res.data.carouselPost.slides,
+        cleanPlatePrompt:
+          res.data.carouselPost.coverPlatePrompt ??
+          `${fallbackPlateScene}, neatly stacked index cards in morning light`,
+      }),
+    ];
+
+    emit(
+      34,
+      64,
+      "generating_plates",
+      "Art-directing 3 bespoke 4:5 editorial visuals…"
+    );
+
+    const brandLogoDataUrl = state.hasCompanyBrand
+      ? state.logoUrl?.trim() || core?.brand.logoDataUrl || null
+      : null;
+
+    // Pipeline AI plate generation into a 10.2s-paced serialized BrowserRun queue so Cloudflare free tier does not 429
+    let renderQueue: Promise<void> = Promise.resolve();
+    let lastBrowserStartMs = 0;
+    let completedRenders = 0;
+    const renderedCards: Array<StarterPostCardRecord | undefined> = [
+      undefined,
+      undefined,
+      undefined,
+    ];
+
+    const pipelinePromises = baseCards.map(async (card, idx) => {
+      const resolvedPlate = await generateStarterCardPlate({
+        workspaceId: input.workspaceId,
+        cardId: card.id,
+        specVersion: 1,
+        prompt:
+          cardSpecs[idx]?.slides[0]?.cleanPlatePrompt || fallbackPlateScene,
+      });
+
+      const task = async () => {
+        const waitMs =
+          lastBrowserStartMs > 0
+            ? Math.max(0, 10_200 - (Date.now() - lastBrowserStartMs))
+            : 0;
+        if (Date.now() + waitMs > renderBudgetDeadlineMs) {
+          const fallbackSpec = structuredClone(cardSpecs[idx]!);
+          if (resolvedPlate && fallbackSpec.slides[0]) {
+            fallbackSpec.slides[0].cleanPlateR2Key = resolvedPlate.plateKey;
+          }
+          renderedCards[idx] = {
+            ...card,
+            visualStatus: resolvedPlate ? "ready" : "degraded_text_only",
+            visualSpec: fallbackSpec,
+            cleanPlateR2Key: resolvedPlate?.plateKey ?? null,
+            finalAssetR2Key: null,
+            qcScore: resolvedPlate ? 8 : null,
+          };
+          return;
+        }
+        if (waitMs > 0) {
+          await new Promise((r) => setTimeout(r, waitMs));
+        }
+        const stepNum = completedRenders + 1;
+        emit(
+          68 + completedRenders * 8,
+          75 + completedRenders * 8,
+          "rendering_assets",
+          card.visualFormat === "pdf_deck"
+            ? `Rendering PDF carousel (${stepNum} of 3)…`
+            : `Rendering editorial visual (${stepNum} of 3)…`
+        );
+        lastBrowserStartMs = Date.now();
+        try {
+          renderedCards[idx] = await renderAndUploadStarterCard({
+            workspaceId: input.workspaceId,
+            card,
+            spec: cardSpecs[idx]!,
+            specVersion: 1,
+            plate: resolvedPlate,
+            brandLogoDataUrl,
+            effectiveBrandName,
+          });
+        } catch {
+          renderedCards[idx] = {
+            ...card,
+            visualStatus: resolvedPlate ? "ready" : "degraded_text_only",
+            visualSpec: cardSpecs[idx] ?? null,
+            finalAssetR2Key: null,
+            cleanPlateR2Key: resolvedPlate?.plateKey ?? null,
+            qcScore: resolvedPlate ? 8 : null,
+          };
+        }
+        completedRenders += 1;
+      };
+
+      const queued = renderQueue.then(task, task);
+      renderQueue = queued;
+      await queued;
+    });
+
+    await Promise.all(pipelinePromises);
+
+    const cards: StarterPostCardRecord[] = baseCards.map(
+      (card, idx) =>
+        renderedCards[idx] ?? {
+          ...card,
+          visualStatus: "degraded_text_only",
+          visualSpec: cardSpecs[idx] ?? null,
+          finalAssetR2Key: null,
+          cleanPlateR2Key: null,
+        }
+    );
+
+    emit(95, 99, "saving", "Saving your starter pack…");
+
     const updated = updateOnboardingState(input.workspaceId, (draft) => {
       draft.starterPosts = cards;
       draft.starterPostsStatus = "ready";
+      if (!draft.hasCompanyBrand && /brandtopost\.com/i.test(draft.websiteUrl)) {
+        draft.websiteUrl = "";
+      }
     });
 
     broadcastWorkspaceRealtimeEvent({
@@ -918,6 +1525,8 @@ export async function runGenerateStarterPostsWorkflow(input: {
       },
     });
 
+    await flushPendingPostgresWrites();
+    emit(100, 100, "done", "Starter posts & visuals ready");
     return cards;
   }
 
@@ -971,6 +1580,124 @@ export async function runGenerateStarterPostsWorkflow(input: {
   });
 
   return cards;
+}
+
+export async function runRegenerateStarterCardVisualWorkflow(input: {
+  workspaceId: string;
+  postId: string;
+}): Promise<OnboardingWorkspaceState> {
+  await hydrateWorkspaceFromPostgres(input.workspaceId);
+  const state = getOrCreateOnboardingState({
+    workspaceId: input.workspaceId,
+    ownerUserId: input.workspaceId,
+    fullName: "Founder",
+  });
+  const card = state.starterPosts.find((p) => p.id === input.postId);
+  if (!card) {
+    return state;
+  }
+
+  const core = getExistingWorkspaceCoreState(input.workspaceId);
+  const cfg = ICP_CATALOG[state.icpRole];
+  const displayRole =
+    state.icpRole === "custom"
+      ? state.customRoleLabel || "Independent Creator"
+      : cfg.label;
+  const cleanDomain = state.websiteUrl
+    ? cleanDomainFromUrl(state.websiteUrl, "")
+    : "";
+  const isStalePlaceholderDomain =
+    cleanDomain.toLowerCase() === "brandtopost.com" &&
+    state.siteCrawlStatus !== "ready";
+  const effectiveWebsiteUrl =
+    state.hasCompanyBrand && !isStalePlaceholderDomain
+      ? state.websiteUrl.trim()
+      : "";
+  const strippedHost = (
+    effectiveWebsiteUrl ? cleanDomainFromUrl(effectiveWebsiteUrl, "") : ""
+  ).replace(/^(?:www|uat|staging|stage|dev|app|beta)\./i, "");
+  const effectiveBrandName =
+    state.hasCompanyBrand && !isStalePlaceholderDomain
+      ? state.brandName?.trim() ||
+        core?.brand.brandName?.trim() ||
+        (strippedHost
+          ? (strippedHost.split(".")[0] ?? "").replace(/^./, (c) =>
+              c.toUpperCase()
+            )
+          : "")
+      : "";
+  const rawAuthorName =
+    state.linkedinAccount?.displayName?.trim() ||
+    core?.brain.displayName?.trim() ||
+    (state.fullName &&
+    state.fullName !== "Arjun Mehta" &&
+    state.fullName !== "Founder"
+      ? state.fullName.trim()
+      : "");
+  const authorDisplayName = rawAuthorName || displayRole;
+  const nextVersion = card.version + 1;
+
+  const headline =
+    card.visualSpec?.slides[0]?.headline ??
+    (card.visualCard.kind === "quote_card"
+      ? card.visualCard.quoteHeadline
+      : card.visualCard.kind === "comparison_card"
+        ? `${card.visualCard.compLeftTitle} to ${card.visualCard.compRightTitle}`
+        : card.visualCard.slides[0] ?? card.lines[0] ?? card.tag);
+  const supportingText =
+    card.visualSpec?.slides[0]?.supportingText ??
+    (card.visualCard.kind === "comparison_card"
+      ? `${card.visualCard.compLeftStat} · ${card.visualCard.compRightStat}`
+      : undefined);
+  const platePrompt =
+    card.visualSpec?.slides[0]?.cleanPlatePrompt ??
+    `Warm editorial still life photography representing ${headline}, natural daylight, uncluttered timber desk surface, calm atmosphere`;
+
+  const spec =
+    card.visualSpec ??
+    buildStarterSlideVisualSpec({
+      card,
+      state,
+      authorDisplayName,
+      effectiveBrandName,
+      headline,
+      supportingText,
+      cleanPlatePrompt: platePrompt,
+      carouselSlides:
+        card.visualCard.kind === "pdf_carousel"
+          ? card.visualCard.slides
+          : undefined,
+    });
+
+  const plate = await generateStarterCardPlate({
+    workspaceId: input.workspaceId,
+    cardId: card.id,
+    specVersion: nextVersion,
+    prompt: platePrompt,
+  });
+
+  const brandLogoDataUrl = state.hasCompanyBrand
+    ? state.logoUrl?.trim() || core?.brand.logoDataUrl || null
+    : null;
+  const renderedCard = await renderAndUploadStarterCard({
+    workspaceId: input.workspaceId,
+    card,
+    spec,
+    specVersion: nextVersion,
+    plate,
+    brandLogoDataUrl,
+    effectiveBrandName,
+  });
+
+  const updated = updateOnboardingState(input.workspaceId, (draft) => {
+    const idx = draft.starterPosts.findIndex((p) => p.id === input.postId);
+    if (idx !== -1) {
+      draft.starterPosts[idx] = renderedCard;
+    }
+  });
+
+  await flushPendingPostgresWrites();
+  return updated;
 }
 
 const attachedQueues = new WeakSet<object>();

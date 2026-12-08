@@ -239,6 +239,26 @@ export function PostsStudio({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [lightboxPost]);
 
+  // Open editor or schedule modal when deep-linked from onboarding Step 8 (?edit=<id> or ?schedule=<id>)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const editId = params.get("edit");
+    const scheduleId = params.get("schedule");
+    if (editId) {
+      const target = initialPosts.find((p) => p.id === editId);
+      if (target) {
+        setEditingPost(target);
+      }
+      window.history.replaceState(null, "", "/posts");
+    } else if (scheduleId) {
+      const target = initialPosts.find((p) => p.id === scheduleId);
+      if (target) {
+        setSchedulingPost(target);
+      }
+      window.history.replaceState(null, "", "/posts");
+    }
+  }, [initialPosts]);
+
   // Close ONLY the currently open custom popover when clicking outside its specific container or pressing Escape
   useEffect(() => {
     if (!openMenu) return;

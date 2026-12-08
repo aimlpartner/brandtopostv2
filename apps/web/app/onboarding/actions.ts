@@ -16,6 +16,7 @@ import {
   ICP_CATALOG,
   parseCreatorFromLinkedInInput,
   runGenerateStarterPostsWorkflow,
+  runRegenerateStarterCardVisualWorkflow,
   searchCuratedCreators,
   transitionPostStatus,
   type CuratedCreatorVoice,
@@ -23,6 +24,7 @@ import {
 import {
   buildCompiledVoiceFromSpec,
   findGlobalCachedCreatorVoice,
+  flushPendingPostgresWrites,
   getOrCreateOnboardingState,
   getOrCreateWorkspaceCoreState,
   getOrCreateWorkspacePosts,
@@ -70,7 +72,10 @@ export async function saveOnboardingIcpAction(
 
         if (icpChanged) {
           draft.hasCompanyBrand = cfg.defaultWebsite;
-          draft.websiteUrl = cfg.sitePlaceholder;
+          draft.websiteUrl =
+            getProviders().mode === "live" || !cfg.defaultWebsite
+              ? ""
+              : cfg.sitePlaceholder;
           const defaultGoals = cfg.defaultWebsite
             ? cfg.goalsWebsite
             : cfg.goalsPersonal;
@@ -187,27 +192,40 @@ export async function saveBrandScopeAction(
   return withCorrelationContext(
     { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
     async () => {
-      const normalizedUrl = input.websiteUrl?.trim()
-        ? input.websiteUrl.trim().startsWith("http")
-          ? input.websiteUrl.trim()
-          : `https://${input.websiteUrl.trim()}`
-        : "https://brandtopost.com";
+      const providers = getProviders();
+      const rawUrl = input.websiteUrl?.trim() ?? "";
+      const normalizedUrl = !input.hasCompanyBrand
+        ? ""
+        : rawUrl
+          ? rawUrl.startsWith("http")
+            ? rawUrl
+            : `https://${rawUrl}`
+          : providers.mode === "live"
+            ? ""
+            : "https://brandtopost.com";
 
       const nextState = updateOnboardingState(user.workspaceId, (draft) => {
         const urlChanged =
           draft.websiteUrl.trim().toLowerCase() !== normalizedUrl.toLowerCase();
         draft.hasCompanyBrand = input.hasCompanyBrand;
         draft.websiteUrl = normalizedUrl;
-        if (input.hasCompanyBrand && (urlChanged || draft.siteCrawlStatus !== "ready")) {
+        if (!input.hasCompanyBrand) {
+          draft.brandName = "";
+          draft.logoUrl = "";
           draft.extractedOfferSummary = "";
+          draft.siteCrawlStatus = "skipped";
+        } else {
+          if (urlChanged || draft.siteCrawlStatus !== "ready") {
+            draft.extractedOfferSummary = "";
+          }
+          draft.siteCrawlStatus = normalizedUrl ? "running" : "skipped";
         }
-        draft.siteCrawlStatus = input.hasCompanyBrand ? "running" : "skipped";
         draft.onboardingStep = 5;
       });
 
-      if (input.hasCompanyBrand) {
+      if (input.hasCompanyBrand && normalizedUrl) {
         ensureFakeOnboardingJobRunnerRegistered();
-        await getProviders().jobQueue.enqueue(
+        await providers.jobQueue.enqueue(
           TASK_IDS.onboardingCrawlBrandSite,
           {
             workspaceId: user.workspaceId,
@@ -220,6 +238,7 @@ export async function saveBrandScopeAction(
         );
       }
 
+      await flushPendingPostgresWrites();
       return nextState;
     }
   );
@@ -577,6 +596,13 @@ export async function retryStarterVisualAction(
     { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
     async () => {
       const providers = getProviders();
+      if (providers.mode === "live") {
+        return runRegenerateStarterCardVisualWorkflow({
+          workspaceId: user.workspaceId,
+          postId: input.postId,
+        });
+      }
+
       const pngBuf = await providers.browserRun.renderHtmlToPng(
         "<html><body>Retried Visual</body></html>",
         { width: 1080, height: 1350, deviceScaleFactor: 2 }
@@ -609,14 +635,18 @@ export async function setOnboardingStepAction(
 
   return withCorrelationContext(
     { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
-    async () =>
-      updateOnboardingState(user.workspaceId, (draft) => {
+    async () => {
+      const isLive = getProviders().mode === "live";
+      const next = updateOnboardingState(user.workspaceId, (draft) => {
         draft.onboardingStep = input.step;
-        if (input.step === 8 && draft.starterPosts.length === 0) {
+        if (input.step === 8 && draft.starterPosts.length === 0 && !isLive) {
           draft.starterPosts = buildStarterPostCardsForState(user.workspaceId);
           draft.starterPostsStatus = "ready";
         }
-      })
+      });
+      await flushPendingPostgresWrites();
+      return next;
+    }
   );
 }
 
@@ -630,15 +660,17 @@ export async function completeOnboardingAction(
 ): Promise<void> {
   const input = CompleteOnboardingSchema.parse(rawInput);
   const user = await requireAuthenticatedUser();
+  let redirectTarget = "/posts";
 
   await withCorrelationContext(
     { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
     async () => {
       const providers = getProviders();
       const env = getEnv();
+      const isLive = providers.mode === "live";
 
       const updatedState = updateOnboardingState(user.workspaceId, (draft) => {
-        if (input.selectedPostId && input.mode === "schedule") {
+        if (input.selectedPostId && input.mode === "schedule" && !isLive) {
           const target = draft.starterPosts.find(
             (p) => p.id === input.selectedPostId
           );
@@ -762,40 +794,54 @@ export async function completeOnboardingAction(
           ws.brain.activeGoals = [...updatedState.selectedGoals];
         }
         ws.brand.companyBrandEnabled = updatedState.hasCompanyBrand;
-        if (updatedState.brandName?.trim()) {
-          ws.brand.brandName = updatedState.brandName.trim();
-        }
-        if (updatedState.logoUrl?.trim() && !ws.brand.logoSvgR2Key) {
-          ws.brand.logoDataUrl = updatedState.logoUrl.trim();
-        }
-        if (updatedState.displayFont?.trim()) {
-          ws.brand.extractedDisplayFont = updatedState.displayFont.trim();
-        }
-        if (updatedState.bodyFont?.trim()) {
-          ws.brand.extractedBodyFont = updatedState.bodyFont.trim();
-        }
-        if (updatedState.websiteUrl) {
-          ws.brand.websiteUrl = updatedState.websiteUrl;
-          const cleanDom = updatedState.websiteUrl
-            .replace(/^https?:\/\//i, "")
-            .replace(/^(?:www|uat|staging|stage|dev|app|beta)\./i, "")
-            .replace(/\/.*$/, "");
-          const root = cleanDom.split(".")[0] ?? "";
-          if (root.length > 1 && !ws.brand.brandName) {
-            ws.brand.brandName = root.charAt(0).toUpperCase() + root.slice(1);
+        if (updatedState.hasCompanyBrand) {
+          const staleDefaultUrl =
+            isLive &&
+            /brandtopost\.com/i.test(updatedState.websiteUrl) &&
+            updatedState.siteCrawlStatus !== "ready";
+          if (updatedState.brandName?.trim()) {
+            ws.brand.brandName = updatedState.brandName.trim();
           }
+          if (updatedState.logoUrl?.trim() && !ws.brand.logoSvgR2Key) {
+            ws.brand.logoDataUrl = updatedState.logoUrl.trim();
+          }
+          if (updatedState.displayFont?.trim()) {
+            ws.brand.extractedDisplayFont = updatedState.displayFont.trim();
+          }
+          if (updatedState.bodyFont?.trim()) {
+            ws.brand.extractedBodyFont = updatedState.bodyFont.trim();
+          }
+          if (updatedState.websiteUrl && !staleDefaultUrl) {
+            ws.brand.websiteUrl = updatedState.websiteUrl;
+            const cleanDom = updatedState.websiteUrl
+              .replace(/^https?:\/\//i, "")
+              .replace(/^(?:www|uat|staging|stage|dev|app|beta)\./i, "")
+              .replace(/\/.*$/, "");
+            const root = cleanDom.split(".")[0] ?? "";
+            if (root.length > 1 && !ws.brand.brandName) {
+              ws.brand.brandName = root.charAt(0).toUpperCase() + root.slice(1);
+            }
+          }
+          if (updatedState.extractedOfferSummary && !ws.brand.categoryOneLiner) {
+            ws.brand.categoryOneLiner = updatedState.extractedOfferSummary;
+          }
+          ws.brand.crawlStatus =
+            updatedState.siteCrawlStatus === "running"
+              ? "crawling"
+              : updatedState.siteCrawlStatus === "ready"
+                ? "ready"
+                : updatedState.siteCrawlStatus === "failed"
+                  ? "failed"
+                  : "idle";
+        } else if (isLive) {
+          if (/brandtopost\.com/i.test(ws.brand.websiteUrl)) {
+            ws.brand.websiteUrl = "";
+          }
+          if (ws.brand.brandName.toLowerCase() === "brandtopost") {
+            ws.brand.brandName = "";
+          }
+          ws.brand.crawlStatus = "idle";
         }
-        if (updatedState.extractedOfferSummary && !ws.brand.categoryOneLiner) {
-          ws.brand.categoryOneLiner = updatedState.extractedOfferSummary;
-        }
-        ws.brand.crawlStatus =
-          updatedState.siteCrawlStatus === "running"
-            ? "crawling"
-            : updatedState.siteCrawlStatus === "ready"
-              ? "ready"
-              : updatedState.siteCrawlStatus === "failed"
-                ? "failed"
-                : "idle";
         if (updatedState.primaryHex) {
           ws.brand.primaryHex = updatedState.primaryHex;
         }
@@ -804,7 +850,20 @@ export async function completeOnboardingAction(
       const existingPosts = getOrCreateWorkspacePosts(user.workspaceId);
       if (existingPosts.length === 0 && updatedState.starterPosts.length > 0) {
         const nowIso = new Date().toISOString();
-        for (const sp of [...updatedState.starterPosts].reverse()) {
+        const hasValidBrandWebsite =
+          updatedState.hasCompanyBrand &&
+          Boolean(updatedState.websiteUrl.trim()) &&
+          !(isLive && /brandtopost\.com/i.test(updatedState.websiteUrl));
+
+        for (let i = updatedState.starterPosts.length - 1; i >= 0; i -= 1) {
+          const sp = updatedState.starterPosts[i]!;
+          const postType = i === 0 ? "contrarian" : i === 2 ? "howto" : "story";
+          const resolvedAssetKey = isLive
+            ? (sp.finalAssetR2Key ?? null)
+            : (sp.finalAssetR2Key ??
+              (sp.visualStatus === "ready"
+                ? R2_KEYS.postFinalPng(user.workspaceId, sp.id, sp.version || 1)
+                : null));
           prependWorkspacePost(user.workspaceId, {
             id: sp.id,
             workspaceId: user.workspaceId,
@@ -812,30 +871,31 @@ export async function completeOnboardingAction(
             statusLabel:
               sp.status === "scheduled" ? "Scheduled" : "Starter Draft",
             sourceKind: "onboarding",
-            postType: "story",
+            postType,
             topic: sp.lines[0] ?? sp.tag,
             proof: updatedState.spokenAnswer1 || sp.tag,
             voiceStyleId: updatedState.selectedVoiceId || "own",
             voiceName: resolvedVoiceName,
             brandBlendUsed: updatedState.hasCompanyBrand,
             bodyText: sp.bodyText,
-            firstCommentText:
-              updatedState.hasCompanyBrand && updatedState.websiteUrl
-                ? `Learn more: ${updatedState.websiteUrl}`
-                : "",
-            autoFirstComment: updatedState.hasCompanyBrand,
+            firstCommentText: hasValidBrandWebsite
+              ? `Learn more: ${updatedState.websiteUrl}`
+              : "",
+            autoFirstComment: hasValidBrandWebsite,
             scheduledForIso: null,
             visualFormat: sp.visualFormat,
-            visualStatus: sp.visualStatus,
-            visualSpec: null,
+            visualStatus:
+              resolvedAssetKey || sp.cleanPlateR2Key
+                ? sp.visualStatus
+                : isLive
+                  ? "degraded_text_only"
+                  : sp.visualStatus,
+            visualSpec: sp.visualSpec ?? null,
             visualConceptLabel: sp.tag,
             customArtDirection: "",
             uploadedMediaDataUrl: null,
-            finalAssetR2Key:
-              sp.visualStatus === "ready"
-                ? R2_KEYS.postFinalPng(user.workspaceId, sp.id, 1)
-                : null,
-            qcScore: sp.visualStatus === "ready" ? 9 : null,
+            finalAssetR2Key: resolvedAssetKey,
+            qcScore: sp.qcScore ?? (resolvedAssetKey ? 9 : null),
             version: sp.version,
             createdAtIso: nowIso,
             updatedAtIso: nowIso,
@@ -843,7 +903,7 @@ export async function completeOnboardingAction(
         }
       }
 
-      if (input.selectedPostId && input.mode === "schedule") {
+      if (input.selectedPostId && input.mode === "schedule" && !isLive) {
         const scheduledPost = updatedState.starterPosts.find(
           (p) => p.id === input.selectedPostId
         );
@@ -862,6 +922,14 @@ export async function completeOnboardingAction(
           );
         }
       }
+
+      if (input.selectedPostId && input.mode === "edit") {
+        redirectTarget = `/posts?edit=${encodeURIComponent(input.selectedPostId)}`;
+      } else if (input.selectedPostId && input.mode === "schedule" && isLive) {
+        redirectTarget = `/posts?schedule=${encodeURIComponent(input.selectedPostId)}`;
+      }
+
+      await flushPendingPostgresWrites();
 
       const refreshedToken = await providers.auth.issueSessionTokenForUser({
         ...user,
@@ -883,5 +951,5 @@ export async function completeOnboardingAction(
     }
   );
 
-  redirect("/posts");
+  redirect(redirectTarget);
 }

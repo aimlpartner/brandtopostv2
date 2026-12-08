@@ -1,3 +1,4 @@
+import { StarterPostsBatchSchema } from "@brandtopost/contracts";
 import {
   findGlobalCachedCreatorVoice,
   getOrCreateOnboardingState,
@@ -148,5 +149,50 @@ describe("@brandtopost/core onboarding catalog & workflows", () => {
     const all180 = getAllIcpLibraryCreators();
     expect(all180).toHaveLength(180);
     expect(getIcpCreatorsForRole("custom")).toHaveLength(180);
+  });
+
+  it("validates StarterPostsBatchSchema for both minimal legacy payloads and rich optional visual art direction", () => {
+    const legacy = StarterPostsBatchSchema.parse({
+      quotePost: {
+        lines: ["Line one.", "Line two."],
+        quoteHeadline: "Ship what actually retains customers.",
+      },
+      comparisonPost: {
+        lines: ["Before vs after.", "Real change."],
+        compLeftTitle: "Old Habit",
+        compLeftStat: "Guesswork",
+        compRightTitle: "New Habit",
+        compRightStat: "Direct signal",
+      },
+      carouselPost: {
+        lines: ["Five things we changed this quarter."],
+        slides: ["Slide 1", "Slide 2", "Slide 3", "Slide 4", "Slide 5"],
+      },
+    });
+    expect(legacy.carouselPost.slides).toHaveLength(5);
+
+    const rich = StarterPostsBatchSchema.parse({
+      ...legacy,
+      quotePost: {
+        ...legacy.quotePost,
+        eyebrow: "Retention",
+        supportingText: "Keep onboarding under 3 minutes.",
+        cleanPlatePrompt: "Warm studio desk in natural morning daylight",
+      },
+      comparisonPost: {
+        ...legacy.comparisonPost,
+        eyebrow: "Shift",
+        visualHeadline: "Fewer steps, faster activation",
+        supportingText: "12 steps to 3 steps",
+        cleanPlatePrompt: "Minimal linen notebook on dark oak table",
+      },
+      carouselPost: {
+        ...legacy.carouselPost,
+        eyebrow: "Playbook",
+        coverPlatePrompt: "Stacked index cards on warm travertine tray",
+      },
+    });
+    expect(rich.quotePost.eyebrow).toBe("Retention");
+    expect(rich.carouselPost.coverPlatePrompt).toContain("index cards");
   });
 });

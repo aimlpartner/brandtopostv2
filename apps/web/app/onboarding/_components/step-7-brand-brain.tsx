@@ -10,6 +10,7 @@ import {
 } from "@brandtopost/core/catalog";
 import type { OnboardingWorkspaceState } from "@brandtopost/db";
 import { useEffect, useMemo, useState, useTransition } from "react";
+import { CircularProgressSpinner } from "@/app/_components/progress-spinner";
 
 type ExpandedRow = "tone" | "brand" | "story" | null;
 
@@ -63,6 +64,7 @@ export interface Step7BrandBrainProps {
   }) => Promise<void>;
   onCloneCreatorUrl: (linkedinUrl: string) => Promise<void>;
   onBack: () => void;
+  generateProgress?: { active: boolean; percent: number; label: string };
   onGenerateStarterPosts: () => Promise<void>;
 }
 
@@ -72,6 +74,7 @@ export function Step7BrandBrain({
   onPatchSynthesis,
   onCloneCreatorUrl,
   onBack,
+  generateProgress,
   onGenerateStarterPosts,
 }: Step7BrandBrainProps) {
   const cfg = ICP_CATALOG[state.icpRole];
@@ -79,18 +82,21 @@ export function Step7BrandBrain({
     state.icpRole === "custom"
       ? state.customRoleLabel || "Independent Creator"
       : cfg.label;
-  const domain = cleanDomainFromUrl(state.websiteUrl, cfg.sitePlaceholder);
+  const domain = state.hasCompanyBrand
+    ? cleanDomainFromUrl(state.websiteUrl, isLiveMode ? "" : cfg.sitePlaceholder)
+    : "";
   const strippedHost = domain.replace(
     /^(?:www|uat|staging|stage|dev|app|beta)\./i,
     ""
   );
-  const derivedBrandName =
-    state.brandName?.trim() ||
-    (strippedHost
-      ? (strippedHost.split(".")[0] ?? "Brand").replace(/^./, (c) =>
-          c.toUpperCase()
-        )
-      : "Brand");
+  const derivedBrandName = state.hasCompanyBrand
+    ? state.brandName?.trim() ||
+      (strippedHost
+        ? (strippedHost.split(".")[0] ?? "Brand").replace(/^./, (c) =>
+            c.toUpperCase()
+          )
+        : "Brand")
+    : "";
 
   const defaultRoleVibe = `${displayRole} · ${
     state.selectedVibes.length > 0
@@ -891,17 +897,32 @@ export function Step7BrandBrain({
 
         <button
           type="button"
-          disabled={isGenerating}
+          disabled={isGenerating || Boolean(generateProgress?.active)}
           onClick={() => startGenerate(onGenerateStarterPosts)}
-          className="w-full sm:w-auto px-7 py-3 bg-ink hover:bg-cobalt disabled:opacity-60 text-paper text-sm font-medium rounded-xl transition-colors shadow-xs cursor-pointer"
+          className="w-full sm:w-auto px-7 py-3 bg-ink hover:bg-cobalt disabled:opacity-75 text-paper text-sm font-medium rounded-xl transition-colors shadow-xs cursor-pointer inline-flex items-center justify-center gap-2.5"
         >
-          {isGenerating
-            ? "Generating 3 Posts + Visuals…"
-            : activeVoiceSelection
-              ? activeVoiceSelection.isCustomCloned
-                ? `Generate 3 Posts in ${activeVoiceSelection.name}’s Style →`
-                : `Generate 3 Posts in ${activeVoiceSelection.name} Mode →`
-              : "Generate My First 3 Posts + Visuals →"}
+          {generateProgress?.active ? (
+            <>
+              <CircularProgressSpinner
+                percent={generateProgress.percent}
+                size="xs"
+                tone="light"
+              />
+              <span>
+                {generateProgress.label || "Generating 3 Posts + Visuals…"}
+              </span>
+            </>
+          ) : isGenerating ? (
+            "Generating 3 Posts + Visuals…"
+          ) : activeVoiceSelection ? (
+            activeVoiceSelection.isCustomCloned ? (
+              `Generate 3 Posts in ${activeVoiceSelection.name}’s Style →`
+            ) : (
+              `Generate 3 Posts in ${activeVoiceSelection.name} Mode →`
+            )
+          ) : (
+            "Generate My First 3 Posts + Visuals →"
+          )}
         </button>
       </div>
     </section>

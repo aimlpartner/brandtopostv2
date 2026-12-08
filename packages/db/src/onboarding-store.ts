@@ -3,10 +3,11 @@ import type {
   IcpRole,
   PostStatus,
   VisualFormat,
+  VisualSpec,
   VisualStatus,
   VoiceProfileV6,
 } from "@brandtopost/contracts";
-import { scheduleWorkspacePostgresSync } from "./postgres-sync";
+import { isLivePostgresMode, scheduleWorkspacePostgresSync } from "./postgres-sync";
 
 export type ScanRunStatus = "idle" | "running" | "ready" | "skipped" | "failed";
 
@@ -51,6 +52,10 @@ export interface StarterPostCardRecord {
   lines: string[];
   bodyText: string;
   version: number;
+  visualSpec?: VisualSpec | null;
+  finalAssetR2Key?: string | null;
+  cleanPlateR2Key?: string | null;
+  qcScore?: number | null;
   visualCard:
     | {
         kind: "quote_card";
@@ -137,6 +142,7 @@ export function getOrCreateOnboardingState(input: {
     return structuredClone(existing);
   }
 
+  const live = isLivePostgresMode();
   const initial: OnboardingWorkspaceState = {
     workspaceId: input.workspaceId,
     ownerUserId: input.ownerUserId,
@@ -146,10 +152,10 @@ export function getOrCreateOnboardingState(input: {
     icpRole: "founder",
     customRoleLabel: "",
     hasCompanyBrand: true,
-    websiteUrl: "https://brandtopost.com",
+    websiteUrl: live ? "" : "https://brandtopost.com",
     primaryHex: "#134E8E",
     extractedOfferSummary: "",
-    crawledPagesCount: 9,
+    crawledPagesCount: live ? 0 : 9,
     selectedGoals: [
       "Signups & users for my product",
       "Inbound customers in my DMs",
@@ -167,7 +173,7 @@ export function getOrCreateOnboardingState(input: {
     visualTheme: "Bold Brand Color",
     selectedVoiceId: "own",
     linkedinAccount: null,
-    analyzedPostsCount: 34,
+    analyzedPostsCount: live ? 0 : 34,
     linkedinScanStatus: "idle",
     siteCrawlStatus: "idle",
     starterPostsStatus: "idle",

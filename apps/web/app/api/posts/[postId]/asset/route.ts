@@ -1,4 +1,7 @@
-import { getOrCreateWorkspacePosts } from "@brandtopost/db";
+import {
+  getExistingOnboardingState,
+  getOrCreateWorkspacePosts,
+} from "@brandtopost/db";
 import { getProviders } from "@brandtopost/providers";
 import type { NextRequest } from "next/server";
 import { getCurrentSessionUser } from "@/lib/session";
@@ -49,14 +52,24 @@ export async function GET(
   const post = getOrCreateWorkspacePosts(user.workspaceId).find(
     (p) => p.id === postId
   );
-  if (!post) {
+  const starterCard = post
+    ? undefined
+    : getExistingOnboardingState(user.workspaceId)?.starterPosts.find(
+        (p) => p.id === postId
+      );
+
+  if (!post && !starterCard) {
     return new Response("Not found", { status: 404 });
   }
 
-  const key =
-    kind === "plate"
+  const key = post
+    ? kind === "plate"
       ? post.visualSpec?.slides?.[0]?.cleanPlateR2Key
-      : post.finalAssetR2Key;
+      : post.finalAssetR2Key
+    : kind === "plate"
+      ? (starterCard?.cleanPlateR2Key ??
+        starterCard?.visualSpec?.slides?.[0]?.cleanPlateR2Key)
+      : starterCard?.finalAssetR2Key;
 
   const expectedPrefix = `workspaces/${user.workspaceId}/`;
   if (
@@ -96,8 +109,13 @@ export async function GET(
       ? "application/pdf"
       : detectedImg ?? upstream.headers.get("content-type") ?? "image/png";
 
+    const rawSlugSource =
+      post?.topic ??
+      starterCard?.lines[0] ??
+      starterCard?.tag ??
+      "brandtopost-visual";
     const safeSlug =
-      post.topic
+      rawSlugSource
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-|-$/g, "")

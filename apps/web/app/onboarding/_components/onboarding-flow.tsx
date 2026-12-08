@@ -11,7 +11,12 @@ import type {
   OnboardingWorkspaceState,
   StarterPostCardRecord,
 } from "@brandtopost/db";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  CircularProgressSpinner,
+  consumeNdjsonStream,
+  useSmoothServerProgress,
+} from "@/app/_components/progress-spinner";
 import {
   cloneCreatorStyleAction,
   completeOnboardingAction,
@@ -49,6 +54,65 @@ export function OnboardingFlow({
   const [state, setState] = useState<OnboardingWorkspaceState>(initialState);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [tickerPct, setTickerPct] = useState<number>(30);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const starterProgress = useSmoothServerProgress();
+  const generatingStarterRef = useRef(false);
+
+  async function handleLogout() {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Redirect to login even if request fails
+    }
+    window.location.assign("/login?logged_out=1");
+  }
+
+  async function streamGenerateStarterPosts(isRegen = false) {
+    if (generatingStarterRef.current) return;
+    generatingStarterRef.current = true;
+    starterProgress.start(
+      isRegen
+        ? "Regenerating 3 personalized posts & visuals…"
+        : "Writing 3 personalized posts & editorial visuals…"
+    );
+    try {
+      if (!isLiveMode) {
+        const updated = await finalizeBrainAndGenerateStarterAction();
+        await starterProgress.finish("Starter posts ready");
+        setState(updated);
+        if (isRegen) {
+          showToast("✓ Generated fresh starter posts");
+        }
+        return;
+      }
+
+      const res = await fetch("/api/onboarding/starter-posts", {
+        method: "POST",
+      });
+      const result = await consumeNdjsonStream<{
+        type: "done";
+        state: OnboardingWorkspaceState;
+      }>(res, (evt) => {
+        starterProgress.pushServerEvent(evt);
+      });
+      await starterProgress.finish("Starter posts ready");
+      setState(result.state);
+      if (isRegen) {
+        showToast("✓ Generated fresh starter posts & visuals");
+      }
+    } catch (err) {
+      starterProgress.reset();
+      showToast(
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message.slice(0, 180)
+          : "Could not generate starter posts — please try again."
+      );
+    } finally {
+      generatingStarterRef.current = false;
+    }
+  }
 
   const cfg = ICP_CATALOG[state.icpRole];
   const displayRole =
@@ -323,12 +387,26 @@ export function OnboardingFlow({
               </span>
             ) : null}
 
+            {state.onboardingStep < 8 ? (
+              <button
+                type="button"
+                onClick={() => void goToStep(8)}
+                className="text-xs text-muted hover:text-ink transition-colors cursor-pointer"
+              >
+                Skip
+              </button>
+            ) : null}
+            <span className="h-3.5 w-px bg-rule/80" aria-hidden="true" />
             <button
               type="button"
-              onClick={() => void goToStep(8)}
-              className="text-xs text-muted hover:text-ink transition-colors cursor-pointer"
+              disabled={isLoggingOut}
+              onClick={() => void handleLogout()}
+              className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink transition-colors cursor-pointer disabled:opacity-60"
             >
-              Skip
+              {isLoggingOut ? (
+                <CircularProgressSpinner percent={72} size="xs" tone="dark" />
+              ) : null}
+              <span>{isLoggingOut ? "Signing out…" : "Log out"}</span>
             </button>
           </div>
         </div>
@@ -490,10 +568,8 @@ export function OnboardingFlow({
                 }
               }}
               onBack={() => void goToStep(6)}
-              onGenerateStarterPosts={async () => {
-                const updated = await finalizeBrainAndGenerateStarterAction();
-                setState(updated);
-              }}
+              generateProgress={starterProgress.progress}
+              onGenerateStarterPosts={() => streamGenerateStarterPosts(false)}
             />
           ) : null}
 
@@ -509,12 +585,11 @@ export function OnboardingFlow({
               brandName={state.brandName}
               logoUrl={state.logoUrl}
               displayFont={state.displayFont}
+              isLiveMode={isLiveMode}
+              hasCompanyBrand={state.hasCompanyBrand}
+              generateProgress={starterProgress.progress}
               onChangeVoice={() => void goToStep(7)}
-              onRegenerate={async () => {
-                const updated = await finalizeBrainAndGenerateStarterAction();
-                setState(updated);
-                showToast("✓ Generated fresh starter posts");
-              }}
+              onRegenerate={() => streamGenerateStarterPosts(true)}
               onRetryVisual={async (postId) => {
                 const updated = await retryStarterVisualAction({ postId });
                 setState(updated);
