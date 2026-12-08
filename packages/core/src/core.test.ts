@@ -4,6 +4,7 @@ import {
 } from "@brandtopost/db";
 import { describe, expect, it } from "vitest";
 import {
+  buildGroundedFallbackIdeas,
   detectSpokenOptOut,
   evaluateUsCallDispatchPolicy,
   OptimisticLockError,
@@ -240,5 +241,90 @@ describe("@brandtopost/core state machines & TCPA policies", () => {
       expect(events[i]!.percent).toBeGreaterThanOrEqual(events[i - 1]!.percent);
     }
     expect(events.at(-1)!.percent).toBeGreaterThanOrEqual(96);
+  });
+
+  it("rotates brand-grounded fallback ideas for newly added company brands without duplicates", () => {
+    const workspaceId = "00000000-0000-4000-a000-000000000090";
+    const core = getOrCreateWorkspaceCoreState({
+      workspaceId,
+      ownerUserId: "user_90",
+      fullName: "Design Business",
+    });
+    const updated = updateWorkspaceCoreState(workspaceId, (draft) => {
+      draft.brand.companyBrandEnabled = true;
+      draft.brand.brandName = "MINIM";
+      draft.brand.categoryOneLiner =
+        "Creative video production bureau providing end-to-end commercial films";
+    });
+
+    const batch1 = buildGroundedFallbackIdeas({
+      core: updated ?? core,
+      voiceName: "My own voice",
+      brandBlend: true,
+    });
+    expect(batch1).toHaveLength(4);
+    expect(batch1.some((i) => i.label.includes("MINIM") || i.topic.includes("MINIM"))).toBe(true);
+
+    const batch2 = buildGroundedFallbackIdeas({
+      core: updated ?? core,
+      voiceName: "My own voice",
+      brandBlend: true,
+      excludeLabels: batch1.map((i) => i.label),
+    });
+    expect(batch2).toHaveLength(4);
+    const batch1Set = new Set(batch1.map((i) => i.label));
+    expect(batch2.every((i) => !batch1Set.has(i.label))).toBe(true);
+  });
+
+  it("locks exact brand palette and fonts when Mention Brand is active while giving personal posts creative freedom", async () => {
+    const workspaceId = "00000000-0000-4000-a000-000000000091";
+    getOrCreateWorkspaceCoreState({
+      workspaceId,
+      ownerUserId: "user_91",
+      fullName: "Design Business",
+    });
+    updateWorkspaceCoreState(workspaceId, (draft) => {
+      draft.brand.companyBrandEnabled = true;
+      draft.brand.brandName = "MINIM";
+      draft.brand.primaryHex = "#D94E28";
+      draft.brand.secondaryHex = "#1E3A34";
+      draft.brand.paperHex = "#F6F1E7";
+      draft.brand.inkHex = "#161412";
+      draft.brand.extractedDisplayFont = "Syne";
+      draft.brand.extractedBodyFont = "DM Sans";
+      draft.brand.logoDataUrl = "data:image/png;base64,iVBORw0KGgo=";
+    });
+
+    const brandedPost = await runPostGenerateWorkflow({
+      workspaceId,
+      postType: "story",
+      topic: "How we scope architectural lighting on location",
+      brandBlend: true,
+      requestedVisualFormat: "single",
+    });
+
+    expect(brandedPost.visualStatus).toBe("ready");
+    expect(brandedPost.visualSpec?.bespokeHtmlComposed).toBe(true);
+    expect(brandedPost.visualSpec?.compositionSummary).toBeTruthy();
+    expect(brandedPost.visualSpec?.palette.accentHex).toBe("#D94E28");
+    expect(brandedPost.visualSpec?.palette.secondaryHex).toBe("#1E3A34");
+    expect(brandedPost.visualSpec?.palette.paperHex).toBe("#F6F1E7");
+    expect(brandedPost.visualSpec?.palette.inkHex).toBe("#161412");
+    expect(brandedPost.visualSpec?.fonts.displayFont).toBe("Syne");
+    expect(brandedPost.visualSpec?.fonts.bodyFont).toBe("DM Sans");
+
+    const personalPost = await runPostGenerateWorkflow({
+      workspaceId,
+      postType: "contrarian",
+      topic: "Why independent directors turn down bloated retainers",
+      brandBlend: false,
+      requestedVisualFormat: "single",
+    });
+
+    expect(personalPost.visualStatus).toBe("ready");
+    expect(personalPost.visualSpec?.bespokeHtmlComposed).toBe(true);
+    expect(personalPost.visualSpec?.brandBlendUsed).toBe(false);
+    expect(personalPost.visualSpec?.palette.accentHex).not.toBe("#D94E28");
+    expect(personalPost.visualSpec?.fonts.displayFont).not.toBe("Syne");
   });
 });

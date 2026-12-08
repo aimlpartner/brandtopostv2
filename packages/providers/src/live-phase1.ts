@@ -9,6 +9,12 @@ import {
   type PublishPostCmd,
 } from "@brandtopost/contracts";
 import { classifyHttpStatus, ProviderError, withTimeoutAndRetry } from "./errors";
+import {
+  extractCssAndDomBrandSignals,
+  fetchExternalStylesheetsForHtml,
+  type CssColorToken,
+  type ScreenshotPaletteEntry,
+} from "./brand-extract";
 import type {
   BrowserRunPort,
   LinkedInScraperPort,
@@ -503,19 +509,6 @@ function extractMetaContent(html: string, names: string[]): string | undefined {
   return undefined;
 }
 
-function extractGoogleFontFamilies(href: string): string[] {
-  const decoded = href.replace(/&amp;/gi, "&");
-  try {
-    const parsed = new URL(decoded, "https://fonts.googleapis.com");
-    const families = parsed.searchParams.getAll("family");
-    return families
-      .map((raw) => raw.split(":")[0]?.replace(/\+/g, " ").trim() ?? "")
-      .filter((name) => name.length > 0 && name.length < 60);
-  } catch {
-    return [];
-  }
-}
-
 function extractHtmlDomSummary(html: string, pageUrl: string): {
   title: string;
   description?: string;
@@ -547,43 +540,11 @@ function extractHtmlDomSummary(html: string, pageUrl: string): {
     "twitter:description",
   ]);
 
-  const fontSet = new Set<string>();
-  const fontLinks =
-    html.match(/<link\b[^>]*fonts\.googleapis\.com[^>]*>/gi) ?? [];
-  for (const tag of fontLinks) {
-    const hrefMatch = tag.match(/\bhref\s*=\s*["']([^"']+)["']/i);
-    if (!hrefMatch?.[1]) continue;
-    for (const fam of extractGoogleFontFamilies(hrefMatch[1])) {
-      fontSet.add(fam);
-    }
-  }
-  const fontFaceMatches =
-    html.matchAll(/@font-face\s*\{[^}]*font-family\s*:\s*["']?([^;"'\n}]+)/gi) ?? [];
-  for (const m of fontFaceMatches) {
-    const fam = m[1]?.trim();
-    if (fam && fam.length < 60) {
-      fontSet.add(fam);
-    }
-  }
-  const detectedFonts = Array.from(fontSet).slice(0, 6);
-
-  const themeColor = extractMetaContent(html, ["theme-color"]);
-  const hexSet = new Set<string>();
-  if (themeColor && /^#[0-9a-f]{6}$/i.test(themeColor)) {
-    hexSet.add(themeColor.toUpperCase());
-  }
-  const inlineHexMatches = html.match(/#[0-9a-f]{6}\b/gi) ?? [];
-  for (const hex of inlineHexMatches) {
-    const up = hex.toUpperCase();
-    if (up !== "#FFFFFF" && up !== "#000000") {
-      hexSet.add(up);
-      if (hexSet.size >= 8) break;
-    }
-  }
-  const detectedHexColors =
-    hexSet.size > 0
-      ? Array.from(hexSet)
-      : ["#134E8E", "#F7F6F2", "#121210"];
+  const basicSignals = extractCssAndDomBrandSignals({
+    html,
+    pageUrl,
+    externalStylesheets: [],
+  });
 
   const logoCandidates: Array<{
     url: string;
@@ -704,9 +665,55 @@ function extractHtmlDomSummary(html: string, pageUrl: string): {
     title,
     description,
     readableText: readableParts.join("\n\n").slice(0, 6000),
-    detectedFonts,
-    detectedHexColors,
+    detectedFonts: basicSignals.detectedFonts,
+    detectedHexColors: basicSignals.detectedHexColors,
     logoCandidates,
+  };
+}
+
+async function enrichHtmlDomSummaryWithCssAndPixels(
+  html: string,
+  pageUrl: string,
+  screenshotPng?: Buffer
+): Promise<{
+  title: string;
+  description?: string;
+  readableText: string;
+  detectedFonts: string[];
+  displayFontCandidates: string[];
+  bodyFontCandidates: string[];
+  fontStylesheetUrls: string[];
+  fontFaceCss: string;
+  cssColorTokens: CssColorToken[];
+  screenshotPalette: ScreenshotPaletteEntry[];
+  detectedHexColors: string[];
+  logoCandidates: Array<{
+    url: string;
+    format: "svg" | "png" | "webp" | "unknown";
+    altText?: string;
+  }>;
+}> {
+  const base = extractHtmlDomSummary(html, pageUrl);
+  const externalStylesheets = await fetchExternalStylesheetsForHtml(html, pageUrl);
+  const rich = extractCssAndDomBrandSignals({
+    html,
+    pageUrl,
+    externalStylesheets,
+    screenshotPng,
+  });
+  return {
+    title: base.title,
+    description: base.description,
+    readableText: base.readableText,
+    detectedFonts: rich.detectedFonts,
+    displayFontCandidates: rich.displayFontCandidates,
+    bodyFontCandidates: rich.bodyFontCandidates,
+    fontStylesheetUrls: rich.fontStylesheetUrls,
+    fontFaceCss: rich.fontFaceCss,
+    cssColorTokens: rich.cssColorTokens,
+    screenshotPalette: rich.screenshotPalette,
+    detectedHexColors: rich.detectedHexColors,
+    logoCandidates: base.logoCandidates,
   };
 }
 
@@ -715,6 +722,12 @@ async function fetchDirectHtmlSummary(url: string): Promise<{
   description?: string;
   readableText: string;
   detectedFonts: string[];
+  displayFontCandidates: string[];
+  bodyFontCandidates: string[];
+  fontStylesheetUrls: string[];
+  fontFaceCss: string;
+  cssColorTokens: CssColorToken[];
+  screenshotPalette: ScreenshotPaletteEntry[];
   detectedHexColors: string[];
   logoCandidates: Array<{
     url: string;
@@ -733,7 +746,7 @@ async function fetchDirectHtmlSummary(url: string): Promise<{
     if (!res.ok) return null;
     const html = await res.text();
     if (!html || html.length < 40) return null;
-    return extractHtmlDomSummary(html, url);
+    return await enrichHtmlDomSummaryWithCssAndPixels(html, url);
   } catch {
     return null;
   }
@@ -864,8 +877,14 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
         title: directSummary?.title ?? body.data?.metadata?.title ?? url,
         description: directSummary?.description ?? body.data?.metadata?.description,
         detectedFonts: directSummary?.detectedFonts ?? [],
-        detectedHexColors: directSummary?.detectedHexColors ?? ["#134E8E", "#F7F6F2", "#121210"],
+        detectedHexColors: directSummary?.detectedHexColors ?? [],
         logoCandidates: directSummary?.logoCandidates ?? [],
+        displayFontCandidates: directSummary?.displayFontCandidates ?? [],
+        bodyFontCandidates: directSummary?.bodyFontCandidates ?? [],
+        fontStylesheetUrls: directSummary?.fontStylesheetUrls ?? [],
+        fontFaceCss: directSummary?.fontFaceCss ?? "",
+        cssColorTokens: directSummary?.cssColorTokens ?? [],
+        screenshotPalette: directSummary?.screenshotPalette ?? [],
       },
     };
   }
@@ -901,7 +920,11 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
             screenshotB64.length > 0
               ? Buffer.from(screenshotB64, "base64")
               : emptyPng;
-          const summary = extractHtmlDomSummary(html, url);
+          const summary = await enrichHtmlDomSummaryWithCssAndPixels(
+            html,
+            url,
+            screenshotPng
+          );
 
           return {
             pages: [{ url, markdown: summary.readableText }].slice(0, maxPages),
@@ -912,6 +935,12 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
               detectedFonts: summary.detectedFonts,
               detectedHexColors: summary.detectedHexColors,
               logoCandidates: summary.logoCandidates,
+              displayFontCandidates: summary.displayFontCandidates,
+              bodyFontCandidates: summary.bodyFontCandidates,
+              fontStylesheetUrls: summary.fontStylesheetUrls,
+              fontFaceCss: summary.fontFaceCss,
+              cssColorTokens: summary.cssColorTokens,
+              screenshotPalette: summary.screenshotPalette,
             },
           };
         }
@@ -943,9 +972,14 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
             title: directSummary?.title ?? titleFromMd ?? new URL(url).hostname,
             description: directSummary?.description ?? descFromMd,
             detectedFonts: directSummary?.detectedFonts ?? [],
-            detectedHexColors:
-              directSummary?.detectedHexColors ?? ["#134E8E", "#F7F6F2", "#121210"],
+            detectedHexColors: directSummary?.detectedHexColors ?? [],
             logoCandidates: directSummary?.logoCandidates ?? [],
+            displayFontCandidates: directSummary?.displayFontCandidates ?? [],
+            bodyFontCandidates: directSummary?.bodyFontCandidates ?? [],
+            fontStylesheetUrls: directSummary?.fontStylesheetUrls ?? [],
+            fontFaceCss: directSummary?.fontFaceCss ?? "",
+            cssColorTokens: directSummary?.cssColorTokens ?? [],
+            screenshotPalette: directSummary?.screenshotPalette ?? [],
           },
         };
       },

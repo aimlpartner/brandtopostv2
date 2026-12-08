@@ -25,12 +25,14 @@ import { createLogger, getCorrelationId } from "@brandtopost/observability";
 import {
   broadcastWorkspaceRealtimeEvent,
   getProviders,
+  isSafePublicHttpUrl,
 } from "@brandtopost/providers";
 import {
   applyVisualQcFixAction,
   cleanInternalEyebrow,
   compileVisualSpecToHtml,
   computeHexLuminance,
+  sanitizeAndWrapBespokeVisualHtml,
   solveContinuousSlidePlacement,
 } from "@brandtopost/render";
 import { evaluateVisualQuotaForWorkspace } from "../billing/workflows";
@@ -72,20 +74,84 @@ function detectImageMimeType(
   return "image/png";
 }
 
+async function resolveInlineLogoDataUrl(
+  rawUrl: string | null | undefined
+): Promise<string | null> {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) return null;
+  if (/^data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^data:image\/svg\+xml;/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (!isSafePublicHttpUrl(trimmed)) {
+    return null;
+  }
+  try {
+    const res = await fetch(trimmed, {
+      headers: { Accept: "image/svg+xml,image/png,image/webp,image/*;q=0.8" },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+    const rawCt = (res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.byteLength < 16 || buf.byteLength > 2 * 1024 * 1024) {
+      return null;
+    }
+    const isSvg =
+      rawCt.includes("svg") ||
+      /\.svg(\?|$)/i.test(trimmed) ||
+      buf.subarray(0, 200).toString("utf-8").toLowerCase().includes("<svg");
+    const mime = isSvg
+      ? "image/svg+xml"
+      : rawCt.startsWith("image/")
+        ? rawCt
+        : detectImageMimeType(buf);
+    return `data:${mime};base64,${buf.toString("base64")}`;
+  } catch {
+    return null;
+  }
+}
+
+async function renderWithRateLimitRetry<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/429|rate[_ ]limit/i.test(msg)) {
+      throw err;
+    }
+    await new Promise((r) => setTimeout(r, 4000));
+    return fn();
+  }
+}
+
 function buildDomainEditorialPlatePrompt(input: {
   topic: string;
   brandName?: string;
   brandOneLiner?: string;
+  authorHeadline?: string;
   customArtDirection?: string;
+  artMedium?: string;
+  brandPaletteHint?: string;
 }): string {
   const custom = input.customArtDirection?.trim();
+  const paletteSuffix = input.brandPaletteHint
+    ? ` Harmonize color accents and surfaces subtly with ${input.brandPaletteHint}.`
+    : "";
   if (custom) {
-    return `${custom}. Editorial still-life composition inspired by "${input.topic.slice(0, 120)}". Calm negative space in the upper or lower third, tactile studio materials, warm daylight shadows.`;
+    return `${custom}. Visual metaphor inspired by "${input.topic.slice(0, 120)}".${paletteSuffix} Calm composition with generous breathing space.`;
   }
   const domainHint = input.brandOneLiner?.trim()
     ? `${input.brandName || "Brand"} domain context: ${input.brandOneLiner.slice(0, 110)}.`
-    : "";
-  return `Tactile minimalist editorial still-life photograph capturing the metaphor of "${input.topic.slice(0, 120)}". ${domainHint} Natural morning sunlight across warm travertine, matte paper, or brushed anodized metal props with generous calm negative space in the upper third for clean serif typography.`;
+    : input.authorHeadline?.trim()
+      ? `Domain context: ${input.authorHeadline.slice(0, 100)}.`
+      : "";
+  const medium =
+    input.artMedium?.trim() ||
+    "Original domain-grounded editorial art direction, natural lighting, calm composition with negative space";
+  return `${medium}. Visual concept interpreting "${input.topic.slice(0, 120)}". ${domainHint}${paletteSuffix}`;
 }
 
 function describeVisualConcept(
@@ -97,19 +163,26 @@ function describeVisualConcept(
     return `Custom direction · ${customArtDirection.trim().slice(0, 38)}`;
   }
   if (format === "pdf_deck") {
-    return `${spec.slides.length}-Slide Vector LinkedIn PDF Deck`;
+    return spec.artMedium
+      ? `${spec.slides.length}-Slide PDF · ${spec.artMedium.slice(0, 34)}`
+      : `${spec.slides.length}-Slide Vector LinkedIn PDF Deck`;
   }
-  const firstMode = spec.slides[0]?.layoutMode;
-  if (firstMode === "bottom_paper_band") {
-    return "Editorial Bottom Paper Band · Still-Life";
+  if (spec.artMedium?.trim()) {
+    return spec.artMedium.trim().slice(0, 56);
   }
-  if (spec.visualFamily === "vector_svg_data" || firstMode === "svg_data") {
-    return "Programmatic Vector SVG Metric Chart";
+  if (spec.compositionSummary?.trim()) {
+    return spec.compositionSummary.trim().slice(0, 56);
+  }
+  if (spec.visualFamily === "vector_svg_data") {
+    return "Bespoke Vector Diagram";
   }
   if (spec.visualFamily === "ink_sketch") {
-    return "Minimalist Editorial Ink Sketch Plate";
+    return "Original Editorial Illustration";
   }
-  return "AI Art-Directed Editorial 4:5 Plate";
+  if (spec.visualFamily === "matte_text_plate") {
+    return "Bespoke Typographic Composition";
+  }
+  return "Original Bespoke Editorial Visual";
 }
 
 export async function runVisualGenerateWorkflow(input: {
@@ -235,8 +308,46 @@ export async function runVisualGenerateWorkflow(input: {
       40,
       50,
       "planning_visual",
-      "Planning editorial visual art direction…"
+      "Planning unique editorial visual direction…"
     );
+
+    const recentPeers = posts
+      .filter((p) => p.id !== input.postId && p.visualStatus === "ready")
+      .slice(0, 8);
+    const avoidRecentVisuals: Array<{
+      medium?: string;
+      composition?: string;
+      subject?: string;
+    }> = [];
+    if (existing.visualSpec) {
+      avoidRecentVisuals.push({
+        medium: existing.visualSpec.artMedium,
+        composition: existing.visualSpec.compositionSummary,
+        subject:
+          existing.visualSpec.slides[0]?.cleanPlatePrompt?.slice(0, 90) ||
+          existing.visualSpec.slides[0]?.headline,
+      });
+    }
+    for (const peer of recentPeers) {
+      avoidRecentVisuals.push({
+        medium: peer.visualSpec?.artMedium,
+        composition: peer.visualSpec?.compositionSummary,
+        subject:
+          peer.visualSpec?.slides[0]?.cleanPlatePrompt?.slice(0, 90) ||
+          peer.visualSpec?.slides[0]?.headline ||
+          peer.topic.slice(0, 80),
+      });
+    }
+
+    const recentTopTwoHadNoPlate =
+      recentPeers.length >= 2 &&
+      recentPeers.slice(0, 2).every((p) => p.visualSpec?.needsAiPlate === false);
+
+    const specVer = Math.max(1, existing.version + 1);
+    const entropyNonce =
+      providers.mode === "live" ? randomUUID().slice(0, 8) : `v${specVer}`;
+    const effectiveBrandBlend =
+      existing.brandBlendUsed && core.brand.companyBrandEnabled;
 
     const planned = await planAutonomousVisualSpec({
       gateway: providers.llmGateway,
@@ -247,10 +358,22 @@ export async function runVisualGenerateWorkflow(input: {
       requestedFormat: input.requestedFormat,
       customArtDirection:
         input.customArtDirection ?? existing.customArtDirection,
-      brandBlend: existing.brandBlendUsed && core.brand.companyBrandEnabled,
+      brandBlend: effectiveBrandBlend,
       brandPrimaryHex: core.brand.primaryHex,
+      brandSecondaryHex: core.brand.secondaryHex ?? core.brand.primaryHex,
+      brandPaperHex: core.brand.paperHex ?? "#F7F6F2",
+      brandInkHex: core.brand.inkHex ?? "#121210",
+      brandPaletteHexes: core.brand.paletteHexes,
+      brandDisplayFont: core.brand.extractedDisplayFont,
+      brandBodyFont: core.brand.extractedBodyFont,
       brandName: core.brand.brandName,
+      brandOneLiner: core.brand.categoryOneLiner,
       authorSignature: core.brain.displayName,
+      authorHeadline: core.brain.headline,
+      postType: existing.postType,
+      avoidRecentVisuals,
+      preferAiPlate: recentTopTwoHadNoPlate,
+      entropyNonce,
     });
 
     if (planned.resolvedFormat === "none" || !planned.spec) {
@@ -274,68 +397,50 @@ export async function runVisualGenerateWorkflow(input: {
       })),
     };
     const plateDataUrlsBySlide: Record<number, string> = {};
-    const specVer = Math.max(1, existing.version + 1);
+    let platePngBuffer: Buffer | undefined;
 
     const explicitNoPhoto =
       /\b(text[- ]?only|quote\s*card|no\s*(photo|image)|typograph|bar\s*chart|line\s*chart|diagram|infographic\s*chart)\b/i.test(
         input.customArtDirection ?? existing.customArtDirection ?? ""
       );
 
-    if (resolvedFormat === "single" && !explicitNoPhoto && currentSpec.slides[0]) {
-      if (
-        currentSpec.visualFamily === "matte_text_plate" ||
-        currentSpec.visualFamily === "vector_svg_data"
-      ) {
-        currentSpec = {
-          ...currentSpec,
-          visualFamily: "editorial_still_life",
-        };
-      }
-      if (!currentSpec.slides[0]?.cleanPlatePrompt?.trim()) {
-        const domainPrompt = buildDomainEditorialPlatePrompt({
-          topic: existing.topic,
-          brandName: core.brand.brandName,
-          brandOneLiner: core.brand.categoryOneLiner,
-          customArtDirection:
-            input.customArtDirection ?? existing.customArtDirection,
-        });
-        currentSpec = {
-          ...currentSpec,
-          slides: currentSpec.slides.map((s, idx) =>
-            idx === 0 ? { ...s, cleanPlatePrompt: domainPrompt } : s
-          ),
-        };
-      }
-    }
-
-    // Stage 4 + 5: Generate clean text-free AI plate when needed & solve continuous placement.
-    // If plate gen or saliency fails/times out, cleanly fall back to matte_text_plate vector layout
-    // rather than losing the entire visual or breaching function timeouts.
-    const needsAiPlate =
-      (resolvedFormat === "single" && !explicitNoPhoto) ||
-      currentSpec.visualFamily === "editorial_still_life" ||
-      currentSpec.visualFamily === "ink_sketch";
+    const needsAiPlate = explicitNoPhoto
+      ? false
+      : currentSpec.needsAiPlate ??
+        (currentSpec.visualFamily === "editorial_still_life" ||
+          currentSpec.visualFamily === "ink_sketch");
 
     if (needsAiPlate && currentSpec.slides[0]) {
       try {
         const coverSlide = currentSpec.slides[0];
-        const platePrompt =
-          coverSlide.cleanPlatePrompt?.trim() ||
-          buildDomainEditorialPlatePrompt({
-            topic: existing.topic,
-            brandName: core.brand.brandName,
-            brandOneLiner: core.brand.categoryOneLiner,
-            customArtDirection:
-              input.customArtDirection ?? existing.customArtDirection,
-          });
+        const brandPaletteHint = effectiveBrandBlend
+          ? `primary ${currentSpec.palette.accentHex}, secondary ${
+              currentSpec.palette.secondaryHex ?? currentSpec.palette.accentHex
+            }, background paper ${currentSpec.palette.paperHex}`
+          : undefined;
+        const basePrompt = coverSlide.cleanPlatePrompt?.trim();
+        const platePrompt = basePrompt
+          ? brandPaletteHint
+            ? `${basePrompt}. Subtly harmonize atmosphere & material accents with ${brandPaletteHint}.`
+            : basePrompt
+          : buildDomainEditorialPlatePrompt({
+              topic: existing.topic,
+              brandName: core.brand.brandName,
+              brandOneLiner: core.brand.categoryOneLiner,
+              authorHeadline: core.brain.headline,
+              customArtDirection:
+                input.customArtDirection ?? existing.customArtDirection,
+              artMedium: currentSpec.artMedium,
+              brandPaletteHint,
+            });
 
         emit(
           30,
-          62,
+          58,
           52,
-          70,
+          68,
           "generating_plate",
-          "Generating AI art-directed 4:5 image plate…"
+          `Art-directing ${(currentSpec.artMedium || "bespoke artwork").toLowerCase()}…`
         );
 
         const plate = await providers.imagePlate.generateCleanPlate({
@@ -344,6 +449,7 @@ export async function runVisualGenerateWorkflow(input: {
           correlationId: getCorrelationId(),
         });
 
+        platePngBuffer = plate.pngBuffer;
         const plateMime = detectImageMimeType(plate.pngBuffer);
         const plateKey = R2_KEYS.postPlatePng(
           input.workspaceId,
@@ -360,92 +466,15 @@ export async function runVisualGenerateWorkflow(input: {
           "base64"
         )}`;
 
-        const wantsTextOverPhoto =
-          /\b(overlay|text\s+over|on\s+photo|full\s+bleed\s+text|magazine\s+cover)\b/i.test(
-            input.customArtDirection ?? existing.customArtDirection ?? ""
-          );
-        const needsSaliency =
-          wantsTextOverPhoto || currentSpec.visualFamily === "ink_sketch";
-
-        let guaranteedLayoutMode:
-          | "continuous_overlay"
-          | "bottom_paper_band"
-          | "matte_editorial"
-          | "svg_data" = "bottom_paper_band";
-        let guaranteedBox = {
-          origin_x: 0.065,
-          origin_y: 0.72,
-          width: 0.87,
-          height: 0.24,
-        };
-        let zoneLum = 245;
-        let guaranteedInk: "#121210" | "#FAF7F2" = "#121210";
-        let guaranteedLogoCorner:
-          | "top_left"
-          | "top_right"
-          | "bottom_left"
-          | "bottom_right" = "bottom_right";
-        let guaranteedLogoVariant: "monogram" | "dark_svg" | "light_svg" =
-          currentSpec.brandBlendUsed ? "dark_svg" : "monogram";
-
-        if (needsSaliency) {
-          emit(
-            64,
-            76,
-            72,
-            82,
-            "analyzing_saliency",
-            "Analyzing focal subject & contrast zone…"
-          );
-
-          const saliency = await providers.vision.analyzePlateSaliency(
-            plate.pngBuffer
-          );
-          zoneLum = saliency.free_space_luminance ?? 55;
-          const solved = solveContinuousSlidePlacement({
-            saliency,
-            measuredZoneLuminance: zoneLum,
-            brandBlendUsed: currentSpec.brandBlendUsed,
-          });
-
-          const safeInkOverlay =
-            currentSpec.visualFamily === "ink_sketch" &&
-            zoneLum >= 210 &&
-            solved.solvedBox.width >= 0.68 &&
-            (solved.solvedBox.origin_y <= 0.14 ||
-              solved.solvedBox.origin_y >= 0.62);
-
-          if (wantsTextOverPhoto || safeInkOverlay) {
-            guaranteedLayoutMode = solved.layoutMode;
-            guaranteedBox = solved.solvedBox;
-            guaranteedInk = solved.textInkHex;
-            guaranteedLogoCorner = solved.logoCorner;
-            guaranteedLogoVariant = solved.logoVariant;
-          }
-        } else {
-          emit(
-            64,
-            76,
-            72,
-            82,
-            "preparing_layout",
-            "Balancing editorial layout & typography…"
-          );
-        }
-
         currentSpec = {
           ...currentSpec,
+          needsAiPlate: true,
           slides: currentSpec.slides.map((s, idx) =>
             idx === 0
               ? {
                   ...s,
                   cleanPlateR2Key: plateKey,
-                  layoutMode: guaranteedLayoutMode,
-                  solvedBox: guaranteedBox,
-                  measuredLuminance: zoneLum,
-                  logoCorner: guaranteedLogoCorner,
-                  textInkHex: guaranteedInk,
-                  logoVariant: guaranteedLogoVariant,
+                  cleanPlatePrompt: platePrompt.slice(0, 580),
                 }
               : s
           ),
@@ -453,54 +482,197 @@ export async function runVisualGenerateWorkflow(input: {
       } catch (plateErr) {
         logger.warn(
           { plateErr, postId: input.postId },
-          "AI plate or saliency step failed; falling back cleanly to vector matte editorial layout"
+          "AI plate step failed; continuing cleanly with bespoke vector/typographic composition"
         );
+        platePngBuffer = undefined;
         currentSpec = {
           ...currentSpec,
+          needsAiPlate: false,
           visualFamily: "matte_text_plate",
-          slides: currentSpec.slides.map((s, idx) =>
-            idx === 0
-              ? {
-                  ...s,
-                  layoutMode: "matte_editorial",
-                  textInkHex: "#121210",
-                }
-              : s
-          ),
         };
       }
     }
 
-    // Stage 5 + 6: Render vector HTML -> PNG/PDF + Vision Art-Director QC Gate (>= 8/10, up to 2 attempts)
+    const inlinedBrandLogo = effectiveBrandBlend
+      ? await resolveInlineLogoDataUrl(core.brand.logoDataUrl)
+      : null;
+
+    const lockedPalette = {
+      primaryHex: currentSpec.palette.accentHex,
+      secondaryHex:
+        currentSpec.palette.secondaryHex ?? currentSpec.palette.accentHex,
+      paperHex: currentSpec.palette.paperHex,
+      inkHex: currentSpec.palette.inkHex,
+      ...(effectiveBrandBlend && core.brand.paletteHexes?.length
+        ? { extraHexes: core.brand.paletteHexes }
+        : {}),
+    };
+    const lockedFonts = {
+      displayFont: currentSpec.fonts.displayFont,
+      bodyFont: currentSpec.fonts.bodyFont,
+      ...(effectiveBrandBlend
+        ? {
+            extractedFontCssUrls: core.brand.extractedFontCssUrls,
+            extractedFontFaceCss: core.brand.extractedFontFaceCss,
+          }
+        : {}),
+    };
+
+    const avoidRecentCompositions = avoidRecentVisuals
+      .map((v) => v.composition)
+      .filter((c): c is string => Boolean(c))
+      .slice(0, 6);
+
+    emit(
+      58,
+      78,
+      70,
+      82,
+      "preparing_layout",
+      "Composing zero-template typography & layout…"
+    );
+
+    let usedBespoke = false;
+    let activeHtml = "";
+    let activeStyleCss = "";
+    let activeSlidesHtml = "";
+    let activeCompositionSummary =
+      currentSpec.compositionSummary ?? "Bespoke editorial visual";
+
+    const composerSlides = currentSpec.slides.map((s) => ({
+      slideIndex: s.slideIndex,
+      kind: s.kind,
+      ...(s.eyebrow ? { eyebrow: s.eyebrow } : {}),
+      headline: s.headline,
+      ...(s.supportingText ? { supportingText: s.supportingText } : {}),
+    }));
+
+    try {
+      const composed = await providers.vision.composeBespokeVisual({
+        format: resolvedFormat === "pdf_deck" ? "pdf_deck" : "single",
+        aspectRatio: "4:5",
+        topic: existing.topic,
+        captionExcerpt: existing.bodyText,
+        authorSignature: currentSpec.authorSignature,
+        brandBlendUsed: effectiveBrandBlend,
+        brandName: effectiveBrandBlend ? core.brand.brandName : undefined,
+        hasBrandLogo: Boolean(inlinedBrandLogo),
+        palette: lockedPalette,
+        fonts: {
+          displayFont: lockedFonts.displayFont,
+          bodyFont: lockedFonts.bodyFont,
+        },
+        artMedium: currentSpec.artMedium,
+        artDirectionBrief: currentSpec.compositionSummary,
+        customArtDirection:
+          input.customArtDirection ?? existing.customArtDirection,
+        slides: composerSlides,
+        platePngBuffer,
+        avoidRecentCompositions,
+        entropyNonce,
+      });
+
+      const wrapped = sanitizeAndWrapBespokeVisualHtml({
+        styleCss: composed.styleCss,
+        slidesHtml: composed.slidesHtml,
+        expectedSlideCount: composerSlides.length,
+        requirePlate0: Boolean(platePngBuffer && platePngBuffer.byteLength > 256),
+        plateDataUrlsBySlide,
+        brandBlendUsed: effectiveBrandBlend,
+        brandLogoDataUrl: inlinedBrandLogo,
+        brandName: core.brand.brandName,
+        expectedPrimaryHeadline: composerSlides[0]?.headline,
+        palette: lockedPalette,
+        fonts: lockedFonts,
+      });
+
+      if (wrapped.ok) {
+        usedBespoke = true;
+        activeHtml = wrapped.html;
+        activeStyleCss = composed.styleCss;
+        activeSlidesHtml = composed.slidesHtml;
+        activeCompositionSummary = composed.compositionSummary;
+      } else {
+        logger.warn(
+          { postId: input.postId, reason: wrapped.reason },
+          "Bespoke HTML failed sanitizer check; activating continuous saliency fallback"
+        );
+      }
+    } catch (composeErr) {
+      logger.warn(
+        { composeErr, postId: input.postId },
+        "Bespoke multimodal composer failed; activating continuous saliency fallback"
+      );
+    }
+
+    // Continuous Saliency fallback ONLY if bespoke composer failed or failed safety checks
+    if (!usedBespoke) {
+      if (platePngBuffer && platePngBuffer.byteLength > 256 && currentSpec.slides[0]) {
+        try {
+          const saliency = await providers.vision.analyzePlateSaliency(platePngBuffer);
+          const lum =
+            saliency.free_space_luminance ??
+            computeHexLuminance(currentSpec.palette.paperHex);
+          const solved = solveContinuousSlidePlacement({
+            saliency,
+            measuredZoneLuminance: lum,
+            brandBlendUsed: effectiveBrandBlend,
+          });
+          currentSpec = {
+            ...currentSpec,
+            slides: currentSpec.slides.map((s, idx) =>
+              idx === 0
+                ? {
+                    ...s,
+                    layoutMode: solved.layoutMode,
+                    solvedBox: solved.solvedBox,
+                    measuredLuminance: lum,
+                    textInkHex: solved.textInkHex,
+                    logoCorner: solved.logoCorner,
+                    logoVariant: solved.logoVariant,
+                  }
+                : s
+            ),
+          };
+        } catch {
+          // keep currentSpec coordinates
+        }
+      }
+      activeHtml = compileVisualSpecToHtml(currentSpec, {
+        plateDataUrlsBySlide,
+        brandLogoDataUrl: inlinedBrandLogo,
+        brandName: core.brand.brandName,
+        extractedFontCssUrls: lockedFonts.extractedFontCssUrls,
+        extractedFontFaceCss: lockedFonts.extractedFontFaceCss,
+      });
+    }
+
+    // Stage 5 + 6: Render vector HTML -> PNG/PDF + Vision Art-Director QC Gate (>= 8/10, self-healing repair pass)
     let finalPngBuf: Buffer | null = null;
     let qcScore = 9;
 
     emit(
       78,
-      88,
+      90,
       84,
-      91,
+      92,
       "rendering_visual",
       "Compositing crisp 1080×1350 HD visual…"
     );
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const html = compileVisualSpecToHtml(currentSpec, {
-        plateDataUrlsBySlide,
-        brandLogoDataUrl: core.brand.logoDataUrl,
-        brandName: core.brand.brandName,
-      });
-
-      finalPngBuf = await providers.browserRun.renderHtmlToPng(html, {
-        width: 1080,
-        height: 1350,
-        deviceScaleFactor: 1,
-      });
+      finalPngBuf = await renderWithRateLimitRetry(() =>
+        providers.browserRun.renderHtmlToPng(activeHtml, {
+          width: 1080,
+          height: 1350,
+          deviceScaleFactor: 1,
+        })
+      );
 
       if (attempt === 0) {
         emit(
           90,
-          95,
+          96,
           92,
           96,
           "qc_audit",
@@ -511,7 +683,15 @@ export async function runVisualGenerateWorkflow(input: {
       try {
         const qc = await providers.vision.auditRenderedVisual(
           finalPngBuf,
-          currentSpec.slides[0]?.headline ?? existing.topic
+          currentSpec.slides[0]?.headline ?? existing.topic,
+          {
+            brandBlendUsed: effectiveBrandBlend,
+            expectedPalette: lockedPalette,
+            expectedFonts: {
+              displayFont: lockedFonts.displayFont,
+              bodyFont: lockedFonts.bodyFont,
+            },
+          }
         );
         qcScore = qc.whitespace_cleanliness_score;
 
@@ -523,6 +703,74 @@ export async function runVisualGenerateWorkflow(input: {
           qc.mobile_readability_pass;
 
         if (passedQc || attempt === 1) {
+          break;
+        }
+
+        if (usedBespoke) {
+          const critiqueReasons: string[] = [];
+          if (qc.critique) critiqueReasons.push(qc.critique);
+          if (qc.face_or_subject_overlap) critiqueReasons.push("text overlaps focal subject");
+          if (qc.logo_collision) critiqueReasons.push("logo collides with text or is obscured");
+          if (qc.text_clipped_or_overflowing) critiqueReasons.push("text clipped or overflowing frame");
+          if (!qc.mobile_readability_pass) critiqueReasons.push("low mobile readability or weak contrast");
+
+          try {
+            const repaired = await providers.vision.composeBespokeVisual({
+              format: resolvedFormat === "pdf_deck" ? "pdf_deck" : "single",
+              aspectRatio: "4:5",
+              topic: existing.topic,
+              captionExcerpt: existing.bodyText,
+              authorSignature: currentSpec.authorSignature,
+              brandBlendUsed: effectiveBrandBlend,
+              brandName: effectiveBrandBlend ? core.brand.brandName : undefined,
+              hasBrandLogo: Boolean(inlinedBrandLogo),
+              palette: lockedPalette,
+              fonts: {
+                displayFont: lockedFonts.displayFont,
+                bodyFont: lockedFonts.bodyFont,
+              },
+              artMedium: currentSpec.artMedium,
+              artDirectionBrief: currentSpec.compositionSummary,
+              customArtDirection:
+                input.customArtDirection ?? existing.customArtDirection,
+              slides: composerSlides,
+              platePngBuffer,
+              avoidRecentCompositions,
+              entropyNonce: `${entropyNonce}-fix`,
+              repairContext: {
+                previousStyleCss: activeStyleCss,
+                previousSlidesHtml: activeSlidesHtml,
+                renderedPngBuffer: finalPngBuf,
+                qcCritique: critiqueReasons.join("; ") || "Improve contrast and spacing",
+              },
+            });
+            const reWrapped = sanitizeAndWrapBespokeVisualHtml({
+              styleCss: repaired.styleCss,
+              slidesHtml: repaired.slidesHtml,
+              expectedSlideCount: composerSlides.length,
+              requirePlate0: Boolean(platePngBuffer && platePngBuffer.byteLength > 256),
+              plateDataUrlsBySlide,
+              brandBlendUsed: effectiveBrandBlend,
+              brandLogoDataUrl: inlinedBrandLogo,
+              brandName: core.brand.brandName,
+              expectedPrimaryHeadline: composerSlides[0]?.headline,
+              palette: lockedPalette,
+              fonts: lockedFonts,
+            });
+            if (reWrapped.ok) {
+              activeHtml = reWrapped.html;
+              activeStyleCss = repaired.styleCss;
+              activeSlidesHtml = repaired.slidesHtml;
+              activeCompositionSummary = repaired.compositionSummary;
+              continue;
+            }
+          } catch (repairErr) {
+            logger.warn(
+              { repairErr, postId: input.postId },
+              "Bespoke QC repair failed; keeping rendered visual"
+            );
+            break;
+          }
           break;
         }
 
@@ -539,6 +787,13 @@ export async function runVisualGenerateWorkflow(input: {
         }
 
         currentSpec = applyVisualQcFixAction(currentSpec, effectiveFix);
+        activeHtml = compileVisualSpecToHtml(currentSpec, {
+          plateDataUrlsBySlide,
+          brandLogoDataUrl: inlinedBrandLogo,
+          brandName: core.brand.brandName,
+          extractedFontCssUrls: lockedFonts.extractedFontCssUrls,
+          extractedFontFaceCss: lockedFonts.extractedFontFaceCss,
+        });
       } catch (qcErr) {
         logger.warn(
           { qcErr, postId: input.postId },
@@ -548,6 +803,12 @@ export async function runVisualGenerateWorkflow(input: {
         break;
       }
     }
+
+    currentSpec = {
+      ...currentSpec,
+      bespokeHtmlComposed: usedBespoke,
+      compositionSummary: activeCompositionSummary,
+    };
 
     emit(
       96,
@@ -560,15 +821,12 @@ export async function runVisualGenerateWorkflow(input: {
 
     let finalAssetR2Key: string;
     if (planned.resolvedFormat === "pdf_deck") {
-      const deckHtml = compileVisualSpecToHtml(currentSpec, {
-        plateDataUrlsBySlide,
-        brandLogoDataUrl: core.brand.logoDataUrl,
-        brandName: core.brand.brandName,
-      });
-      const pdfBuf = await providers.browserRun.renderHtmlToPdf(deckHtml, {
-        widthPx: 1080,
-        heightPx: 1350,
-      });
+      const pdfBuf = await renderWithRateLimitRetry(() =>
+        providers.browserRun.renderHtmlToPdf(activeHtml, {
+          widthPx: 1080,
+          heightPx: 1350,
+        })
+      );
       finalAssetR2Key = R2_KEYS.postDeckPdf(
         input.workspaceId,
         input.postId,
@@ -852,38 +1110,42 @@ export function buildIdeaContextKey(input: {
   return `${input.voiceStyleId}::${brandSig}::${brainSig}`;
 }
 
-function buildGroundedFallbackIdeas(input: {
+export function buildGroundedFallbackIdeas(input: {
   core: WorkspaceCoreState;
   voiceName: string;
   brandBlend: boolean;
+  excludeLabels?: string[];
 }): PostIdeaSuggestion[] {
   const { core, voiceName, brandBlend } = input;
-  const ideas: PostIdeaSuggestion[] = [];
+  const pool: PostIdeaSuggestion[] = [];
   const useBrand = brandBlend && core.brand.companyBrandEnabled;
   const brandName = core.brand.brandName.trim();
   const oneLiner = core.brand.categoryOneLiner.trim();
+  const excluded = new Set(
+    (input.excludeLabels ?? []).map((l) => l.trim().toLowerCase())
+  );
 
-  for (const story of core.brain.stories.slice(0, 2)) {
-    ideas.push({
-      label: story.title.split(/\s+/).slice(0, 4).join(" ").slice(0, 38),
-      type: story.category === "Real Win" ? "win" : "story",
-      topic: `${story.title} — ${story.lesson}`.slice(0, 220),
-      proof: story.detail.slice(0, 180),
-    });
-  }
+  const storyIdeas: PostIdeaSuggestion[] = core.brain.stories.slice(0, 3).map((story) => ({
+    label: story.title.split(/\s+/).slice(0, 4).join(" ").slice(0, 38),
+    type: story.category === "Real Win" ? "win" : "story",
+    topic: `${story.title} — ${story.lesson}`.slice(0, 220),
+    proof: story.detail.slice(0, 180),
+  }));
 
-  for (const take of core.brain.contrarianTakes.slice(0, 1)) {
-    ideas.push({
-      label: "Contrarian perspective",
+  const takeIdeas: PostIdeaSuggestion[] = core.brain.contrarianTakes
+    .slice(0, 2)
+    .map((take) => ({
+      label:
+        take.myth.split(/\s+/).slice(0, 4).join(" ").slice(0, 38) ||
+        "Contrarian perspective",
       type: "contrarian",
       topic: `${take.myth} Actually: ${take.stance}`.slice(0, 220),
       proof: "",
-    });
-  }
+    }));
 
   if (useBrand && brandName) {
-    if (ideas.length < 4) {
-      ideas.push({
+    const brandIdeas: PostIdeaSuggestion[] = [
+      {
         label: `Why we built ${brandName}`.slice(0, 38),
         type: "story",
         topic: oneLiner
@@ -892,76 +1154,146 @@ function buildGroundedFallbackIdeas(input: {
         proof: core.brand.verifiedStats[0]
           ? `${core.brand.verifiedStats[0].metric} — ${core.brand.verifiedStats[0].context}`.slice(0, 180)
           : "",
-      });
-    }
-    if (ideas.length < 4) {
-      ideas.push({
-        label: `${brandName} behind the scenes`.slice(0, 38),
-        type: "bts",
-        topic: `An honest look at how we think about quality and execution at ${brandName}`,
-        proof: "",
-      });
-    }
-    if (ideas.length < 4) {
-      ideas.push({
-        label: `Industry myth in ${brandName}'s space`.slice(0, 38),
+      },
+      {
+        label: `Myth in ${brandName}'s industry`.slice(0, 38),
         type: "contrarian",
         topic: oneLiner
           ? `What most teams still get wrong about ${oneLiner.slice(0, 120)}`
-          : `One common assumption in our industry that breaks down in practice`,
+          : `One common industry habit we refuse to copy at ${brandName}`,
         proof: "",
-      });
-    }
-    if (ideas.length < 4) {
-      ideas.push({
-        label: `${brandName} playbook`.slice(0, 38),
+      },
+      {
+        label: `${brandName} behind the scenes`.slice(0, 38),
+        type: "bts",
+        topic: `An honest look at how we maintain craft and creative direction at ${brandName}`,
+        proof: "",
+      },
+      {
+        label: `${brandName} delivery playbook`.slice(0, 38),
         type: "howto",
-        topic: `A clear 3-step approach to getting better results with ${brandName}`,
+        topic: `How our team at ${brandName} scopes and ships consistent outcomes for clients`,
         proof: "",
-      });
-    }
+      },
+      {
+        label: `Client brief to final cut`.slice(0, 38),
+        type: "howto",
+        topic: `What happens in week one when a client starts working with ${brandName}`,
+        proof: core.brand.verifiedStats[1]
+          ? `${core.brand.verifiedStats[1].metric} — ${core.brand.verifiedStats[1].context}`.slice(0, 180)
+          : "",
+      },
+      {
+        label: `Early lesson at ${brandName}`.slice(0, 38),
+        type: "story",
+        topic: core.brand.foundingOrigin.trim()
+          ? core.brand.foundingOrigin.trim().slice(0, 210)
+          : `One early creative risk that shaped how ${brandName} operates today`,
+        proof: "",
+      },
+      {
+        label: `What clients actually notice`.slice(0, 38),
+        type: "win",
+        topic: core.brand.whyNow.trim()
+          ? `Why timing matters right now: ${core.brand.whyNow.trim().slice(0, 160)}`
+          : `The subtle detail clients bring up months after shipping with ${brandName}`,
+        proof: "",
+      },
+      {
+        label: `Inside our quality bar`.slice(0, 38),
+        type: "bts",
+        topic: core.brand.elevatorPitch.trim()
+          ? `How we deliver: ${core.brand.elevatorPitch.trim().slice(0, 175)}`
+          : `What we say no to at ${brandName} even when a deadline is tight`,
+        proof: "",
+      },
+    ];
+    // Lead with brand ideas interleaved with brain stories/contrarian takes so brand mentions appear immediately
+    pool.push(
+      brandIdeas[0]!,
+      brandIdeas[1]!,
+      ...(storyIdeas[0] ? [storyIdeas[0]] : []),
+      brandIdeas[2]!,
+      brandIdeas[3]!,
+      ...(takeIdeas[0] ? [takeIdeas[0]] : []),
+      ...brandIdeas.slice(4),
+      ...storyIdeas.slice(1),
+      ...takeIdeas.slice(1)
+    );
   } else {
     const focus =
       core.brain.headline.trim() ||
       core.brain.currentChapter.trim() ||
       core.brain.bio.trim();
-    if (ideas.length < 4) {
-      ideas.push({
+    pool.push(
+      ...storyIdeas.slice(0, 2),
+      ...takeIdeas.slice(0, 1),
+      {
         label: "Lesson from this week",
         type: "story",
         topic: focus
           ? `A real lesson from my current work (${focus.slice(0, 110)}) written in ${voiceName}`
           : `One unexpected lesson from my work this week that changed how I operate`,
         proof: "",
-      });
-    }
-    if (ideas.length < 4) {
-      ideas.push({
+      },
+      {
         label: "Unpopular view in my field",
         type: "contrarian",
         topic: `An industry habit almost everyone copies that rarely works in real life`,
         proof: "",
-      });
-    }
-    if (ideas.length < 4) {
-      ideas.push({
+      },
+      {
         label: "3-step practical breakdown",
         type: "howto",
         topic: `How I break down a recurring problem in my day-to-day work in 3 clear steps`,
         proof: "",
-      });
-    }
-    if (ideas.length < 4) {
-      ideas.push({
+      },
+      {
         label: "Behind the scenes",
         type: "bts",
         topic: `A real trade-off I made this week and why I chose the simpler route`,
         proof: "",
-      });
-    }
+      },
+      {
+        label: "Hard-earned craft shift",
+        type: "story",
+        topic: `Something I believed two years ago in my craft that I completely reversed on`,
+        proof: "",
+      },
+      {
+        label: "Client call turning point",
+        type: "win",
+        topic: `The exact question on a client conversation this week that unlocked clarity`,
+        proof: "",
+      },
+      {
+        label: "What I stopped doing",
+        type: "contrarian",
+        topic: `A busywork ritual I dropped this quarter and what improved right away`,
+        proof: "",
+      },
+      {
+        label: "Checklist before shipping",
+        type: "howto",
+        topic: `My 4-point final check before calling any project ready to deliver`,
+        proof: "",
+      },
+      ...storyIdeas.slice(2),
+      ...takeIdeas.slice(1)
+    );
   }
 
-  return ideas.slice(0, 4);
+  const unseen = pool.filter(
+    (item) => item.label && !excluded.has(item.label.trim().toLowerCase())
+  );
+  const picked = [...unseen];
+  for (const item of pool) {
+    if (picked.length >= 4) break;
+    if (!picked.some((x) => x.label.toLowerCase() === item.label.toLowerCase())) {
+      picked.push(item);
+    }
+  }
+  return picked.slice(0, 4);
 }
 
 export async function runSuggestPostIdeasWorkflow(input: {
@@ -1040,6 +1372,14 @@ export async function runSuggestPostIdeasWorkflow(input: {
       excludeLabels: input.excludeLabels ?? [],
     });
     ideas = res.ideas;
+    if (ideas.length === 0) {
+      ideas = buildGroundedFallbackIdeas({
+        core,
+        voiceName: activeStyle?.name ?? "My own voice",
+        brandBlend: effectiveBrandBlend,
+        excludeLabels: input.excludeLabels,
+      });
+    }
   } catch (err) {
     logger.warn(
       { err, workspaceId: input.workspaceId },
@@ -1049,6 +1389,7 @@ export async function runSuggestPostIdeasWorkflow(input: {
       core,
       voiceName: activeStyle?.name ?? "My own voice",
       brandBlend: effectiveBrandBlend,
+      excludeLabels: input.excludeLabels,
     });
   }
 

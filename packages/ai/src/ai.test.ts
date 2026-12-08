@@ -93,4 +93,54 @@ describe("@brandtopost/ai", () => {
     expect(deckPlan.spec?.slides.length).toBe(5);
     expect(deckPlan.spec?.palette.accentHex).toBe("#1B4332");
   });
+
+  it("hard-locks exact brand palette and fonts when brandBlend is true and allows fresh creative freedom when false", async () => {
+    const providers = createProviderRegistry("fake");
+
+    const brandedPlan = await planAutonomousVisualSpec({
+      gateway: providers.llmGateway,
+      workspaceId: "00000000-0000-4000-a000-000000000001",
+      captionBody: "Real commercial film craft starts long before shoot day.",
+      topic: "Pre-production discipline for film directors",
+      proof: "Saved 2 shoot days on location",
+      requestedFormat: "single",
+      brandBlend: true,
+      brandPrimaryHex: "#D94E28",
+      brandSecondaryHex: "#1E3A34",
+      brandPaperHex: "#F6F1E7",
+      brandInkHex: "#161412",
+      brandDisplayFont: "Syne",
+      brandBodyFont: "DM Sans",
+      brandName: "MINIM",
+      authorSignature: "Design Business",
+    });
+
+    expect(brandedPlan.spec?.palette.accentHex).toBe("#D94E28");
+    expect(brandedPlan.spec?.palette.secondaryHex).toBe("#1E3A34");
+    expect(brandedPlan.spec?.palette.paperHex).toBe("#F6F1E7");
+    expect(brandedPlan.spec?.palette.inkHex).toBe("#161412");
+    expect(brandedPlan.spec?.fonts.displayFont).toBe("Syne");
+    expect(brandedPlan.spec?.fonts.bodyFont).toBe("DM Sans");
+
+    const personalPlan = await planAutonomousVisualSpec({
+      gateway: providers.llmGateway,
+      workspaceId: "00000000-0000-4000-a000-000000000001",
+      captionBody: "Why quiet creative direction beats loud agency decks.",
+      topic: "Quiet creative direction",
+      requestedFormat: "single",
+      brandBlend: false,
+      brandPrimaryHex: "#D94E28",
+      brandSecondaryHex: "#1E3A34",
+      brandPaperHex: "#F6F1E7",
+      brandInkHex: "#161412",
+      brandDisplayFont: "Syne",
+      brandBodyFont: "DM Sans",
+      brandName: "MINIM",
+      authorSignature: "Design Business",
+    });
+
+    expect(personalPlan.spec?.fonts.displayFont).toBe("Fraunces");
+    expect(personalPlan.spec?.fonts.bodyFont).toBe("DM Sans");
+    expect(personalPlan.spec?.palette.accentHex).not.toBe("#D94E28");
+  });
 });

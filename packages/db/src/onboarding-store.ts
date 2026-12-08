@@ -99,6 +99,8 @@ export interface OnboardingWorkspaceState {
   paletteHexes?: string[];
   displayFont?: string;
   bodyFont?: string;
+  fontCssUrls?: string[];
+  fontFaceCss?: string;
   extractedOfferSummary: string;
   crawledPagesCount: number;
   selectedGoals: string[];

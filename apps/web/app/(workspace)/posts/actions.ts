@@ -16,6 +16,7 @@ import {
 } from "@brandtopost/core";
 import type { PostIdeaSuggestion } from "@brandtopost/contracts";
 import {
+  flushPendingPostgresWrites,
   getOrCreateWorkspaceCoreState,
   getOrCreateWorkspacePosts,
   prependWorkspacePost,
@@ -128,6 +129,9 @@ export async function suggestPostIdeasAction(
           excludeLabels: input.excludeLabels,
           forceRefresh: input.forceRefresh,
         });
+        if (!res.fromCache) {
+          await flushPendingPostgresWrites();
+        }
         const ws = getOrCreateWorkspaceCoreState({
           workspaceId: user.workspaceId,
           ownerUserId: user.userId,

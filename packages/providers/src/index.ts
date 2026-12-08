@@ -1,3 +1,4 @@
+export * from "./brand-extract";
 export * from "./errors";
 export * from "./job-queue";
 export * from "./ports";

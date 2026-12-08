@@ -1,0 +1,1056 @@
+import { inflateSync } from "node:zlib";
+
+export interface CssColorToken {
+  role: string;
+  hex: string;
+  source: string;
+}
+
+export interface ScreenshotPaletteEntry {
+  hex: string;
+  pct: number;
+  saturation: number;
+  luminance: number;
+  isBackgroundLikely?: boolean;
+}
+
+export interface ExtractedCssDomSignals {
+  detectedFonts: string[];
+  displayFontCandidates: string[];
+  bodyFontCandidates: string[];
+  fontStylesheetUrls: string[];
+  fontFaceCss: string;
+  cssColorTokens: CssColorToken[];
+  screenshotPalette: ScreenshotPaletteEntry[];
+  detectedHexColors: string[];
+}
+
+function clampByte(n: number): number {
+  return Math.max(0, Math.min(255, Math.round(n)));
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const hr = clampByte(r).toString(16).padStart(2, "0");
+  const hg = clampByte(g).toString(16).padStart(2, "0");
+  const hb = clampByte(b).toString(16).padStart(2, "0");
+  return `#${hr}${hg}${hb}`.toUpperCase();
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace("#", "");
+  return [
+    Number.parseInt(clean.slice(0, 2), 16) || 0,
+    Number.parseInt(clean.slice(2, 4), 16) || 0,
+    Number.parseInt(clean.slice(4, 6), 16) || 0,
+  ];
+}
+
+function computeSaturationAndLuminance(
+  r: number,
+  g: number,
+  b: number
+): { saturation: number; luminance: number } {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const delta = max - min;
+  const l = (max + min) / 2;
+  let saturation = 0;
+  if (delta > 1e-6) {
+    saturation = delta / (1 - Math.abs(2 * l - 1));
+  }
+  const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+  return {
+    saturation: Number(Math.min(1, Math.max(0, saturation)).toFixed(3)),
+    luminance: Number(luminance.toFixed(1)),
+  };
+}
+
+function hslToRgb(hDeg: number, sPct: number, lPct: number): [number, number, number] {
+  const h = (((hDeg % 360) + 360) % 360) / 360;
+  const s = Math.max(0, Math.min(100, sPct)) / 100;
+  const l = Math.max(0, Math.min(100, lPct)) / 100;
+  if (s === 0) {
+    const gray = clampByte(l * 255);
+    return [gray, gray, gray];
+  }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const hue2rgb = (t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  return [
+    clampByte(hue2rgb(h + 1 / 3) * 255),
+    clampByte(hue2rgb(h) * 255),
+    clampByte(hue2rgb(h - 1 / 3) * 255),
+  ];
+}
+
+export function isSafePublicHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (!host) return false;
+    if (
+      host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host === "0.0.0.0" ||
+      host === "::1" ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal")
+    ) {
+      return false;
+    }
+    if (/^(fc|fd)[0-9a-f:]+$/i.test(host) || /^fe80:/i.test(host)) {
+      return false;
+    }
+    const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4) {
+      const a = Number(ipv4[1]);
+      const b = Number(ipv4[2]);
+      if (
+        a === 127 ||
+        a === 10 ||
+        a === 0 ||
+        (a === 169 && b === 254) ||
+        (a === 192 && b === 168) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 100 && b >= 64 && b <= 127)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function parseCssColorToHex(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const hex8 = trimmed.match(/^#([0-9a-f]{8})$/i);
+  if (hex8?.[1]) {
+    const alpha = Number.parseInt(hex8[1].slice(6, 8), 16);
+    if (alpha < 0x59) return null;
+    return `#${hex8[1].slice(0, 6).toUpperCase()}`;
+  }
+
+  const hex6 = trimmed.match(/^#([0-9a-f]{6})$/i);
+  if (hex6?.[1]) {
+    return `#${hex6[1].toUpperCase()}`;
+  }
+
+  const hex4 = trimmed.match(/^#([0-9a-f]{4})$/i);
+  if (hex4?.[1]) {
+    const aChar = hex4[1].charAt(3);
+    const alpha = Number.parseInt(`${aChar}${aChar}`, 16);
+    if (alpha < 0x59) return null;
+    const r = hex4[1].charAt(0);
+    const g = hex4[1].charAt(1);
+    const b = hex4[1].charAt(2);
+    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase();
+  }
+
+  const hex3 = trimmed.match(/^#([0-9a-f]{3})$/i);
+  if (hex3?.[1]) {
+    const r = hex3[1].charAt(0);
+    const g = hex3[1].charAt(1);
+    const b = hex3[1].charAt(2);
+    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase();
+  }
+
+  const rgbMatch = trimmed.match(
+    /^rgba?\(\s*([\d.]+%?)\s*[,\s]\s*([\d.]+%?)\s*[,\s]\s*([\d.]+%?)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/i
+  );
+  if (rgbMatch) {
+    const parseChannel = (token: string | undefined) => {
+      if (!token) return 0;
+      const n = Number.parseFloat(token);
+      if (!Number.isFinite(n)) return 0;
+      return token.endsWith("%") ? (n / 100) * 255 : n;
+    };
+    if (rgbMatch[4]) {
+      const alphaToken = rgbMatch[4];
+      const alphaVal = Number.parseFloat(alphaToken);
+      const alpha = alphaToken.endsWith("%") ? alphaVal / 100 : alphaVal;
+      if (Number.isFinite(alpha) && alpha < 0.35) return null;
+    }
+    return rgbToHex(
+      parseChannel(rgbMatch[1]),
+      parseChannel(rgbMatch[2]),
+      parseChannel(rgbMatch[3])
+    );
+  }
+
+  const hslMatch = trimmed.match(
+    /^hsla?\(\s*([-+]?[\d.]+)(?:deg)?\s*[,\s]\s*([\d.]+)%\s*[,\s]\s*([\d.]+)%(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/i
+  );
+  if (hslMatch) {
+    if (hslMatch[4]) {
+      const alphaToken = hslMatch[4];
+      const alphaVal = Number.parseFloat(alphaToken);
+      const alpha = alphaToken.endsWith("%") ? alphaVal / 100 : alphaVal;
+      if (Number.isFinite(alpha) && alpha < 0.35) return null;
+    }
+    const h = Number.parseFloat(hslMatch[1] ?? "0");
+    const s = Number.parseFloat(hslMatch[2] ?? "0");
+    const l = Number.parseFloat(hslMatch[3] ?? "0");
+    if (!Number.isFinite(h) || !Number.isFinite(s) || !Number.isFinite(l)) {
+      return null;
+    }
+    const [r, g, b] = hslToRgb(h, s, l);
+    return rgbToHex(r, g, b);
+  }
+
+  return null;
+}
+
+const GENERIC_OR_SYSTEM_FONTS = new Set([
+  "sans-serif",
+  "serif",
+  "monospace",
+  "cursive",
+  "fantasy",
+  "system-ui",
+  "-apple-system",
+  "blinkmacsystemfont",
+  "ui-sans-serif",
+  "ui-serif",
+  "ui-monospace",
+  "ui-rounded",
+  "inherit",
+  "initial",
+  "unset",
+  "revert",
+  "none",
+  "normal",
+  "segoe ui",
+  "helvetica neue",
+  "helvetica",
+  "arial",
+  "roboto",
+  "emoji",
+  "math",
+  "fangsong",
+  "bold",
+  "italic",
+  "oblique",
+  "regular",
+  "medium",
+  "light",
+  "thin",
+  "black",
+  "auto",
+  "transparent",
+  "currentcolor",
+  "solid",
+  "dashed",
+  "uppercase",
+  "lowercase",
+  "capitalize",
+  "block",
+  "inline",
+  "flex",
+  "grid",
+  "hidden",
+  "visible",
+  "center",
+  "left",
+  "right",
+  "cover",
+  "contain",
+]);
+
+const IGNORED_ICON_OR_EMOJI_FONT_RE =
+  /(?:font\s*awesome|fontawesome|material\s*icons|material\s*symbols|icomoon|lucide|remixicon|feather|bootstrap-?icons|dashicons|slick|swiper|katex|color\s*emoji|segoe\s*ui\s*emoji|noto\s*color\s*emoji|applesymbols|fallback)/i;
+
+export function demangleFontFamilyName(raw: string): string | null {
+  let cleaned = raw.trim().replace(/^["']+|["']+$/g, "").trim();
+  if (!cleaned || cleaned.length > 80) return null;
+  if (/^(?:var|calc|env|attr|hsla?|rgba?)\(/i.test(cleaned)) return null;
+  if (/[{}();%#:!@$=]|\//.test(cleaned)) {
+    return null;
+  }
+  if (/^-?\d+(?:\.\d+)?(?:px|rem|em|vw|vh|ch|ex|pt|s|ms|%)?(?:\s|$)/i.test(cleaned)) {
+    return null;
+  }
+  if (!/[a-z]/i.test(cleaned)) {
+    return null;
+  }
+
+  // Skip Next.js fallback metrics fonts like "__Inter_Fallback_f367f3"
+  if (/__[A-Za-z0-9_]+_Fallback_[A-Za-z0-9]+/i.test(cleaned)) {
+    return null;
+  }
+
+  // Demangle Next.js `next/font` generated family names e.g. "__Plus_Jakarta_Sans_a1b2c3"
+  const nextFontMatch = cleaned.match(/^__([A-Za-z0-9_]+?)_[0-9a-f]{5,10}$/i);
+  if (nextFontMatch?.[1]) {
+    cleaned = nextFontMatch[1].replace(/_/g, " ").trim();
+  } else if (/^__/.test(cleaned)) {
+    cleaned = cleaned.replace(/^__+/, "").replace(/_[0-9a-f]{5,10}$/i, "").replace(/_/g, " ").trim();
+  }
+
+  if (!cleaned) return null;
+  const lower = cleaned.toLowerCase();
+  if (GENERIC_OR_SYSTEM_FONTS.has(lower)) return null;
+  if (IGNORED_ICON_OR_EMOJI_FONT_RE.test(cleaned)) return null;
+
+  return cleaned;
+}
+
+function splitCssFontList(rawList: string): string[] {
+  const parts = rawList.split(",");
+  const out: string[] = [];
+  for (const part of parts) {
+    const clean = demangleFontFamilyName(part);
+    if (clean && !out.includes(clean)) {
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+function paethPredictor(a: number, b: number, c: number): number {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
+interface ColorCluster {
+  sumR: number;
+  sumG: number;
+  sumB: number;
+  count: number;
+  edgeCount: number;
+}
+
+/**
+ * Pure-Node lossless PNG decoder + color centroid extractor.
+ * Supports 8-bit non-interlaced colorType 0, 2, 3 (PLTE), 4, 6.
+ */
+export function samplePngDominantColors(pngBuffer: Buffer): ScreenshotPaletteEntry[] {
+  if (!pngBuffer || pngBuffer.length < 48) return [];
+  // Verify PNG magic signature
+  const magic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  for (let i = 0; i < magic.length; i += 1) {
+    if (pngBuffer[i] !== magic[i]) return [];
+  }
+
+  let offset = 8;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  let interlace = 0;
+  const idatChunks: Buffer[] = [];
+  let paletteBytes: Buffer | null = null;
+
+  while (offset + 12 <= pngBuffer.length) {
+    const chunkLen = pngBuffer.readUInt32BE(offset);
+    const chunkType = pngBuffer.subarray(offset + 4, offset + 8).toString("ascii");
+    const dataStart = offset + 8;
+    const dataEnd = dataStart + chunkLen;
+    if (chunkLen > 28 * 1024 * 1024 || dataEnd + 4 > pngBuffer.length) {
+      break;
+    }
+    const chunkData = pngBuffer.subarray(dataStart, dataEnd);
+    if (chunkType === "IHDR" && chunkLen >= 13) {
+      width = chunkData.readUInt32BE(0);
+      height = chunkData.readUInt32BE(4);
+      bitDepth = chunkData[8] ?? 0;
+      colorType = chunkData[9] ?? 0;
+      interlace = chunkData[12] ?? 0;
+    } else if (chunkType === "PLTE") {
+      paletteBytes = chunkData;
+    } else if (chunkType === "IDAT") {
+      idatChunks.push(chunkData);
+    } else if (chunkType === "IEND") {
+      break;
+    }
+    offset = dataEnd + 4;
+  }
+
+  if (
+    width <= 1 ||
+    height <= 1 ||
+    bitDepth !== 8 ||
+    interlace !== 0 ||
+    idatChunks.length === 0
+  ) {
+    return [];
+  }
+
+  const channels =
+    colorType === 0
+      ? 1
+      : colorType === 2
+        ? 3
+        : colorType === 3
+          ? 1
+          : colorType === 4
+            ? 2
+            : colorType === 6
+              ? 4
+              : 0;
+  if (channels === 0) return [];
+  if (colorType === 3 && !paletteBytes) return [];
+
+  const bytesPerPixel = channels;
+  const stride = width * bytesPerPixel;
+  const expectedDecodedSize = (stride + 1) * height;
+  if (expectedDecodedSize > 28 * 1024 * 1024) {
+    return [];
+  }
+
+  let inflated: Buffer;
+  try {
+    inflated = inflateSync(Buffer.concat(idatChunks), {
+      maxOutputLength: 28 * 1024 * 1024,
+    });
+  } catch {
+    return [];
+  }
+
+  if (inflated.length < expectedDecodedSize) {
+    return [];
+  }
+
+  const rawRows = Buffer.allocUnsafe(height * stride);
+  for (let y = 0; y < height; y += 1) {
+    const rowInStart = y * (stride + 1);
+    const filterType = inflated[rowInStart] ?? 0;
+    const rowOutStart = y * stride;
+    const prevOutStart = (y - 1) * stride;
+
+    for (let x = 0; x < stride; x += 1) {
+      const rawByte = inflated[rowInStart + 1 + x] ?? 0;
+      const a = x >= bytesPerPixel ? (rawRows[rowOutStart + x - bytesPerPixel] ?? 0) : 0;
+      const b = y > 0 ? (rawRows[prevOutStart + x] ?? 0) : 0;
+      const c =
+        y > 0 && x >= bytesPerPixel
+          ? (rawRows[prevOutStart + x - bytesPerPixel] ?? 0)
+          : 0;
+
+      let val: number;
+      if (filterType === 0) {
+        val = rawByte;
+      } else if (filterType === 1) {
+        val = (rawByte + a) & 0xff;
+      } else if (filterType === 2) {
+        val = (rawByte + b) & 0xff;
+      } else if (filterType === 3) {
+        val = (rawByte + ((a + b) >> 1)) & 0xff;
+      } else if (filterType === 4) {
+        val = (rawByte + paethPredictor(a, b, c)) & 0xff;
+      } else {
+        val = rawByte;
+      }
+      rawRows[rowOutStart + x] = val;
+    }
+  }
+
+  const step = Math.max(1, Math.floor(Math.sqrt((width * height) / 22000)));
+  const edgeMarginX = Math.max(2, Math.floor(width * 0.06));
+  const edgeMarginY = Math.max(2, Math.floor(height * 0.06));
+  const buckets = new Map<string, ColorCluster>();
+  let totalVisiblePixels = 0;
+
+  for (let y = 0; y < height; y += step) {
+    const rowBase = y * stride;
+    for (let x = 0; x < width; x += step) {
+      const pxBase = rowBase + x * bytesPerPixel;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 255;
+
+      if (colorType === 0) {
+        const v = rawRows[pxBase] ?? 0;
+        r = v;
+        g = v;
+        b = v;
+      } else if (colorType === 2) {
+        r = rawRows[pxBase] ?? 0;
+        g = rawRows[pxBase + 1] ?? 0;
+        b = rawRows[pxBase + 2] ?? 0;
+      } else if (colorType === 3 && paletteBytes) {
+        const idx = (rawRows[pxBase] ?? 0) * 3;
+        r = paletteBytes[idx] ?? 0;
+        g = paletteBytes[idx + 1] ?? 0;
+        b = paletteBytes[idx + 2] ?? 0;
+      } else if (colorType === 4) {
+        const v = rawRows[pxBase] ?? 0;
+        a = rawRows[pxBase + 1] ?? 255;
+        r = v;
+        g = v;
+        b = v;
+      } else if (colorType === 6) {
+        r = rawRows[pxBase] ?? 0;
+        g = rawRows[pxBase + 1] ?? 0;
+        b = rawRows[pxBase + 2] ?? 0;
+        a = rawRows[pxBase + 3] ?? 255;
+      }
+
+      if (a < 128) continue;
+      totalVisiblePixels += 1;
+
+      const qr = Math.round(r / 10) * 10;
+      const qg = Math.round(g / 10) * 10;
+      const qb = Math.round(b / 10) * 10;
+      const key = `${qr}:${qg}:${qb}`;
+      const isEdge =
+        x < edgeMarginX || x >= width - edgeMarginX || y < edgeMarginY;
+
+      const existing = buckets.get(key);
+      if (existing) {
+        existing.sumR += r;
+        existing.sumG += g;
+        existing.sumB += b;
+        existing.count += 1;
+        if (isEdge) existing.edgeCount += 1;
+      } else {
+        buckets.set(key, {
+          sumR: r,
+          sumG: g,
+          sumB: b,
+          count: 1,
+          edgeCount: isEdge ? 1 : 0,
+        });
+      }
+    }
+  }
+
+  if (totalVisiblePixels === 0) return [];
+
+  const sortedRaw = Array.from(buckets.values()).sort((a, b) => b.count - a.count);
+  const merged: Array<{
+    r: number;
+    g: number;
+    b: number;
+    count: number;
+    edgeCount: number;
+  }> = [];
+
+  for (const cluster of sortedRaw) {
+    const r = cluster.sumR / cluster.count;
+    const g = cluster.sumG / cluster.count;
+    const b = cluster.sumB / cluster.count;
+    let absorbed = false;
+    for (const target of merged) {
+      const distSq =
+        (target.r - r) ** 2 + (target.g - g) ** 2 + (target.b - b) ** 2;
+      if (distSq < 18 * 18) {
+        const nextCount = target.count + cluster.count;
+        target.r = (target.r * target.count + r * cluster.count) / nextCount;
+        target.g = (target.g * target.count + g * cluster.count) / nextCount;
+        target.b = (target.b * target.count + b * cluster.count) / nextCount;
+        target.count = nextCount;
+        target.edgeCount += cluster.edgeCount;
+        absorbed = true;
+        break;
+      }
+    }
+    if (!absorbed) {
+      merged.push({
+        r,
+        g,
+        b,
+        count: cluster.count,
+        edgeCount: cluster.edgeCount,
+      });
+    }
+  }
+
+  const candidates: ScreenshotPaletteEntry[] = merged.map((c) => {
+    const pct = Number(((c.count / totalVisiblePixels) * 100).toFixed(2));
+    const { saturation, luminance } = computeSaturationAndLuminance(c.r, c.g, c.b);
+    const edgeRatio = c.edgeCount / Math.max(1, c.count);
+    return {
+      hex: rgbToHex(c.r, c.g, c.b),
+      pct,
+      saturation,
+      luminance,
+      isBackgroundLikely: pct >= 14 && (edgeRatio >= 0.08 || pct >= 28),
+    };
+  });
+
+  const byArea = [...candidates].sort((a, b) => b.pct - a.pct).slice(0, 5);
+  const byChroma = [...candidates]
+    .filter((c) => c.saturation >= 0.16 && c.pct >= 0.08)
+    .sort(
+      (a, b) =>
+        b.saturation * Math.sqrt(b.pct) - a.saturation * Math.sqrt(a.pct)
+    )
+    .slice(0, 5);
+
+  const combined: ScreenshotPaletteEntry[] = [];
+  const seen = new Set<string>();
+  for (const item of [...byArea, ...byChroma]) {
+    if (seen.has(item.hex)) continue;
+    seen.add(item.hex);
+    combined.push(item);
+  }
+  return combined.slice(0, 10);
+}
+
+const IGNORED_THIRD_PARTY_CSS_RE =
+  /(?:cookiebot|onetrust|intercom|hubspot|hs-scripts|hsforms|recaptcha|googletagmanager|crisp\.chat|drift|zendesk|hotjar|fontawesome|font-awesome)/i;
+
+export async function fetchExternalStylesheetsForHtml(
+  html: string,
+  pageUrl: string
+): Promise<Array<{ url: string; css: string }>> {
+  const linkTags = html.match(/<link\b[^>]*>/gi) ?? [];
+  const urls: string[] = [];
+  const seen = new Set<string>();
+
+  for (const tag of linkTags) {
+    if (!/\brel\s*=\s*["'][^"']*stylesheet[^"']*["']/i.test(tag)) continue;
+    const hrefMatch = tag.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+    const rawHref = hrefMatch?.[1]?.trim();
+    if (!rawHref || IGNORED_THIRD_PARTY_CSS_RE.test(rawHref)) continue;
+    if (/fonts\.(?:googleapis|bunny)\.com|api\.fontshare\.com|use\.typekit\.net/i.test(rawHref)) {
+      continue;
+    }
+    try {
+      const resolved = new URL(rawHref.replace(/&amp;/gi, "&"), pageUrl).toString();
+      if (!isSafePublicHttpUrl(resolved) || seen.has(resolved)) continue;
+      seen.add(resolved);
+      urls.push(resolved);
+      if (urls.length >= 5) break;
+    } catch {
+      // Ignore invalid stylesheet URL
+    }
+  }
+
+  if (urls.length === 0) return [];
+
+  const fetched = await Promise.all(
+    urls.map(async (sheetUrl) => {
+      try {
+        const res = await fetch(sheetUrl, {
+          headers: {
+            "User-Agent": "Mozilla/5.0 (compatible; BrandToPostBot/1.0)",
+            Accept: "text/css,*/*;q=0.1",
+          },
+          signal: AbortSignal.timeout(3500),
+        });
+        if (!res.ok) return null;
+        const cssText = (await res.text()).slice(0, 350_000);
+        if (!cssText.trim()) return null;
+        return { url: sheetUrl, css: cssText };
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  return fetched.filter((x): x is { url: string; css: string } => Boolean(x));
+}
+
+const FONT_CDN_HOST_RE =
+  /(?:fonts\.googleapis\.com|api\.fontshare\.com|use\.typekit\.net|fonts\.bunny\.net|rsms\.me)/i;
+
+function extractGoogleFontFamiliesFromUrl(href: string): string[] {
+  const decoded = href.replace(/&amp;/gi, "&");
+  try {
+    const parsed = new URL(decoded, "https://fonts.googleapis.com");
+    if (/api\.fontshare\.com/i.test(parsed.hostname)) {
+      const fParams = parsed.searchParams.getAll("f[]");
+      return fParams
+        .map((v) => v.split("@")[0]?.replace(/-/g, " ").trim() ?? "")
+        .map((n) => demangleFontFamilyName(n))
+        .filter((n): n is string => Boolean(n));
+    }
+    const families = parsed.searchParams.getAll("family");
+    return families
+      .map((raw) => raw.split(":")[0]?.replace(/\+/g, " ").trim() ?? "")
+      .map((n) => demangleFontFamilyName(n))
+      .filter((n): n is string => Boolean(n));
+  } catch {
+    return [];
+  }
+}
+
+function resolveFontFaceUrls(block: string, baseUrl: string): string {
+  return block.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (_m, _q, rawUrl: string) => {
+    const trimmed = rawUrl.trim();
+    if (trimmed.startsWith("data:")) {
+      return `url("${trimmed}")`;
+    }
+    try {
+      const resolved = new URL(trimmed, baseUrl).toString();
+      if (!isSafePublicHttpUrl(resolved)) return "url()";
+      return `url("${resolved}")`;
+    } catch {
+      return "url()";
+    }
+  });
+}
+
+function classifyCssVariableRole(varName: string): string | null {
+  const lower = varName.toLowerCase();
+  // Skip giant Tailwind default palettes / utility spacing/ring vars
+  if (/^--(?:tw-|color-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d+)/i.test(lower)) {
+    return null;
+  }
+  if (/^--token-/.test(lower)) return "framer_token";
+  if (/(?:brand|primary|accent|cta|highlight|action|theme|key)/i.test(lower)) {
+    return "brand_var";
+  }
+  if (/(?:bg|background|surface|paper|canvas|base)/i.test(lower)) {
+    return "bg_var";
+  }
+  if (/(?:fg|foreground|text|ink|heading|body|copy)/i.test(lower)) {
+    return "ink_var";
+  }
+  return null;
+}
+
+function pushUniqueColorToken(
+  tokens: CssColorToken[],
+  seenKeys: Set<string>,
+  role: string,
+  hex: string | null,
+  source: string
+): void {
+  if (!hex || tokens.length >= 24) return;
+  const key = `${role}:${hex}`;
+  if (seenKeys.has(key)) return;
+  seenKeys.add(key);
+  tokens.push({ role, hex, source });
+}
+
+export function extractCssAndDomBrandSignals(input: {
+  html: string;
+  pageUrl: string;
+  externalStylesheets: Array<{ url: string; css: string }>;
+  screenshotPng?: Buffer;
+}): ExtractedCssDomSignals {
+  const { html, pageUrl, externalStylesheets, screenshotPng } = input;
+
+  const fontStylesheetUrls: string[] = [];
+  const seenFontUrls = new Set<string>();
+  const addFontCssUrl = (rawUrl: string, base: string) => {
+    try {
+      const resolvedUrl = new URL(rawUrl.replace(/&amp;/gi, "&"), base);
+      const resolved = resolvedUrl.toString();
+      if (!FONT_CDN_HOST_RE.test(resolved) || !isSafePublicHttpUrl(resolved)) {
+        return;
+      }
+      if (resolvedUrl.pathname === "/" && !resolvedUrl.search) {
+        return;
+      }
+      if (!seenFontUrls.has(resolved)) {
+        seenFontUrls.add(resolved);
+        fontStylesheetUrls.push(resolved);
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  };
+
+  // 1. Collect font stylesheet links from HTML <link rel="stylesheet"> (skip preconnect/dns-prefetch)
+  const linkTags = html.match(/<link\b[^>]*>/gi) ?? [];
+  for (const tag of linkTags) {
+    if (!/\brel\s*=\s*["'][^"']*stylesheet[^"']*["']/i.test(tag)) continue;
+    if (!FONT_CDN_HOST_RE.test(tag)) continue;
+    const hrefMatch = tag.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+    if (hrefMatch?.[1]) addFontCssUrl(hrefMatch[1], pageUrl);
+  }
+
+  // Collect inline <style> blocks paired with base URL
+  const cssSources: Array<{ url: string; css: string }> = [];
+  const inlineStyles = html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi);
+  for (const m of inlineStyles) {
+    if (m[1]?.trim()) {
+      cssSources.push({ url: pageUrl, css: m[1].slice(0, 350_000) });
+    }
+  }
+  for (const ext of externalStylesheets) {
+    cssSources.push(ext);
+  }
+
+  // Scan @import url(...) for external font stylesheets
+  for (const src of cssSources) {
+    const importMatches = src.css.matchAll(
+      /@import\s+(?:url\()?["']?([^"')\s;]+)["']?\)?/gi
+    );
+    for (const im of importMatches) {
+      if (im[1]) addFontCssUrl(im[1], src.url);
+    }
+  }
+
+  // 2. Collect @font-face blocks and resolve relative URLs
+  const fontFaceBlocks: string[] = [];
+  const fontFaceFamilies: string[] = [];
+  let fontFaceLen = 0;
+
+  for (const src of cssSources) {
+    const faceMatches = src.css.matchAll(/@font-face\s*\{[^}]{1,2000}\}/gi);
+    for (const fm of faceMatches) {
+      const rawBlock = fm[0];
+      if (!rawBlock) continue;
+      const famMatch = rawBlock.match(/font-family\s*:\s*([^;\n}]+)/i);
+      const cleanFam = famMatch?.[1] ? demangleFontFamilyName(famMatch[1]) : null;
+      if (!cleanFam) continue;
+
+      if (!fontFaceFamilies.includes(cleanFam)) {
+        fontFaceFamilies.push(cleanFam);
+      }
+      if (fontFaceBlocks.length < 12) {
+        const resolvedBlock = resolveFontFaceUrls(rawBlock, src.url).trim();
+        if (
+          resolvedBlock &&
+          !resolvedBlock.includes("url()") &&
+          fontFaceLen + resolvedBlock.length < 6500
+        ) {
+          fontFaceBlocks.push(resolvedBlock);
+          fontFaceLen += resolvedBlock.length + 1;
+        }
+      }
+    }
+  }
+
+  // 3. Semantic display & body font candidates
+  const displayFontCandidates: string[] = [];
+  const bodyFontCandidates: string[] = [];
+  const pushUniqueFont = (arr: string[], fams: string[]) => {
+    for (const fam of fams) {
+      if (!arr.includes(fam)) arr.push(fam);
+    }
+  };
+
+  for (const src of cssSources) {
+    const cleanCss = src.css.replace(/\/\*[\s\S]*?\*\//g, " ");
+    // Custom font variables (must include "font" and exclude size/color/spacing metadata vars)
+    const SKIP_NON_FAMILY_FONT_VAR_RE =
+      /(?:size|weight|style|height|spacing|color|line|scale|letter|transform|decoration|variant|feature|optical|smooth|render|padding|margin)/i;
+    for (const m of cleanCss.matchAll(/(--[a-z0-9_-]*font[a-z0-9_-]*)\s*:\s*([^;}\n]+)/gi)) {
+      const varName = m[1] ?? "";
+      const varVal = m[2] ?? "";
+      if (!varVal || SKIP_NON_FAMILY_FONT_VAR_RE.test(varName)) continue;
+      if (/(?:display|heading|title|serif|h1|h2)/i.test(varName)) {
+        pushUniqueFont(displayFontCandidates, splitCssFontList(varVal));
+      } else if (/(?:body|sans|text|base|paragraph|framer|primary|family)/i.test(varName)) {
+        pushUniqueFont(bodyFontCandidates, splitCssFontList(varVal));
+      }
+    }
+
+    // Selector rules for headings vs body
+    const ruleMatches = cleanCss.matchAll(/([^{}@]{1,180})\{([^}]{1,1500})\}/g);
+    for (const rm of ruleMatches) {
+      const selector = (rm[1] ?? "").trim().toLowerCase();
+      const decls = rm[2] ?? "";
+      const ffMatch = decls.match(/font-family\s*:\s*([^;\n}]+)/i);
+      if (!ffMatch?.[1]) continue;
+      const fams = splitCssFontList(ffMatch[1]);
+      if (fams.length === 0) continue;
+
+      if (/(?:^|[\s,])(?:h1|h2|\.heading|\[class\*=["']?(?:display|hero|title)["']?\])/.test(selector)) {
+        pushUniqueFont(displayFontCandidates, fams);
+      } else if (/(?:^|[\s,])(?:html|body|p)(?:$|[\s,.#:])/.test(selector)) {
+        pushUniqueFont(bodyFontCandidates, fams);
+      }
+    }
+  }
+
+  // Inline body style font-family if present
+  const inlineBodyStyle = html.match(/<body\b[^>]*\bstyle\s*=\s*["']([^"']+)["']/i)?.[1];
+  if (inlineBodyStyle) {
+    const ff = inlineBodyStyle.match(/font-family\s*:\s*([^;]+)/i)?.[1];
+    if (ff) pushUniqueFont(bodyFontCandidates, splitCssFontList(ff));
+  }
+
+  // From CDN font links
+  for (const url of fontStylesheetUrls) {
+    const urlFams = extractGoogleFontFamiliesFromUrl(url);
+    for (const fam of urlFams) {
+      if (
+        /(?:serif|display|syne|fraunces|playfair|cormorant|editorial|boska|zodiak|bodoni|melodrama)/i.test(
+          fam
+        )
+      ) {
+        pushUniqueFont(displayFontCandidates, [fam]);
+      } else {
+        pushUniqueFont(bodyFontCandidates, [fam]);
+      }
+    }
+  }
+
+  for (const fam of fontFaceFamilies) {
+    if (!displayFontCandidates.includes(fam) && !bodyFontCandidates.includes(fam)) {
+      if (displayFontCandidates.length === 0) {
+        displayFontCandidates.push(fam);
+      } else {
+        bodyFontCandidates.push(fam);
+      }
+    }
+  }
+
+  const detectedFonts = Array.from(
+    new Set([
+      ...displayFontCandidates,
+      ...bodyFontCandidates,
+      ...fontFaceFamilies,
+    ])
+  ).slice(0, 8);
+
+  // 4. Semantic CSS color token extraction
+  const cssColorTokens: CssColorToken[] = [];
+  const seenColorKeys = new Set<string>();
+
+  const metaTags = html.match(/<meta\b[^>]*>/gi) ?? [];
+  for (const tag of metaTags) {
+    if (!/\bname\s*=\s*["']theme-color["']/i.test(tag)) continue;
+    const contentMatch = tag.match(/\bcontent\s*=\s*["']([^"']+)["']/i);
+    if (contentMatch?.[1]) {
+      pushUniqueColorToken(
+        cssColorTokens,
+        seenColorKeys,
+        "meta_theme",
+        parseCssColorToHex(contentMatch[1]),
+        "meta[name=theme-color]"
+      );
+    }
+  }
+
+  for (const src of cssSources) {
+    const cleanCss = src.css.replace(/\/\*[\s\S]*?\*\//g, " ");
+
+    // Semantic CSS custom properties
+    const varMatches = cleanCss.matchAll(
+      /(--[a-z0-9_-]+)\s*:\s*([^;\n}]+)/gi
+    );
+    for (const vm of varMatches) {
+      const varName = vm[1] ?? "";
+      const role = classifyCssVariableRole(varName);
+      if (!role || !vm[2]) continue;
+      const hex = parseCssColorToHex(vm[2]);
+      pushUniqueColorToken(cssColorTokens, seenColorKeys, role, hex, varName);
+    }
+
+    // Targeted selector colors
+    const ruleMatches = cleanCss.matchAll(/([^{}@]{1,180})\{([^}]{1,1500})\}/g);
+    for (const rm of ruleMatches) {
+      const selector = (rm[1] ?? "").trim().toLowerCase();
+      const decls = rm[2] ?? "";
+
+      const isBodyOrHtml = /(?:^|[\s,])(?:html|body)(?:$|[\s,.#:])/.test(selector);
+      const isHeading = /(?:^|[\s,])(?:h1|h2)(?:$|[\s,.#:])/.test(selector);
+      const isCta = /(?:^|[\s,])(?:button|\.btn|a\.button|\[class\*=["']?(?:cta|primary|btn-primary)["']?\]|\.bg-primary)/.test(selector);
+      const isHeader = /(?:^|[\s,])(?:header|nav)(?:$|[\s,.#:])/.test(selector);
+
+      if (!isBodyOrHtml && !isHeading && !isCta && !isHeader) continue;
+
+      const bgMatch = decls.match(/background(?:-color)?\s*:\s*([^;\n}!]+)/i);
+      const colorMatch = decls.match(/(?:^|;)\s*color\s*:\s*([^;\n}!]+)/i);
+
+      if (isBodyOrHtml) {
+        if (bgMatch?.[1]) {
+          pushUniqueColorToken(
+            cssColorTokens,
+            seenColorKeys,
+            "page_bg",
+            parseCssColorToHex(bgMatch[1]),
+            selector.slice(0, 40)
+          );
+        }
+        if (colorMatch?.[1]) {
+          pushUniqueColorToken(
+            cssColorTokens,
+            seenColorKeys,
+            "page_ink",
+            parseCssColorToHex(colorMatch[1]),
+            selector.slice(0, 40)
+          );
+        }
+      }
+      if (isHeading && colorMatch?.[1]) {
+        pushUniqueColorToken(
+          cssColorTokens,
+          seenColorKeys,
+          "heading_ink",
+          parseCssColorToHex(colorMatch[1]),
+          selector.slice(0, 40)
+        );
+      }
+      if (isCta && bgMatch?.[1]) {
+        pushUniqueColorToken(
+          cssColorTokens,
+          seenColorKeys,
+          "cta_bg",
+          parseCssColorToHex(bgMatch[1]),
+          selector.slice(0, 40)
+        );
+      }
+      if (isHeader && bgMatch?.[1]) {
+        pushUniqueColorToken(
+          cssColorTokens,
+          seenColorKeys,
+          "header_bg",
+          parseCssColorToHex(bgMatch[1]),
+          selector.slice(0, 40)
+        );
+      }
+    }
+  }
+
+  // 5. Real PNG screenshot pixel clusters
+  const screenshotPalette = screenshotPng
+    ? samplePngDominantColors(screenshotPng)
+    : [];
+
+  // Build ordered detectedHexColors strictly from observed signals (NEVER fake #134E8E)
+  const orderedHexes: string[] = [];
+  const pushHex = (hex: string | undefined) => {
+    if (!hex) return;
+    if (!orderedHexes.includes(hex)) {
+      orderedHexes.push(hex);
+    }
+  };
+
+  for (const s of screenshotPalette) {
+    if (s.saturation >= 0.16) pushHex(s.hex);
+  }
+  for (const tok of cssColorTokens) {
+    if (tok.role === "brand_var" || tok.role === "cta_bg" || tok.role === "meta_theme") {
+      pushHex(tok.hex);
+    }
+  }
+  for (const s of screenshotPalette) {
+    pushHex(s.hex);
+  }
+  for (const tok of cssColorTokens) {
+    pushHex(tok.hex);
+  }
+
+  return {
+    detectedFonts,
+    displayFontCandidates: displayFontCandidates.slice(0, 6),
+    bodyFontCandidates: bodyFontCandidates.slice(0, 6),
+    fontStylesheetUrls: fontStylesheetUrls.slice(0, 6),
+    fontFaceCss: fontFaceBlocks.join("\n"),
+    cssColorTokens,
+    screenshotPalette,
+    detectedHexColors: orderedHexes.slice(0, 10),
+  };
+}

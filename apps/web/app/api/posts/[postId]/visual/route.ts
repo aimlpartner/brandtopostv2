@@ -11,6 +11,8 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { getCurrentSessionUser } from "@/lib/session";
 
+export const maxDuration = 60;
+
 const VisualStreamRequestSchema = z.object({
   action: z.enum(["regenerate", "switch"]),
   targetFormat: z.enum(["single", "pdf_deck", "none"]).optional(),

@@ -23,6 +23,7 @@ import {
   toggleCompanyBrandAction,
   updateBrandOverviewAction,
   updateBrandPrimaryHexAction,
+  updateBrandVisualKitAction,
   uploadBrandLogoAction,
 } from "../../actions";
 
@@ -86,6 +87,19 @@ export function CompanyBrandStudio({
     ws.brand.websiteUrl || ""
   );
   const [customHexInput, setCustomHexInput] = useState(ws.brand.primaryHex);
+  const [secondaryHexDraft, setSecondaryHexDraft] = useState(
+    ws.brand.secondaryHex || ws.brand.primaryHex
+  );
+  const [paperHexDraft, setPaperHexDraft] = useState(
+    ws.brand.paperHex || "#F7F6F2"
+  );
+  const [inkHexDraft, setInkHexDraft] = useState(ws.brand.inkHex || "#121210");
+  const [displayFontDraft, setDisplayFontDraft] = useState(
+    ws.brand.extractedDisplayFont || "Instrument Serif"
+  );
+  const [bodyFontDraft, setBodyFontDraft] = useState(
+    ws.brand.extractedBodyFont || "Inter"
+  );
 
   // Proof stat form
   const [statMetric, setStatMetric] = useState("");
@@ -114,6 +128,13 @@ export function CompanyBrandStudio({
     setSiteUrlDraft(fresh.brand.websiteUrl || "");
     setEmptyStateUrl(fresh.brand.websiteUrl || "");
     setCustomHexInput(fresh.brand.primaryHex);
+    setSecondaryHexDraft(fresh.brand.secondaryHex || fresh.brand.primaryHex);
+    setPaperHexDraft(fresh.brand.paperHex || "#F7F6F2");
+    setInkHexDraft(fresh.brand.inkHex || "#121210");
+    setDisplayFontDraft(
+      fresh.brand.extractedDisplayFont || "Instrument Serif"
+    );
+    setBodyFontDraft(fresh.brand.extractedBodyFont || "Inter");
     setCategoryOneLiner(fresh.brand.categoryOneLiner);
     setWhyNow(fresh.brand.whyNow);
     setElevatorPitch(fresh.brand.elevatorPitch);
@@ -259,6 +280,7 @@ export function CompanyBrandStudio({
         firstCommentCtas,
       });
       setWs(updated);
+      router.refresh();
       showToast("Saved Brand DNA positioning & re-indexed embeddings");
     });
   };
@@ -276,6 +298,28 @@ export function CompanyBrandStudio({
     });
   };
 
+  useEffect(() => {
+    const fontsToLoad = [displayFontDraft.trim(), bodyFontDraft.trim()].filter(
+      (f) => f && !/^(?:sans-serif|serif|system-ui|inter|instrument serif)$/i.test(f)
+    );
+    if (fontsToLoad.length === 0) return;
+    const links: HTMLLinkElement[] = [];
+    for (const fam of fontsToLoad) {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(
+        fam
+      ).replace(/%20/g, "+")}&display=swap`;
+      document.head.appendChild(link);
+      links.push(link);
+    }
+    return () => {
+      for (const link of links) {
+        link.remove();
+      }
+    };
+  }, [displayFontDraft, bodyFontDraft]);
+
   const handleApplyHex = (hex: string) => {
     const normalized = hex.startsWith("#") ? hex : `#${hex}`;
     if (!/^#[0-9A-Fa-f]{6}$/.test(normalized)) {
@@ -289,6 +333,43 @@ export function CompanyBrandStudio({
       });
       setWs(updated);
       showToast(`Locked primary brand color to ${normalized.toUpperCase()}`);
+    });
+  };
+
+  const handleSaveVisualKit = () => {
+    const normHex = (val: string, label: string): string | null => {
+      const withHash = val.trim().startsWith("#") ? val.trim() : `#${val.trim()}`;
+      if (!/^#[0-9A-Fa-f]{6}$/.test(withHash)) {
+        showToast(`Enter a valid 6-digit hex for ${label}`);
+        return null;
+      }
+      return withHash.toUpperCase();
+    };
+    const primary = normHex(customHexInput, "Primary Color");
+    const secondary = normHex(secondaryHexDraft, "Secondary Accent");
+    const paper = normHex(paperHexDraft, "Background / Paper");
+    const ink = normHex(inkHexDraft, "Text / Ink");
+    if (!primary || !secondary || !paper || !ink) return;
+    if (!displayFontDraft.trim() || !bodyFontDraft.trim()) {
+      showToast("Enter both Display Font and Body Font names");
+      return;
+    }
+    setCustomHexInput(primary);
+    setSecondaryHexDraft(secondary);
+    setPaperHexDraft(paper);
+    setInkHexDraft(ink);
+    startTransition(async () => {
+      const updated = await updateBrandVisualKitAction({
+        primaryHex: primary,
+        secondaryHex: secondary,
+        paperHex: paper,
+        inkHex: ink,
+        displayFont: displayFontDraft.trim(),
+        bodyFont: bodyFontDraft.trim(),
+      });
+      setWs(updated);
+      router.refresh();
+      showToast("Saved exact brand colors & fonts for all visuals");
     });
   };
 
@@ -849,109 +930,153 @@ export function CompanyBrandStudio({
                   </div>
 
                   {/* Complete Color Token System */}
-                  <div className="pt-6 border-t border-rule space-y-3">
+                  <div className="pt-6 border-t border-rule space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                        Brand Color Tokens (Click Primary Swatches to Test Live)
+                        Brand Color Tokens (Locked on Mention {ws.brand.brandName || "Brand"} Posts)
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] text-muted">
-                          Primary Accent:
-                        </span>
-                        {PRIMARY_SWATCHES.map((sw) => {
-                          const selected =
-                            ws.brand.primaryHex.toUpperCase() === sw.hex;
-                          return (
-                            <button
-                              key={sw.hex}
-                              type="button"
-                              onClick={() => handleApplyHex(sw.hex)}
-                              title={sw.label}
-                              className={`w-5 h-5 rounded-full transition-all ${
-                                selected
-                                  ? "ring-2 ring-offset-1 ring-ink"
-                                  : "opacity-85 hover:opacity-100"
-                              }`}
-                              style={{ backgroundColor: sw.hex }}
-                            />
-                          );
-                        })}
-                        <input
-                          type="text"
-                          value={customHexInput}
-                          onChange={(e) => setCustomHexInput(e.target.value)}
-                          onBlur={() => handleApplyHex(customHexInput)}
-                          maxLength={7}
-                          className="clean-input rounded px-2 py-0.5 font-mono text-[11px] w-20 text-ink"
-                        />
-                      </div>
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={handleSaveVisualKit}
+                        className="px-3.5 py-1.5 rounded-lg bg-ink text-paper text-xs font-medium hover:bg-ink/90 disabled:opacity-60"
+                      >
+                        Save Visual Kit
+                      </button>
                     </div>
 
+                    {ws.brand.paletteHexes && ws.brand.paletteHexes.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="text-muted">Detected on site:</span>
+                        {ws.brand.paletteHexes.map((hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            onClick={() => handleApplyHex(hex)}
+                            title={`Set ${hex} as Primary Brand color`}
+                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-rule bg-white hover:border-ink/40 font-mono text-[10.5px] text-ink"
+                          >
+                            <span
+                              className="w-3 h-3 rounded-full border border-black/15"
+                              style={{ backgroundColor: hex }}
+                            />
+                            {hex}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
                     <div className="divide-y divide-rule/70 border-y border-rule text-xs">
-                      <div className="py-2.5 flex items-center justify-between gap-4">
+                      <div className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <span
-                            className="w-5 h-5 rounded-md shrink-0"
-                            style={{ backgroundColor: ws.brand.primaryHex }}
+                          <input
+                            type="color"
+                            value={/^#[0-9A-Fa-f]{6}$/.test(customHexInput) ? customHexInput : ws.brand.primaryHex}
+                            onChange={(e) => setCustomHexInput(e.target.value.toUpperCase())}
+                            aria-label="Primary Brand Color"
+                            className="w-6 h-6 rounded border border-rule cursor-pointer bg-transparent"
                           />
-                          <span className="font-medium text-ink">
-                            Primary Brand
-                          </span>
+                          <div>
+                            <div className="font-medium text-ink">Primary Brand</div>
+                            <div className="text-[11px] text-muted">Main signature brand &amp; accent color</div>
+                          </div>
                         </div>
-                        <span className="font-mono text-muted">
-                          {ws.brand.primaryHex}
-                        </span>
-                        <span className="text-ink-soft text-right">
-                          Carousel cover backgrounds, primary visual accents
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={customHexInput}
+                            onChange={(e) => setCustomHexInput(e.target.value.toUpperCase())}
+                            maxLength={7}
+                            className="clean-input rounded px-2 py-1 font-mono text-[11px] w-24 text-ink"
+                          />
+                          {PRIMARY_SWATCHES.map((sw) => {
+                            const selected =
+                              customHexInput.toUpperCase() === sw.hex;
+                            return (
+                              <button
+                                key={sw.hex}
+                                type="button"
+                                onClick={() => handleApplyHex(sw.hex)}
+                                title={sw.label}
+                                className={`w-4 h-4 rounded-full transition-all ${
+                                  selected
+                                    ? "ring-2 ring-offset-1 ring-ink"
+                                    : "opacity-80 hover:opacity-100"
+                                }`}
+                                style={{ backgroundColor: sw.hex }}
+                              />
+                            );
+                          })}
+                        </div>
                       </div>
-                      <div className="py-2.5 flex items-center justify-between gap-4">
+
+                      <div className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <span className="w-5 h-5 rounded-md shrink-0 bg-ink" />
-                          <span className="font-medium text-ink">
-                            Primary Ink / Obsidian
-                          </span>
+                          <input
+                            type="color"
+                            value={/^#[0-9A-Fa-f]{6}$/.test(secondaryHexDraft) ? secondaryHexDraft : "#134E8E"}
+                            onChange={(e) => setSecondaryHexDraft(e.target.value.toUpperCase())}
+                            aria-label="Secondary Accent Color"
+                            className="w-6 h-6 rounded border border-rule cursor-pointer bg-transparent"
+                          />
+                          <div>
+                            <div className="font-medium text-ink">Secondary Accent</div>
+                            <div className="text-[11px] text-muted">Highlight rules, badges &amp; secondary tones</div>
+                          </div>
                         </div>
-                        <span className="font-mono text-muted">#121210</span>
-                        <span className="text-ink-soft text-right">
-                          Headlines, dark comparison cards, crisp buttons
-                        </span>
+                        <input
+                          type="text"
+                          value={secondaryHexDraft}
+                          onChange={(e) => setSecondaryHexDraft(e.target.value.toUpperCase())}
+                          maxLength={7}
+                          className="clean-input rounded px-2 py-1 font-mono text-[11px] w-24 text-ink"
+                        />
                       </div>
-                      <div className="py-2.5 flex items-center justify-between gap-4">
+
+                      <div className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <span className="w-5 h-5 rounded-md shrink-0 bg-paper border border-rule" />
-                          <span className="font-medium text-ink">
-                            Editorial Paper
-                          </span>
+                          <input
+                            type="color"
+                            value={/^#[0-9A-Fa-f]{6}$/.test(paperHexDraft) ? paperHexDraft : "#F7F6F2"}
+                            onChange={(e) => setPaperHexDraft(e.target.value.toUpperCase())}
+                            aria-label="Background Paper Color"
+                            className="w-6 h-6 rounded border border-rule cursor-pointer bg-transparent"
+                          />
+                          <div>
+                            <div className="font-medium text-ink">Background / Paper</div>
+                            <div className="text-[11px] text-muted">Site surface tone extracted from canvas</div>
+                          </div>
                         </div>
-                        <span className="font-mono text-muted">#F7F6F2</span>
-                        <span className="text-ink-soft text-right">
-                          Light quote cards, breathing negative space
-                        </span>
+                        <input
+                          type="text"
+                          value={paperHexDraft}
+                          onChange={(e) => setPaperHexDraft(e.target.value.toUpperCase())}
+                          maxLength={7}
+                          className="clean-input rounded px-2 py-1 font-mono text-[11px] w-24 text-ink"
+                        />
                       </div>
-                      <div className="py-2.5 flex items-center justify-between gap-4">
+
+                      <div className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <span className="w-5 h-5 rounded-md shrink-0 bg-surface border border-rule" />
-                          <span className="font-medium text-ink">
-                            Secondary Surface
-                          </span>
+                          <input
+                            type="color"
+                            value={/^#[0-9A-Fa-f]{6}$/.test(inkHexDraft) ? inkHexDraft : "#121210"}
+                            onChange={(e) => setInkHexDraft(e.target.value.toUpperCase())}
+                            aria-label="Text Ink Color"
+                            className="w-6 h-6 rounded border border-rule cursor-pointer bg-transparent"
+                          />
+                          <div>
+                            <div className="font-medium text-ink">Text / Ink</div>
+                            <div className="text-[11px] text-muted">Primary headline &amp; typography contrast ink</div>
+                          </div>
                         </div>
-                        <span className="font-mono text-muted">#EAE8E1</span>
-                        <span className="text-ink-soft text-right">
-                          Diagram comparison boxes, subtle framing
-                        </span>
-                      </div>
-                      <div className="py-2.5 flex items-center justify-between gap-4">
-                        <div className="flex items-center gap-3">
-                          <span className="w-5 h-5 rounded-md shrink-0 bg-emerald-700" />
-                          <span className="font-medium text-ink">
-                            Proof Positive
-                          </span>
-                        </div>
-                        <span className="font-mono text-muted">#047857</span>
-                        <span className="text-ink-soft text-right">
-                          Outlier breakout badges, verified wins, New Way
-                        </span>
+                        <input
+                          type="text"
+                          value={inkHexDraft}
+                          onChange={(e) => setInkHexDraft(e.target.value.toUpperCase())}
+                          maxLength={7}
+                          className="clean-input rounded px-2 py-1 font-mono text-[11px] w-24 text-ink"
+                        />
                       </div>
                     </div>
                   </div>
@@ -960,24 +1085,47 @@ export function CompanyBrandStudio({
                   <div className="pt-6 border-t border-rule grid grid-cols-1 md:grid-cols-2 gap-8">
                     <div className="space-y-3">
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                        Typography System
+                        Typography System (Editable)
                       </div>
                       <div className="space-y-3">
                         <div className="pb-3 border-b border-rule/70">
-                          <div className="text-[11px] font-mono text-muted uppercase">
-                            DISPLAY FONT · {ws.brand.extractedDisplayFont || "Instrument Serif"}
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-mono text-muted uppercase">
+                              Display Font
+                            </span>
+                            <input
+                              type="text"
+                              value={displayFontDraft}
+                              onChange={(e) => setDisplayFontDraft(e.target.value)}
+                              className="clean-input rounded px-2 py-1 text-xs font-medium text-ink w-48"
+                              placeholder="e.g., Instrument Serif"
+                            />
                           </div>
-                          <div className="serif-display text-2xl text-ink mt-1">
+                          <div
+                            className="text-2xl text-ink mt-1.5"
+                            style={{ fontFamily: `'${displayFontDraft}', 'Instrument Serif', Georgia, serif` }}
+                          >
                             {ws.brand.brandName || cleanDomain || "Editorial Display"}
                           </div>
                         </div>
                         <div className="pb-3 border-b border-rule/70">
-                          <div className="text-[11px] font-mono text-muted uppercase">
-                            BODY &amp; UI · {ws.brand.extractedBodyFont || "Inter"}
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-mono text-muted uppercase">
+                              Body Font
+                            </span>
+                            <input
+                              type="text"
+                              value={bodyFontDraft}
+                              onChange={(e) => setBodyFontDraft(e.target.value)}
+                              className="clean-input rounded px-2 py-1 text-xs font-medium text-ink w-48"
+                              placeholder="e.g., Inter"
+                            />
                           </div>
-                          <div className="text-[13.5px] text-ink mt-1">
-                            Clean sans-serif for slide explanations and
-                            comparison tables.
+                          <div
+                            className="text-[13.5px] text-ink mt-1.5"
+                            style={{ fontFamily: `'${bodyFontDraft}', 'Inter', sans-serif` }}
+                          >
+                            Clean typography for supporting lines, captions, and carousel body slides.
                           </div>
                         </div>
                         <div>

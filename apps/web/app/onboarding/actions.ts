@@ -811,6 +811,24 @@ export async function completeOnboardingAction(
           if (updatedState.bodyFont?.trim()) {
             ws.brand.extractedBodyFont = updatedState.bodyFont.trim();
           }
+          if (updatedState.fontCssUrls?.length) {
+            ws.brand.extractedFontCssUrls = [...updatedState.fontCssUrls];
+          }
+          if (updatedState.fontFaceCss) {
+            ws.brand.extractedFontFaceCss = updatedState.fontFaceCss;
+          }
+          if (updatedState.secondaryHex) {
+            ws.brand.secondaryHex = updatedState.secondaryHex;
+          }
+          if (updatedState.paperHex) {
+            ws.brand.paperHex = updatedState.paperHex;
+          }
+          if (updatedState.inkHex) {
+            ws.brand.inkHex = updatedState.inkHex;
+          }
+          if (updatedState.paletteHexes?.length) {
+            ws.brand.paletteHexes = [...updatedState.paletteHexes];
+          }
           if (updatedState.websiteUrl && !staleDefaultUrl) {
             ws.brand.websiteUrl = updatedState.websiteUrl;
             const cleanDom = updatedState.websiteUrl

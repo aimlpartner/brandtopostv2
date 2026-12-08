@@ -1,10 +1,12 @@
 import { getOrCreateWorkspaceCoreState } from "@brandtopost/db";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { getCurrentSessionUser } from "@/lib/session";
 import { CompanyBrandStudio } from "./_components/company-brand-studio";
 
 async function CompanyPageServer() {
+  await connection();
   const user = await getCurrentSessionUser();
   if (!user) {
     redirect("/login");

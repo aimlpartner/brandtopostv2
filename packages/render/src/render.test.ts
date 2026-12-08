@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   applyVisualQcFixAction,
+  buildFontHeadHtml,
   compileVisualSpecToHtml,
   computeElasticHeadlineFontSizePx,
   computeHexLuminance,
   computePerceivedLuminance,
   enforceSlideWordBudgets,
+  sanitizeAndWrapBespokeVisualHtml,
   selectContrastInkHex,
   solveContinuousSlidePlacement,
 } from "./index";
@@ -250,5 +252,94 @@ describe("@brandtopost/render", () => {
     );
 
     expect(narrowOverlayHtml).toContain("backdrop-filter:blur(10px)");
+  });
+
+  it("builds resilient per-family font head HTML for Fontshare, Google Fonts, and extracted @font-face rules", () => {
+    const fonts = buildFontHeadHtml({
+      displayFont: "Instrument Serif",
+      bodyFont: "Satoshi",
+      extractedFontCssUrls: ["https://fonts.googleapis.com/css2?family=Syne:wght@700&display=swap"],
+      extractedFontFaceCss:
+        '@font-face { font-family: "CustomBrand"; src: url("https://cdn.example.com/brand.woff2") format("woff2"); }',
+    });
+
+    expect(fonts.headHtml).toContain("family=Instrument+Serif:ital@0;1");
+    expect(fonts.headHtml).not.toContain("Instrument+Serif:wght@700");
+    expect(fonts.headHtml).toContain("https://api.fontshare.com/v2/css?f[]=satoshi@400,500,600,700");
+    expect(fonts.headHtml).toContain("CustomBrand");
+    expect(fonts.displayStack).toContain("Instrument Serif");
+    expect(fonts.bodyStack).toContain("Satoshi");
+  });
+
+  it("sanitizes bespoke HTML/CSS compositions, preserves {{PLATE_0}} & {{BRAND_LOGO}}, and enforces exact brand CSS variables", () => {
+    const rejectedNoPlate = sanitizeAndWrapBespokeVisualHtml({
+      styleCss: ".slide { background: var(--brand-paper); }",
+      slidesHtml: '<section class="slide"><h1>Shipping fast systems</h1></section>',
+      expectedSlideCount: 1,
+      requirePlate0: true,
+      brandBlendUsed: true,
+      brandLogoDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      brandName: "MINIM",
+      expectedPrimaryHeadline: "Shipping fast systems",
+      palette: {
+        primaryHex: "#D94E28",
+        secondaryHex: "#1E3A34",
+        paperHex: "#F6F1E7",
+        inkHex: "#161412",
+      },
+      fonts: {
+        displayFont: "Syne",
+        bodyFont: "DM Sans",
+      },
+    });
+    expect(rejectedNoPlate).toEqual({ ok: false, reason: "missing_plate_token" });
+
+    const wrapped = sanitizeAndWrapBespokeVisualHtml({
+      styleCss: `
+        @import url("https://evil.test/hack.css");
+        .hero { color: var(--brand-ink); background: var(--brand-paper); }
+      `,
+      slidesHtml: `
+        <section class="slide" onclick="alert(1)">
+          <script>alert("xss")</script>
+          <img src="{{PLATE_0}}" class="bg" />
+          <img src="https://evil.example.com/tracker.png" class="bad" />
+          <h1>Cut review loops by half</h1>
+        </section>
+      `,
+      expectedSlideCount: 1,
+      requirePlate0: true,
+      plateDataUrlsBySlide: { 0: "data:image/jpeg;base64,/9j/4AAQ" },
+      brandBlendUsed: true,
+      brandLogoDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      brandName: "MINIM",
+      expectedPrimaryHeadline: "Cut review loops by half",
+      palette: {
+        primaryHex: "#D94E28",
+        secondaryHex: "#1E3A34",
+        paperHex: "#F6F1E7",
+        inkHex: "#161412",
+      },
+      fonts: {
+        displayFont: "Syne",
+        bodyFont: "DM Sans",
+      },
+    });
+
+    expect(wrapped.ok).toBe(true);
+    if (wrapped.ok) {
+      expect(wrapped.html).not.toContain("<script");
+      expect(wrapped.html).not.toContain("onclick=");
+      expect(wrapped.html).not.toContain("@import");
+      expect(wrapped.html).not.toContain("evil.example.com");
+      expect(wrapped.html).toContain("data:image/jpeg;base64,/9j/4AAQ");
+      expect(wrapped.html).toContain("data:image/png;base64,iVBORw0KGgo=");
+      expect(wrapped.html).toContain("--brand-primary: #D94E28");
+      expect(wrapped.html).toContain("--brand-paper: #F6F1E7");
+      expect(wrapped.html).toContain("--brand-ink: #161412");
+      expect(wrapped.html).toContain("'Syne'");
+      expect(wrapped.html).toContain("'DM Sans'");
+      expect(wrapped.html).toContain("@page { size: 1080px 1350px; margin: 0; }");
+    }
   });
 });

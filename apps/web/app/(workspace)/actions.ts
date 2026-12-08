@@ -13,8 +13,10 @@ import {
 import {
   buildCompiledVoiceFromSpec,
   findGlobalCachedCreatorVoice,
+  flushPendingPostgresWrites,
   getExistingOnboardingState,
   getOrCreateWorkspaceCoreState,
+  updateOnboardingState,
   updateWorkspaceCoreState,
   type BrainStoryCategory,
   type WorkspaceCoreState,
@@ -548,11 +550,14 @@ export async function toggleCompanyBrandAction(
     async () => {
       const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
         draft.brand.companyBrandEnabled = input.enabled;
+        draft.suggestedIdeas = null;
       });
+      await flushPendingPostgresWrites();
       revalidatePath("/company");
       revalidatePath("/brain");
       revalidatePath("/styles");
       revalidatePath("/posts");
+      revalidatePath("/", "layout");
       return next;
     }
   );
@@ -588,7 +593,10 @@ export async function recrawlBrandSiteAction(
         draft.brand.websiteUrl = normalizedUrl;
         draft.brand.brandName = brandName;
         draft.brand.crawlStatus = "crawling";
+        draft.suggestedIdeas = null;
       });
+
+      await flushPendingPostgresWrites();
 
       await providers.jobQueue.enqueue(
         TASK_IDS.onboardingCrawlBrandSite,
@@ -602,8 +610,11 @@ export async function recrawlBrandSiteAction(
         }
       );
 
+      await flushPendingPostgresWrites();
       revalidatePath("/company");
+      revalidatePath("/brain");
       revalidatePath("/posts");
+      revalidatePath("/", "layout");
       return next;
     }
   );
@@ -667,7 +678,9 @@ export async function addCrawledBrandPageAction(
         }
       );
 
+      await flushPendingPostgresWrites();
       revalidatePath("/company");
+      revalidatePath("/posts");
       return next;
     }
   );
@@ -700,9 +713,13 @@ export async function updateBrandOverviewAction(
         draft.brand.foundingOrigin = input.foundingOrigin;
         draft.brand.softCtas = input.softCtas;
         draft.brand.firstCommentCtas = input.firstCommentCtas;
+        draft.suggestedIdeas = null;
       });
       await enqueueBrainChapterEmbed(user.workspaceId, "brand-overview");
+      await flushPendingPostgresWrites();
       revalidatePath("/company");
+      revalidatePath("/posts");
+      revalidatePath("/", "layout");
       return next;
     }
   );
@@ -724,6 +741,51 @@ export async function updateBrandPrimaryHexAction(
       const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
         draft.brand.primaryHex = input.primaryHex.toUpperCase();
       });
+      await flushPendingPostgresWrites();
+      revalidatePath("/company");
+      revalidatePath("/posts");
+      return next;
+    }
+  );
+}
+
+const UpdateBrandVisualKitSchema = z.object({
+  primaryHex: HexColorSchema,
+  secondaryHex: HexColorSchema,
+  paperHex: HexColorSchema,
+  inkHex: HexColorSchema,
+  displayFont: z.string().trim().min(1).max(64),
+  bodyFont: z.string().trim().min(1).max(64),
+});
+
+export async function updateBrandVisualKitAction(
+  rawInput: z.input<typeof UpdateBrandVisualKitSchema>
+): Promise<WorkspaceCoreState> {
+  const input = UpdateBrandVisualKitSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
+        draft.brand.primaryHex = input.primaryHex.toUpperCase();
+        draft.brand.secondaryHex = input.secondaryHex.toUpperCase();
+        draft.brand.paperHex = input.paperHex.toUpperCase();
+        draft.brand.inkHex = input.inkHex.toUpperCase();
+        draft.brand.extractedDisplayFont = input.displayFont;
+        draft.brand.extractedBodyFont = input.bodyFont;
+      });
+      if (getExistingOnboardingState(user.workspaceId)) {
+        updateOnboardingState(user.workspaceId, (ob) => {
+          ob.primaryHex = input.primaryHex.toUpperCase();
+          ob.secondaryHex = input.secondaryHex.toUpperCase();
+          ob.paperHex = input.paperHex.toUpperCase();
+          ob.inkHex = input.inkHex.toUpperCase();
+          ob.displayFont = input.displayFont;
+          ob.bodyFont = input.bodyFont;
+        });
+      }
+      await flushPendingPostgresWrites();
       revalidatePath("/company");
       revalidatePath("/posts");
       return next;
@@ -785,8 +847,10 @@ export async function uploadBrandLogoAction(
         draft.brand.logoDataUrl = input.dataUrl;
       });
 
+      await flushPendingPostgresWrites();
       revalidatePath("/company");
       revalidatePath("/posts");
+      revalidatePath("/", "layout");
       return next;
     }
   );
@@ -812,9 +876,12 @@ export async function addVerifiedBrandStatAction(
           metric: input.metric,
           context: input.context,
         });
+        draft.suggestedIdeas = null;
       });
       await enqueueBrainChapterEmbed(user.workspaceId, "brand-proof");
+      await flushPendingPostgresWrites();
       revalidatePath("/company");
+      revalidatePath("/posts");
       return next;
     }
   );
@@ -836,9 +903,12 @@ export async function saveBrandKnowledgeDocAction(
     async () => {
       const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
         draft.brand.brandDocs[input.docKey] = input.content;
+        draft.suggestedIdeas = null;
       });
       await enqueueBrainChapterEmbed(user.workspaceId, input.docKey);
+      await flushPendingPostgresWrites();
       revalidatePath("/company");
+      revalidatePath("/posts");
       return next;
     }
   );

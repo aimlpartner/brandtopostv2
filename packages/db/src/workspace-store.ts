@@ -87,7 +87,13 @@ export interface BrandDnaStateData {
   lastSyncedAtIso?: string | null;
   extractedDisplayFont?: string;
   extractedBodyFont?: string;
+  extractedFontCssUrls?: string[];
+  extractedFontFaceCss?: string;
   primaryHex: string;
+  secondaryHex?: string;
+  paperHex?: string;
+  inkHex?: string;
+  paletteHexes?: string[];
   logoSvgR2Key: string | null;
   logoDataUrl: string | null;
   categoryOneLiner: string;
@@ -879,9 +885,17 @@ export function getOrCreateWorkspaceCoreState(input: {
         websiteUrl: ob?.websiteUrl ?? "",
         crawlStatus: mappedCrawlStatus,
         lastSyncedAtIso: null,
+        extractedDisplayFont: ob?.displayFont,
+        extractedBodyFont: ob?.bodyFont,
+        extractedFontCssUrls: ob?.fontCssUrls,
+        extractedFontFaceCss: ob?.fontFaceCss,
         primaryHex: ob?.primaryHex ?? "#134E8E",
+        secondaryHex: ob?.secondaryHex,
+        paperHex: ob?.paperHex,
+        inkHex: ob?.inkHex,
+        paletteHexes: ob?.paletteHexes,
         logoSvgR2Key: null,
-        logoDataUrl: null,
+        logoDataUrl: ob?.logoUrl ?? null,
         categoryOneLiner: ob?.extractedOfferSummary ?? "",
         whyNow: "",
         elevatorPitch: "",

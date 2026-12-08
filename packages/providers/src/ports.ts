@@ -76,11 +76,71 @@ export interface ImagePlatePort {
   }): Promise<{ pngBuffer: Buffer; costMicros: number }>;
 }
 
+export interface ComposeBespokeVisualInput {
+  format: "single" | "pdf_deck";
+  aspectRatio: "4:5" | "1:1";
+  topic: string;
+  captionExcerpt: string;
+  authorSignature: string;
+  brandBlendUsed: boolean;
+  brandName?: string;
+  hasBrandLogo: boolean;
+  palette: {
+    primaryHex: string;
+    secondaryHex: string;
+    paperHex: string;
+    inkHex: string;
+    extraHexes?: string[];
+  };
+  fonts: {
+    displayFont: string;
+    bodyFont: string;
+  };
+  artMedium?: string;
+  artDirectionBrief?: string;
+  customArtDirection?: string;
+  slides: Array<{
+    slideIndex: number;
+    kind: "single" | "cover" | "body" | "closer";
+    eyebrow?: string;
+    headline: string;
+    supportingText?: string;
+  }>;
+  platePngBuffer?: Buffer;
+  avoidRecentCompositions?: string[];
+  entropyNonce?: string;
+  repairContext?: {
+    previousStyleCss: string;
+    previousSlidesHtml: string;
+    renderedPngBuffer: Buffer;
+    qcCritique: string;
+  };
+}
+
 export interface VisionPort {
   analyzePlateSaliency(pngBuffer: Buffer): Promise<PlateSaliencyDto>;
+  composeBespokeVisual(input: ComposeBespokeVisualInput): Promise<{
+    styleCss: string;
+    slidesHtml: string;
+    compositionSummary: string;
+    costMicros: number;
+  }>;
   auditRenderedVisual(
     pngBuffer: Buffer,
-    intendedHeadline: string
+    intendedHeadline: string,
+    options?: {
+      brandBlendUsed?: boolean;
+      expectedPalette?: {
+        primaryHex: string;
+        secondaryHex?: string;
+        paperHex: string;
+        inkHex: string;
+      };
+      expectedFonts?: {
+        displayFont: string;
+        bodyFont: string;
+      };
+    }
   ): Promise<VisualQcDto>;
   extractBrandKitFromSite(input: {
     screenshotPng: Buffer;
@@ -91,6 +151,16 @@ export interface VisionPort {
     pageTextSnippet?: string;
     detectedFonts?: string[];
     detectedHexColors?: string[];
+    displayFontCandidates?: string[];
+    bodyFontCandidates?: string[];
+    cssColorTokens?: Array<{ role: string; hex: string; source: string }>;
+    screenshotPalette?: Array<{
+      hex: string;
+      pct: number;
+      saturation: number;
+      luminance: number;
+      isBackgroundLikely?: boolean;
+    }>;
   }): Promise<ExtractedBrandVisualsDto>;
 }
 

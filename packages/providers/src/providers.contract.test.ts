@@ -82,6 +82,29 @@ describe("@brandtopost/providers contract suite (PROVIDERS_MODE=fake)", () => {
     );
     expect(renderedPdf.toString("utf-8").startsWith("%PDF-1.4")).toBe(true);
 
+    const composed = await providers.vision.composeBespokeVisual({
+      format: "single",
+      aspectRatio: "4:5",
+      topic: "2 plans beat 5 tiers.",
+      captionExcerpt: "Simplifying pricing lifts conversion.",
+      authorSignature: "Arjun Mehta",
+      brandBlendUsed: true,
+      brandName: "BrandToPost",
+      hasBrandLogo: true,
+      palette: {
+        primaryHex: "#134E8E",
+        secondaryHex: "#1E3A34",
+        paperHex: "#F7F6F2",
+        inkHex: "#121210",
+      },
+      fonts: { displayFont: "Instrument Serif", bodyFont: "Inter" },
+      slides: [{ slideIndex: 0, kind: "single", headline: "2 plans beat 5 tiers." }],
+      platePngBuffer: plate.pngBuffer,
+    });
+    expect(composed.slidesHtml).toContain('class="slide"');
+    expect(composed.slidesHtml).toContain("{{PLATE_0}}");
+    expect(composed.slidesHtml).toContain("{{BRAND_LOGO}}");
+
     const qc = await providers.vision.auditRenderedVisual(
       plate.pngBuffer,
       "2 plans beat 5 tiers."

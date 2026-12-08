@@ -51,6 +51,7 @@ export const VisualQcDtoSchema = z.object({
   mobile_readability_pass: z.boolean(),
   whitespace_cleanliness_score: z.number().int().min(1).max(10),
   fix_action: VisualQcFixActionSchema,
+  critique: z.string().max(360).optional(),
 });
 export type VisualQcDto = z.infer<typeof VisualQcDtoSchema>;
 
@@ -76,7 +77,12 @@ export const VisualSlideSpecSchema = z.object({
   eyebrow: z.string().max(40).optional(),
   headline: z.string().min(2).max(90),
   supportingText: z.string().max(420).optional(),
-  layoutMode: z.enum(["continuous_overlay", "bottom_paper_band", "matte_editorial", "svg_data"]),
+  layoutMode: z.enum([
+    "continuous_overlay",
+    "bottom_paper_band",
+    "matte_editorial",
+    "svg_data",
+  ]),
   cleanPlateR2Key: z.string().optional(),
   cleanPlatePrompt: z.string().max(600).optional(),
   solvedBox: FreeSpaceBoxSchema,
@@ -96,15 +102,27 @@ export const VisualSpecSchema = z.object({
     paperHex: HexColorSchema,
     inkHex: HexColorSchema,
     accentHex: HexColorSchema,
+    secondaryHex: HexColorSchema.optional(),
   }),
   fonts: z.object({
     displayFont: z.string().min(1).default("Instrument Serif"),
     bodyFont: z.string().min(1).default("Inter"),
   }),
   authorSignature: z.string().min(1).max(80),
+  artMedium: z.string().max(120).optional(),
+  compositionSummary: z.string().max(280).optional(),
+  needsAiPlate: z.boolean().optional(),
+  bespokeHtmlComposed: z.boolean().optional(),
   slides: z.array(VisualSlideSpecSchema).min(1).max(10),
 });
 export type VisualSpec = z.infer<typeof VisualSpecSchema>;
+
+export const BespokeCompositionDtoSchema = z.object({
+  styleCss: z.string().min(10).max(28000),
+  slidesHtml: z.string().min(20).max(48000),
+  compositionSummary: z.string().min(4).max(280),
+});
+export type BespokeCompositionDto = z.infer<typeof BespokeCompositionDtoSchema>;
 
 export const LogoCandidateSchema = z.object({
   url: z.string().url(),
@@ -119,6 +137,30 @@ export const DomAssetsDtoSchema = z.object({
   detectedFonts: z.array(z.string()),
   detectedHexColors: z.array(HexColorSchema),
   logoCandidates: z.array(LogoCandidateSchema),
+  displayFontCandidates: z.array(z.string()).optional(),
+  bodyFontCandidates: z.array(z.string()).optional(),
+  fontStylesheetUrls: z.array(z.string()).optional(),
+  fontFaceCss: z.string().optional(),
+  cssColorTokens: z
+    .array(
+      z.object({
+        role: z.string(),
+        hex: HexColorSchema,
+        source: z.string(),
+      })
+    )
+    .optional(),
+  screenshotPalette: z
+    .array(
+      z.object({
+        hex: HexColorSchema,
+        pct: z.number(),
+        saturation: z.number(),
+        luminance: z.number(),
+        isBackgroundLikely: z.boolean().optional(),
+      })
+    )
+    .optional(),
 });
 export type DomAssetsDto = z.infer<typeof DomAssetsDtoSchema>;
 

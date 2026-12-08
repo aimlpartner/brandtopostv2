@@ -29,8 +29,13 @@ import { createLogger, getCorrelationId } from "@brandtopost/observability";
 import {
   broadcastWorkspaceRealtimeEvent,
   getProviders,
+  isSafePublicHttpUrl,
 } from "@brandtopost/providers";
-import { compileVisualSpecToHtml } from "@brandtopost/render";
+import {
+  compileVisualSpecToHtml,
+  computeHexLuminance,
+  sanitizeAndWrapBespokeVisualHtml,
+} from "@brandtopost/render";
 import {
   cleanDomainFromUrl,
   CREATOR_STYLE_BY_ICP,
@@ -337,6 +342,10 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
       pageTextSnippet: primaryPageMarkdown.slice(0, 3500),
       detectedFonts: crawled.domAssets.detectedFonts,
       detectedHexColors: crawled.domAssets.detectedHexColors,
+      displayFontCandidates: crawled.domAssets.displayFontCandidates,
+      bodyFontCandidates: crawled.domAssets.bodyFontCandidates,
+      cssColorTokens: crawled.domAssets.cssColorTokens,
+      screenshotPalette: crawled.domAssets.screenshotPalette,
     });
 
     let synthesized: BrandSynthesis | null = null;
@@ -390,6 +399,12 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
       draft.paletteHexes = paletteHexes;
       draft.displayFont = extracted.displayFont;
       draft.bodyFont = extracted.bodyFont;
+      if (crawled.domAssets.fontStylesheetUrls?.length) {
+        draft.fontCssUrls = [...crawled.domAssets.fontStylesheetUrls];
+      }
+      if (crawled.domAssets.fontFaceCss) {
+        draft.fontFaceCss = crawled.domAssets.fontFaceCss;
+      }
       draft.crawledPagesCount = Math.max(crawled.pages.length, 1);
       if (extractedSummary.length > 0) {
         draft.extractedOfferSummary = extractedSummary.slice(0, 380);
@@ -401,13 +416,21 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
 
     if (getExistingWorkspaceCoreState(input.workspaceId)) {
       updateWorkspaceCoreState(input.workspaceId, (wsDraft) => {
+        wsDraft.brand.companyBrandEnabled = true;
+        wsDraft.suggestedIdeas = null;
         wsDraft.brand.crawlStatus = "ready";
         wsDraft.brand.lastSyncedAtIso = new Date().toISOString();
         wsDraft.brand.websiteUrl = input.websiteUrl;
         wsDraft.brand.brandName = cleanBrandName;
         wsDraft.brand.primaryHex = extracted.primaryHex;
+        wsDraft.brand.secondaryHex = extracted.accentHex;
+        wsDraft.brand.paperHex = extracted.paperHex;
+        wsDraft.brand.inkHex = extracted.inkHex;
+        wsDraft.brand.paletteHexes = paletteHexes;
         wsDraft.brand.extractedDisplayFont = extracted.displayFont;
         wsDraft.brand.extractedBodyFont = extracted.bodyFont;
+        wsDraft.brand.extractedFontCssUrls = crawled.domAssets.fontStylesheetUrls;
+        wsDraft.brand.extractedFontFaceCss = crawled.domAssets.fontFaceCss;
         if (!wsDraft.brand.logoSvgR2Key && extracted.selectedLogoUrl) {
           wsDraft.brand.logoDataUrl = extracted.selectedLogoUrl;
         }
@@ -464,6 +487,8 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
       });
     }
 
+    await flushPendingPostgresWrites();
+
     broadcastWorkspaceRealtimeEvent({
       workspaceId: input.workspaceId,
       table: "onboarding_runs",
@@ -493,6 +518,7 @@ export async function runOnboardingBrandCrawlWorkflow(input: {
         wsDraft.brand.crawlStatus = "failed";
       });
     }
+    await flushPendingPostgresWrites();
     broadcastWorkspaceRealtimeEvent({
       workspaceId: input.workspaceId,
       table: "onboarding_runs",
@@ -828,31 +854,78 @@ async function withSoftTimeout<T>(
   }
 }
 
+async function resolveStarterInlineLogoDataUrl(
+  rawUrl: string | null | undefined
+): Promise<string | null> {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) return null;
+  if (/^data:image\/(?:png|jpeg|jpg|webp|svg\+xml);base64,/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^data:image\/svg\+xml;/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (!isSafePublicHttpUrl(trimmed)) {
+    return null;
+  }
+  try {
+    const res = await fetch(trimmed, {
+      headers: { Accept: "image/svg+xml,image/png,image/webp,image/*;q=0.8" },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+    const rawCt = (res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.byteLength < 16 || buf.byteLength > 2 * 1024 * 1024) {
+      return null;
+    }
+    const isSvg =
+      rawCt.includes("svg") ||
+      /\.svg(\?|$)/i.test(trimmed) ||
+      buf.subarray(0, 200).toString("utf-8").toLowerCase().includes("<svg");
+    const mime = isSvg
+      ? "image/svg+xml"
+      : rawCt.startsWith("image/")
+        ? rawCt
+        : detectPlateMimeType(buf);
+    return `data:${mime};base64,${buf.toString("base64")}`;
+  } catch {
+    return null;
+  }
+}
+
 function resolveVisualThemeColors(state: OnboardingWorkspaceState): {
   paperHex: string;
   inkHex: string;
   accentHex: string;
+  secondaryHex: string;
 } {
   const accentHex = /^#[0-9A-Fa-f]{6}$/.test(state.primaryHex)
-    ? state.primaryHex
+    ? state.primaryHex.toUpperCase()
     : "#134E8E";
-  if (state.visualTheme === "Dark Minimal Obsidian") {
+  const secondaryHex =
+    state.secondaryHex && /^#[0-9A-Fa-f]{6}$/.test(state.secondaryHex)
+      ? state.secondaryHex.toUpperCase()
+      : accentHex;
+  if (!state.hasCompanyBrand && state.visualTheme === "Dark Minimal Obsidian") {
     return {
-      paperHex: "#F7F6F2",
-      inkHex: "#121210",
+      paperHex: "#121210",
+      inkHex: "#FAF7F2",
       accentHex,
+      secondaryHex,
     };
   }
   return {
     paperHex:
       state.paperHex && /^#[0-9A-Fa-f]{6}$/.test(state.paperHex)
-        ? state.paperHex
+        ? state.paperHex.toUpperCase()
         : "#F7F6F2",
     inkHex:
       state.inkHex && /^#[0-9A-Fa-f]{6}$/.test(state.inkHex)
-        ? state.inkHex
+        ? state.inkHex.toUpperCase()
         : "#121210",
     accentHex,
+    secondaryHex,
   };
 }
 
@@ -870,15 +943,38 @@ function buildStarterSlideVisualSpec(input: {
   supportingText?: string;
   cleanPlatePrompt?: string;
   carouselSlides?: string[];
+  artMedium?: string;
+  overridePalette?: {
+    paperHex: string;
+    inkHex: string;
+    accentHex: string;
+    secondaryHex?: string;
+  };
+  overrideFonts?: {
+    displayFont: string;
+    bodyFont: string;
+  };
 }): VisualSpec {
-  const palette = resolveVisualThemeColors(input.state);
-  const displayFont = input.state.displayFont?.trim() || "Instrument Serif";
-  const bodyFont = input.state.bodyFont?.trim() || "Inter";
   const brandBlendUsed = Boolean(
     input.state.hasCompanyBrand && input.effectiveBrandName
   );
-  const logoVariant: "monogram" | "dark_svg" = brandBlendUsed
-    ? "dark_svg"
+  const palette = brandBlendUsed
+    ? resolveVisualThemeColors(input.state)
+    : input.overridePalette ?? resolveVisualThemeColors(input.state);
+  const displayFont = brandBlendUsed
+    ? input.state.displayFont?.trim() || "Instrument Serif"
+    : input.overrideFonts?.displayFont ??
+      input.state.displayFont?.trim() ??
+      "Instrument Serif";
+  const bodyFont = brandBlendUsed
+    ? input.state.bodyFont?.trim() || "Inter"
+    : input.overrideFonts?.bodyFont ?? input.state.bodyFont?.trim() ?? "Inter";
+  const isDarkPaper = computeHexLuminance(palette.paperHex) < 125;
+  const textInkHex: "#121210" | "#FAF7F2" = isDarkPaper ? "#FAF7F2" : "#121210";
+  const logoVariant: "monogram" | "dark_svg" | "light_svg" = brandBlendUsed
+    ? isDarkPaper
+      ? "light_svg"
+      : "dark_svg"
     : "monogram";
   const defaultBox = {
     origin_x: 0.065,
@@ -913,8 +1009,8 @@ function buildStarterSlideVisualSpec(input: {
           ? { cleanPlatePrompt: clampText(input.cleanPlatePrompt, 420) }
           : {}),
         solvedBox: defaultBox,
-        measuredLuminance: 245,
-        textInkHex: "#121210",
+        measuredLuminance: isDarkPaper ? 26 : 245,
+        textInkHex,
         logoCorner: "bottom_right",
         logoVariant,
       };
@@ -925,6 +1021,7 @@ function buildStarterSlideVisualSpec(input: {
       aspectRatio: "4:5",
       visualFamily: "editorial_still_life",
       brandBlendUsed,
+      artMedium: input.artMedium ?? "Editorial Carousel Deck",
       palette,
       fonts: { displayFont, bodyFont },
       authorSignature: clampText(input.authorDisplayName, 60) || "Founder",
@@ -937,6 +1034,7 @@ function buildStarterSlideVisualSpec(input: {
     aspectRatio: "4:5",
     visualFamily: "editorial_still_life",
     brandBlendUsed,
+    artMedium: input.artMedium ?? "Original Editorial Visual",
     palette,
     fonts: { displayFont, bodyFont },
     authorSignature: clampText(input.authorDisplayName, 60) || "Founder",
@@ -954,8 +1052,8 @@ function buildStarterSlideVisualSpec(input: {
           ? { cleanPlatePrompt: clampText(input.cleanPlatePrompt, 420) }
           : {}),
         solvedBox: defaultBox,
-        measuredLuminance: 245,
-        textInkHex: "#121210",
+        measuredLuminance: isDarkPaper ? 26 : 245,
+        textInkHex,
         logoCorner: "bottom_right",
         logoVariant,
       },
@@ -983,12 +1081,12 @@ async function generateStarterCardPlate(input: {
   cardId: string;
   specVersion: number;
   prompt: string;
-}): Promise<{ plateKey: string; plateDataUrl: string } | null> {
+}): Promise<{ plateKey: string; plateDataUrl: string; pngBuffer: Buffer } | null> {
   const providers = getProviders();
   try {
     const plate = await withSoftTimeout(
       providers.imagePlate.generateCleanPlate({
-        prompt: `${input.prompt}. Editorial warm still-life photography, single seamless full-bleed photograph, no collage, no split frame, no border, natural daylight, minimal clutter, zero text, zero words, zero letters, zero logos.`,
+        prompt: input.prompt,
         aspectRatio: "4:5",
         correlationId: getCorrelationId(),
       }),
@@ -1016,6 +1114,7 @@ async function generateStarterCardPlate(input: {
     return {
       plateKey,
       plateDataUrl: `data:${mime};base64,${plate.pngBuffer.toString("base64")}`,
+      pngBuffer: plate.pngBuffer,
     };
   } catch (err) {
     logger.warn(
@@ -1031,9 +1130,14 @@ async function renderAndUploadStarterCard(input: {
   card: StarterPostCardRecord;
   spec: VisualSpec;
   specVersion: number;
-  plate: { plateKey: string; plateDataUrl: string } | null;
+  plate: { plateKey: string; plateDataUrl: string; pngBuffer: Buffer } | null;
   brandLogoDataUrl?: string | null;
   effectiveBrandName?: string;
+  fontCssUrls?: string[];
+  fontFaceCss?: string;
+  extraPaletteHexes?: string[];
+  avoidRecentCompositions?: string[];
+  onCompositionSummary?: (summary: string) => void;
 }): Promise<StarterPostCardRecord> {
   const providers = getProviders();
   const nextSpec: VisualSpec = structuredClone(input.spec);
@@ -1041,7 +1145,7 @@ async function renderAndUploadStarterCard(input: {
     if (input.plate) {
       nextSpec.slides[0].cleanPlateR2Key = input.plate.plateKey;
       nextSpec.slides[0].layoutMode = "bottom_paper_band";
-    } else if (nextSpec.slides[0].layoutMode === "bottom_paper_band") {
+    } else if (nextSpec.slides[0].layoutMode !== "svg_data") {
       nextSpec.slides[0].layoutMode = "matte_editorial";
     }
   }
@@ -1049,11 +1153,95 @@ async function renderAndUploadStarterCard(input: {
   const plateDataUrlsBySlide = input.plate
     ? { 0: input.plate.plateDataUrl }
     : undefined;
-  const html = compileVisualSpecToHtml(nextSpec, {
-    plateDataUrlsBySlide,
-    brandLogoDataUrl: input.brandLogoDataUrl,
-    brandName: input.effectiveBrandName || undefined,
-  });
+
+  let html = "";
+  if (providers.mode === "live") {
+    try {
+      const composed = await withSoftTimeout(
+        providers.vision.composeBespokeVisual({
+          format: input.card.visualFormat === "pdf_deck" ? "pdf_deck" : "single",
+          aspectRatio: "4:5",
+          topic: nextSpec.slides[0]?.headline ?? input.card.tag,
+          captionExcerpt: input.card.bodyText.slice(0, 500),
+          authorSignature: nextSpec.authorSignature,
+          brandBlendUsed: nextSpec.brandBlendUsed,
+          brandName: nextSpec.brandBlendUsed ? input.effectiveBrandName : undefined,
+          hasBrandLogo: Boolean(nextSpec.brandBlendUsed && input.brandLogoDataUrl),
+          palette: {
+            primaryHex: nextSpec.palette.accentHex,
+            secondaryHex: nextSpec.palette.secondaryHex ?? nextSpec.palette.accentHex,
+            paperHex: nextSpec.palette.paperHex,
+            inkHex: nextSpec.palette.inkHex,
+            ...(nextSpec.brandBlendUsed && input.extraPaletteHexes?.length
+              ? { extraHexes: input.extraPaletteHexes }
+              : {}),
+          },
+          fonts: nextSpec.fonts,
+          artMedium: nextSpec.artMedium,
+          slides: nextSpec.slides.map((s) => ({
+            slideIndex: s.slideIndex,
+            kind: s.kind,
+            ...(s.eyebrow ? { eyebrow: s.eyebrow } : {}),
+            headline: s.headline,
+            ...(s.supportingText ? { supportingText: s.supportingText } : {}),
+          })),
+          platePngBuffer: input.plate?.pngBuffer,
+          avoidRecentCompositions: input.avoidRecentCompositions ?? [],
+          entropyNonce: randomUUID().slice(0, 8),
+        }),
+        14_000,
+        `compose_starter_${input.card.id}`
+      );
+      const wrapped = sanitizeAndWrapBespokeVisualHtml({
+        styleCss: composed.styleCss,
+        slidesHtml: composed.slidesHtml,
+        expectedSlideCount: nextSpec.slides.length,
+        requirePlate0: Boolean(input.plate),
+        plateDataUrlsBySlide,
+        brandBlendUsed: nextSpec.brandBlendUsed,
+        brandLogoDataUrl: input.brandLogoDataUrl,
+        brandName: input.effectiveBrandName,
+        expectedPrimaryHeadline: nextSpec.slides[0]?.headline,
+        palette: {
+          primaryHex: nextSpec.palette.accentHex,
+          secondaryHex: nextSpec.palette.secondaryHex ?? nextSpec.palette.accentHex,
+          paperHex: nextSpec.palette.paperHex,
+          inkHex: nextSpec.palette.inkHex,
+        },
+        fonts: {
+          displayFont: nextSpec.fonts.displayFont,
+          bodyFont: nextSpec.fonts.bodyFont,
+          ...(nextSpec.brandBlendUsed
+            ? {
+                extractedFontCssUrls: input.fontCssUrls,
+                extractedFontFaceCss: input.fontFaceCss,
+              }
+            : {}),
+        },
+      });
+      if (wrapped.ok) {
+        html = wrapped.html;
+        nextSpec.bespokeHtmlComposed = true;
+        nextSpec.compositionSummary = composed.compositionSummary;
+        input.onCompositionSummary?.(composed.compositionSummary);
+      }
+    } catch (composeErr) {
+      logger.warn(
+        { composeErr, cardId: input.card.id },
+        "Starter bespoke visual composition degraded cleanly to fallback compiler"
+      );
+    }
+  }
+
+  if (!html) {
+    html = compileVisualSpecToHtml(nextSpec, {
+      plateDataUrlsBySlide,
+      brandLogoDataUrl: input.brandLogoDataUrl,
+      brandName: input.effectiveBrandName || undefined,
+      extractedFontCssUrls: nextSpec.brandBlendUsed ? input.fontCssUrls : undefined,
+      extractedFontFaceCss: nextSpec.brandBlendUsed ? input.fontFaceCss : undefined,
+    });
+  }
 
   try {
     if (input.card.visualFormat === "pdf_deck") {
@@ -1357,7 +1545,42 @@ export async function runGenerateStarterPostsWorkflow(input: {
       },
     ];
 
-    const fallbackPlateScene = `Warm minimalist founder workspace still life, natural window sunlight, ceramic espresso cup and linen notebook on timber desk${effectiveBrandName ? `, subtle aesthetic nodding to ${effectiveBrandName}` : ""}, clean composition`;
+    const personalPalettes = [
+      {
+        paperHex: "#F4F1EA",
+        inkHex: "#151412",
+        accentHex: "#B84A27",
+        secondaryHex: "#2F4858",
+        displayFont: "Fraunces",
+        bodyFont: "DM Sans",
+        artMedium: "Cinematic Editorial Photography",
+      },
+      {
+        paperHex: "#141615",
+        inkHex: "#FAF7F2",
+        accentHex: "#D4A373",
+        secondaryHex: "#4F6D7A",
+        displayFont: "Syne",
+        bodyFont: "Plus Jakarta Sans",
+        artMedium: "Hand-Drawn Editorial Ink & Collage",
+      },
+      {
+        paperHex: "#EEF1ED",
+        inkHex: "#121814",
+        accentHex: "#1B4332",
+        secondaryHex: "#52796F",
+        displayFont: "Newsreader",
+        bodyFont: "Inter",
+        artMedium: "Tactile Architectural 3D & Vector Study",
+      },
+    ] as const;
+
+    const brandDomainCue = effectiveBrandName
+      ? ` aligned with ${effectiveBrandName} colors (${state.primaryHex})`
+      : "";
+    const fallbackScene1 = `Moody architectural lighting on domain craft tools${brandDomainCue}`;
+    const fallbackScene2 = `Hand-drawn editorial fountain-ink & spot-color conceptual illustration${brandDomainCue}`;
+    const fallbackScene3 = `Tactile sculpted ceramic and anodized aluminum modular forms in studio light${brandDomainCue}`;
 
     const cardSpecs: VisualSpec[] = [
       buildStarterSlideVisualSpec({
@@ -1368,9 +1591,13 @@ export async function runGenerateStarterPostsWorkflow(input: {
         eyebrow: res.data.quotePost.eyebrow,
         headline: res.data.quotePost.quoteHeadline,
         supportingText: res.data.quotePost.supportingText,
-        cleanPlatePrompt:
-          res.data.quotePost.cleanPlatePrompt ??
-          `${fallbackPlateScene}, calm architectural shadows`,
+        cleanPlatePrompt: res.data.quotePost.cleanPlatePrompt || fallbackScene1,
+        artMedium: personalPalettes[0].artMedium,
+        overridePalette: personalPalettes[0],
+        overrideFonts: {
+          displayFont: personalPalettes[0].displayFont,
+          bodyFont: personalPalettes[0].bodyFont,
+        },
       }),
       buildStarterSlideVisualSpec({
         card: baseCards[1]!,
@@ -1384,9 +1611,13 @@ export async function runGenerateStarterPostsWorkflow(input: {
         supportingText:
           res.data.comparisonPost.supportingText ??
           `${res.data.comparisonPost.compLeftStat} · ${res.data.comparisonPost.compRightStat}`,
-        cleanPlatePrompt:
-          res.data.comparisonPost.cleanPlatePrompt ??
-          `${fallbackPlateScene}, tactile paper dossier and brass pen`,
+        cleanPlatePrompt: res.data.comparisonPost.cleanPlatePrompt || fallbackScene2,
+        artMedium: personalPalettes[1].artMedium,
+        overridePalette: personalPalettes[1],
+        overrideFonts: {
+          displayFont: personalPalettes[1].displayFont,
+          bodyFont: personalPalettes[1].bodyFont,
+        },
       }),
       buildStarterSlideVisualSpec({
         card: baseCards[2]!,
@@ -1396,9 +1627,13 @@ export async function runGenerateStarterPostsWorkflow(input: {
         eyebrow: res.data.carouselPost.eyebrow ?? "Playbook",
         headline: res.data.carouselPost.slides[0] ?? "5-Step Framework",
         carouselSlides: res.data.carouselPost.slides,
-        cleanPlatePrompt:
-          res.data.carouselPost.coverPlatePrompt ??
-          `${fallbackPlateScene}, neatly stacked index cards in morning light`,
+        cleanPlatePrompt: res.data.carouselPost.coverPlatePrompt || fallbackScene3,
+        artMedium: personalPalettes[2].artMedium,
+        overridePalette: personalPalettes[2],
+        overrideFonts: {
+          displayFont: personalPalettes[2].displayFont,
+          bodyFont: personalPalettes[2].bodyFont,
+        },
       }),
     ];
 
@@ -1409,14 +1644,24 @@ export async function runGenerateStarterPostsWorkflow(input: {
       "Art-directing 3 bespoke 4:5 editorial visuals…"
     );
 
-    const brandLogoDataUrl = state.hasCompanyBrand
+    const rawLogoUrl = state.hasCompanyBrand
       ? state.logoUrl?.trim() || core?.brand.logoDataUrl || null
       : null;
+    const brandLogoDataUrl = rawLogoUrl
+      ? await resolveStarterInlineLogoDataUrl(rawLogoUrl)
+      : null;
+    const starterFontCssUrls =
+      state.fontCssUrls ?? core?.brand.extractedFontCssUrls;
+    const starterFontFaceCss =
+      state.fontFaceCss ?? core?.brand.extractedFontFaceCss;
+    const starterPaletteHexes =
+      state.paletteHexes ?? core?.brand.paletteHexes;
 
     // Pipeline AI plate generation into a 10.2s-paced serialized BrowserRun queue so Cloudflare free tier does not 429
     let renderQueue: Promise<void> = Promise.resolve();
     let lastBrowserStartMs = 0;
     let completedRenders = 0;
+    const starterCompositionHistory: string[] = [];
     const renderedCards: Array<StarterPostCardRecord | undefined> = [
       undefined,
       undefined,
@@ -1429,7 +1674,7 @@ export async function runGenerateStarterPostsWorkflow(input: {
         cardId: card.id,
         specVersion: 1,
         prompt:
-          cardSpecs[idx]?.slides[0]?.cleanPlatePrompt || fallbackPlateScene,
+          cardSpecs[idx]?.slides[0]?.cleanPlatePrompt || fallbackScene1,
       });
 
       const task = async () => {
@@ -1474,6 +1719,13 @@ export async function runGenerateStarterPostsWorkflow(input: {
             plate: resolvedPlate,
             brandLogoDataUrl,
             effectiveBrandName,
+            fontCssUrls: starterFontCssUrls,
+            fontFaceCss: starterFontFaceCss,
+            extraPaletteHexes: starterPaletteHexes,
+            avoidRecentCompositions: [...starterCompositionHistory],
+            onCompositionSummary: (summary) => {
+              starterCompositionHistory.push(summary);
+            },
           });
         } catch {
           renderedCards[idx] = {
@@ -1649,25 +1901,25 @@ export async function runRegenerateStarterCardVisualWorkflow(input: {
     (card.visualCard.kind === "comparison_card"
       ? `${card.visualCard.compLeftStat} · ${card.visualCard.compRightStat}`
       : undefined);
-  const platePrompt =
-    card.visualSpec?.slides[0]?.cleanPlatePrompt ??
-    `Warm editorial still life photography representing ${headline}, natural daylight, uncluttered timber desk surface, calm atmosphere`;
+  const previousComposition = card.visualSpec?.compositionSummary;
+  const platePrompt = `Original domain-grounded editorial visual artwork interpreting "${headline}"${
+    effectiveBrandName ? ` for ${effectiveBrandName}` : ""
+  }. Avoid coffee cup / notebook / desk cliches.`;
 
-  const spec =
-    card.visualSpec ??
-    buildStarterSlideVisualSpec({
-      card,
-      state,
-      authorDisplayName,
-      effectiveBrandName,
-      headline,
-      supportingText,
-      cleanPlatePrompt: platePrompt,
-      carouselSlides:
-        card.visualCard.kind === "pdf_carousel"
-          ? card.visualCard.slides
-          : undefined,
-    });
+  const spec = buildStarterSlideVisualSpec({
+    card,
+    state,
+    authorDisplayName,
+    effectiveBrandName,
+    headline,
+    supportingText,
+    cleanPlatePrompt: platePrompt,
+    carouselSlides:
+      card.visualCard.kind === "pdf_carousel"
+        ? card.visualCard.slides
+        : undefined,
+    artMedium: `Fresh Bespoke Study (v${nextVersion})`,
+  });
 
   const plate = await generateStarterCardPlate({
     workspaceId: input.workspaceId,
@@ -1676,8 +1928,11 @@ export async function runRegenerateStarterCardVisualWorkflow(input: {
     prompt: platePrompt,
   });
 
-  const brandLogoDataUrl = state.hasCompanyBrand
+  const rawLogoUrl = state.hasCompanyBrand
     ? state.logoUrl?.trim() || core?.brand.logoDataUrl || null
+    : null;
+  const brandLogoDataUrl = rawLogoUrl
+    ? await resolveStarterInlineLogoDataUrl(rawLogoUrl)
     : null;
   const renderedCard = await renderAndUploadStarterCard({
     workspaceId: input.workspaceId,
@@ -1687,6 +1942,10 @@ export async function runRegenerateStarterCardVisualWorkflow(input: {
     plate,
     brandLogoDataUrl,
     effectiveBrandName,
+    fontCssUrls: state.fontCssUrls ?? core?.brand.extractedFontCssUrls,
+    fontFaceCss: state.fontFaceCss ?? core?.brand.extractedFontFaceCss,
+    extraPaletteHexes: state.paletteHexes ?? core?.brand.paletteHexes,
+    avoidRecentCompositions: previousComposition ? [previousComposition] : [],
   });
 
   const updated = updateOnboardingState(input.workspaceId, (draft) => {

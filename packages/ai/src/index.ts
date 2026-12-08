@@ -177,6 +177,18 @@ export async function assembleSixLayerCaption(
   };
 }
 
+export const BANNED_VISUAL_CLICHES = [
+  "coffee cup",
+  "espresso mug",
+  "open blank notebook",
+  "journal beside coffee",
+  "fountain pen",
+  "rotary telephone",
+  "wooden desk by a window",
+  "laptop on cafe table",
+  "potted olive tree",
+] as const;
+
 export interface ArtDirectorPlanInput {
   gateway: LlmGatewayPort;
   workspaceId: string;
@@ -187,8 +199,24 @@ export interface ArtDirectorPlanInput {
   customArtDirection?: string;
   brandBlend: boolean;
   brandPrimaryHex: string;
+  brandSecondaryHex?: string;
+  brandPaperHex?: string;
+  brandInkHex?: string;
+  brandPaletteHexes?: string[];
+  brandDisplayFont?: string;
+  brandBodyFont?: string;
   brandName: string;
+  brandOneLiner?: string;
   authorSignature: string;
+  authorHeadline?: string;
+  postType?: GuidedPostType;
+  avoidRecentVisuals?: Array<{
+    medium?: string;
+    composition?: string;
+    subject?: string;
+  }>;
+  preferAiPlate?: boolean;
+  entropyNonce?: string;
 }
 
 export function resolveVisualFormatChoice(input: {
@@ -204,6 +232,14 @@ export function resolveVisualFormatChoice(input: {
       input.captionBody
     ) && !input.customArtDirection;
   return hasListOrPlaybook ? "pdf_deck" : "single";
+}
+
+function normalizeValidHex(raw: string | undefined, fallback: string): string {
+  if (!raw) return fallback;
+  const trimmed = raw.trim();
+  const withHash = trimmed.startsWith("#") ? trimmed : `#${trimmed}`;
+  if (/^#[0-9A-Fa-f]{6}$/.test(withHash)) return withHash.toUpperCase();
+  return fallback;
 }
 
 export async function planAutonomousVisualSpec(
@@ -223,7 +259,33 @@ export async function planAutonomousVisualSpec(
     return { resolvedFormat: "none", spec: null, costMicros: 0 };
   }
 
-  const accentHex = input.brandBlend ? input.brandPrimaryHex : "#134E8E";
+  const lockedPrimaryHex = normalizeValidHex(input.brandPrimaryHex, "#134E8E");
+  const lockedSecondaryHex = normalizeValidHex(
+    input.brandSecondaryHex,
+    lockedPrimaryHex
+  );
+  const lockedPaperHex = normalizeValidHex(input.brandPaperHex, "#F7F6F2");
+  const lockedInkHex = normalizeValidHex(input.brandInkHex, "#121210");
+  const lockedDisplayFont =
+    input.brandDisplayFont?.trim() || "Instrument Serif";
+  const lockedBodyFont = input.brandBodyFont?.trim() || "Inter";
+
+  const brandPalette = input.brandBlend
+    ? {
+        primaryHex: lockedPrimaryHex,
+        secondaryHex: lockedSecondaryHex,
+        paperHex: lockedPaperHex,
+        inkHex: lockedInkHex,
+        extraHexes: (input.brandPaletteHexes ?? []).slice(0, 6),
+      }
+    : undefined;
+  const brandFonts = input.brandBlend
+    ? {
+        displayFont: lockedDisplayFont,
+        bodyFont: lockedBodyFont,
+      }
+    : undefined;
+
   const llmRes = await input.gateway.generateStructured({
     task: "art_director",
     promptId: "art-director",
@@ -233,11 +295,20 @@ export async function planAutonomousVisualSpec(
       proof: input.proof ?? "",
       captionBody: input.captionBody,
       visualFormat: resolvedFormat,
+      postType: input.postType ?? "story",
       customArtDirection: input.customArtDirection ?? "",
       brandBlend: input.brandBlend,
-      brandName: input.brandName,
-      accentHex,
+      brandName: input.brandBlend ? input.brandName : "",
+      brandOneLiner: input.brandBlend ? input.brandOneLiner ?? "" : "",
+      accentHex: input.brandBlend ? lockedPrimaryHex : "#134E8E",
+      brandPalette,
+      brandFonts,
       authorSignature: input.authorSignature,
+      authorHeadline: input.authorHeadline ?? "",
+      bannedVisualCliches: BANNED_VISUAL_CLICHES,
+      avoidRecentVisuals: (input.avoidRecentVisuals ?? []).slice(0, 8),
+      preferAiPlate: input.preferAiPlate ?? false,
+      entropyNonce: input.entropyNonce ?? "",
     },
     workspaceId: input.workspaceId,
     correlationId: getCorrelationId(),
@@ -247,11 +318,32 @@ export async function planAutonomousVisualSpec(
   const spec: VisualSpec = {
     ...llmRes.data,
     brandBlendUsed: input.brandBlend,
-    palette: {
-      paperHex: "#F7F6F2",
-      inkHex: "#121210",
-      accentHex,
-    },
+    palette: input.brandBlend
+      ? {
+          paperHex: lockedPaperHex,
+          inkHex: lockedInkHex,
+          accentHex: lockedPrimaryHex,
+          secondaryHex: lockedSecondaryHex,
+        }
+      : {
+          paperHex: normalizeValidHex(llmRes.data.palette?.paperHex, "#F7F6F2"),
+          inkHex: normalizeValidHex(llmRes.data.palette?.inkHex, "#121210"),
+          accentHex: normalizeValidHex(llmRes.data.palette?.accentHex, "#134E8E"),
+          secondaryHex: normalizeValidHex(
+            llmRes.data.palette?.secondaryHex,
+            normalizeValidHex(llmRes.data.palette?.accentHex, "#134E8E")
+          ),
+        },
+    fonts: input.brandBlend
+      ? {
+          displayFont: lockedDisplayFont,
+          bodyFont: lockedBodyFont,
+        }
+      : {
+          displayFont:
+            llmRes.data.fonts?.displayFont?.trim() || "Instrument Serif",
+          bodyFont: llmRes.data.fonts?.bodyFont?.trim() || "Inter",
+        },
     authorSignature: input.authorSignature,
     slides: budgetedSlides,
   };

@@ -1,5 +1,6 @@
 "use client";
 
+import type { PostIdeaSuggestion } from "@brandtopost/contracts";
 import type {
   PostComposerType,
   SuggestedPostIdeaItem,
@@ -24,11 +25,78 @@ import {
   getPostsWorkspaceSnapshotAction,
   publishNowAction,
   schedulePostAction,
-  suggestPostIdeasAction,
   updatePostCopyAndStatusAction,
   uploadCustomPostVisualAction,
   type PostsWorkspaceSnapshot,
 } from "../actions";
+
+function buildClientGroundedIdeasFallback(
+  ws: WorkspaceCoreState,
+  voiceName: string,
+  brandBlend: boolean
+): SuggestedPostIdeaItem[] {
+  const useBrand = brandBlend && ws.brand.companyBrandEnabled;
+  const brand = ws.brand.brandName.trim();
+  const oneLiner = ws.brand.categoryOneLiner.trim();
+  if (useBrand && brand) {
+    return [
+      {
+        label: `Why we built ${brand}`.slice(0, 38),
+        type: "story",
+        topic: oneLiner
+          ? `The exact gap that led us to build ${brand}: ${oneLiner}`.slice(0, 220)
+          : `What surprised us most while building ${brand}`,
+        proof: "",
+      },
+      {
+        label: `${brand} behind the scenes`.slice(0, 38),
+        type: "bts",
+        topic: `How our team at ${brand} maintains quality under real client deadlines`,
+        proof: "",
+      },
+      {
+        label: `Industry myth in ${brand}'s space`.slice(0, 38),
+        type: "contrarian",
+        topic: oneLiner
+          ? `What most teams still get wrong about ${oneLiner.slice(0, 120)}`
+          : `One common industry habit we refuse to follow at ${brand}`,
+        proof: "",
+      },
+      {
+        label: `${brand} delivery playbook`.slice(0, 38),
+        type: "howto",
+        topic: `A practical breakdown of how ${brand} ships consistent work for clients`,
+        proof: "",
+      },
+    ];
+  }
+  return [
+    {
+      label: "Lesson from this week",
+      type: "story",
+      topic: `A real operator lesson from my work this week in ${voiceName}`,
+      proof: "",
+    },
+    {
+      label: "Unpopular industry view",
+      type: "contrarian",
+      topic: `An industry habit almost everyone copies that rarely holds up in practice`,
+      proof: "",
+    },
+    {
+      label: "3-step practical breakdown",
+      type: "howto",
+      topic: `How I break down a complex recurring problem in 3 focused steps`,
+      proof: "",
+    },
+    {
+      label: "Behind the scenes",
+      type: "bts",
+      topic: `A real trade-off I made this week and why I chose the simpler option`,
+      proof: "",
+    },
+  ];
+}
 
 type PostsFilterTab = "all" | "draft" | "planned" | "scheduled";
 type ComposerMode = "ai" | "manual";
@@ -143,6 +211,24 @@ export function PostsStudio({
       : []
   );
   const ideaFetchSeqRef = useRef<number>(0);
+  const ideaAbortRef = useRef<AbortController | null>(null);
+  const prevBrandEnabledRef = useRef<boolean>(initialWs.brand.companyBrandEnabled);
+
+  // Sync updated server props on soft navigation (e.g. after saving Brand DNA on /company)
+  useEffect(() => {
+    setWs(initialWs);
+  }, [initialWs]);
+
+  // Immediately enable Mention [Brand] and trigger idea refresh when Company Brand transitions on
+  useEffect(() => {
+    const wasEnabled = prevBrandEnabledRef.current;
+    const isNowEnabled = ws.brand.companyBrandEnabled;
+    if (!wasEnabled && isNowEnabled) {
+      setBrandBlend(true);
+      setIdeasLoadedKey("");
+    }
+    prevBrandEnabledRef.current = isNowEnabled;
+  }, [ws.brand.companyBrandEnabled, ws.brand.brandName]);
 
   // Custom dropdown open state ("type" | "voice" | "visual" | null)
   const [openMenu, setOpenMenu] = useState<
@@ -301,7 +387,8 @@ export function PostsStudio({
         if (
           parsed.table === "posts" ||
           parsed.table === "visual_specs" ||
-          parsed.table === "writing_styles"
+          parsed.table === "writing_styles" ||
+          parsed.table === "onboarding_runs"
         ) {
           void getPostsWorkspaceSnapshotAction().then((snap) => {
             if (
@@ -342,44 +429,103 @@ export function PostsStudio({
 
   const loadIdeasForContext = useCallback(
     async (opts: { forceRefresh: boolean; excludeLabels?: string[] }) => {
+      ideaAbortRef.current?.abort();
+      const controller = new AbortController();
+      ideaAbortRef.current = controller;
       const seq = ++ideaFetchSeqRef.current;
       setIdeasLoading(true);
       try {
-        const res = await suggestPostIdeasAction({
-          voiceStyleId: activeVoiceId,
-          brandBlend: effectiveBrandBlend,
-          excludeLabels: opts.excludeLabels,
-          forceRefresh: opts.forceRefresh,
-        });
-        if (seq !== ideaFetchSeqRef.current) return;
-        setWs(res.ws);
-        setActiveIdeas(res.ideas);
-        setIdeasLoadedKey(res.contextKey || currentIdeaContextKey);
+        const requestIdeas = async () => {
+          const res = await fetch("/api/posts/ideas", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              voiceStyleId: activeVoiceId,
+              brandBlend: effectiveBrandBlend,
+              excludeLabels: opts.excludeLabels,
+              forceRefresh: opts.forceRefresh,
+            }),
+            signal: controller.signal,
+          });
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+          }
+          return (await res.json()) as {
+            ideas: PostIdeaSuggestion[];
+            contextKey: string;
+            fromCache?: boolean;
+          };
+        };
+
+        let payload: {
+          ideas: PostIdeaSuggestion[];
+          contextKey: string;
+        };
+        try {
+          payload = await requestIdeas();
+        } catch (firstErr) {
+          if (
+            controller.signal.aborted ||
+            (firstErr instanceof Error && firstErr.name === "AbortError")
+          ) {
+            return;
+          }
+          await new Promise((r) => window.setTimeout(r, 350));
+          if (controller.signal.aborted) return;
+          payload = await requestIdeas();
+        }
+
+        if (seq !== ideaFetchSeqRef.current || controller.signal.aborted) return;
+        const resolvedIdeas =
+          Array.isArray(payload.ideas) && payload.ideas.length > 0
+            ? payload.ideas
+            : buildClientGroundedIdeasFallback(
+                ws,
+                activeVoice?.name ?? "My own voice",
+                effectiveBrandBlend
+              );
+        setActiveIdeas(resolvedIdeas);
+        setIdeasLoadedKey(payload.contextKey || currentIdeaContextKey);
         if (opts.forceRefresh) {
           const merged = Array.from(
             new Set([
               ...seenIdeaLabelsRef.current,
-              ...res.ideas.map((i) => i.label),
+              ...resolvedIdeas.map((i) => i.label),
             ])
           ).slice(-16);
           seenIdeaLabelsRef.current = merged;
         } else {
-          seenIdeaLabelsRef.current = res.ideas.map((i) => i.label);
+          seenIdeaLabelsRef.current = resolvedIdeas.map((i) => i.label);
         }
-        if (res.error) {
-          showToast(res.error);
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof Error && err.name === "AbortError")
+        ) {
+          return;
         }
-      } catch {
         if (seq === ideaFetchSeqRef.current) {
-          showToast("Could not load ideas right now — click ↻ More to retry.");
+          setIdeasLoadedKey(currentIdeaContextKey);
+          setActiveIdeas((prev) =>
+            prev.length > 0
+              ? prev
+              : buildClientGroundedIdeasFallback(
+                  ws,
+                  activeVoice?.name ?? "My own voice",
+                  effectiveBrandBlend
+                )
+          );
+          if (opts.forceRefresh) {
+            showToast("Showing workspace ideas — click ↻ More again to fetch new ones.");
+          }
         }
       } finally {
-        if (seq === ideaFetchSeqRef.current) {
+        if (seq === ideaFetchSeqRef.current && !controller.signal.aborted) {
           setIdeasLoading(false);
         }
       }
     },
-    [activeVoiceId, effectiveBrandBlend, currentIdeaContextKey]
+    [activeVoiceId, activeVoice?.name, effectiveBrandBlend, currentIdeaContextKey, ws]
   );
 
   // Auto-load tailored ideas whenever Brand DNA / Voice / Brand toggle changes
@@ -1443,12 +1589,6 @@ export function PostsStudio({
                     }
                     className="inline-flex items-center gap-1 text-[11px] font-medium text-cobalt hover:underline ml-1 disabled:opacity-50"
                   >
-                    {ideasLoading && (
-                      <span
-                        className="w-3 h-3 rounded-full border-[1.5px] border-cobalt border-t-transparent animate-spin"
-                        aria-hidden="true"
-                      />
-                    )}
                     <span>{ideasLoading ? "Refreshing…" : "↻ More"}</span>
                   </button>
                 </div>
@@ -1823,7 +1963,9 @@ export function PostsStudio({
                         onChange={(e) => setBrandBlend(e.target.checked)}
                         className="accent-ink rounded"
                       />
-                      <span>Mention {ws.brand.brandName}</span>
+                      <span>
+                        Mention {ws.brand.brandName.trim() || "my brand"}
+                      </span>
                     </label>
                   )}
                 </div>
