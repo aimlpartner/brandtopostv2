@@ -212,4 +212,33 @@ describe("@brandtopost/core state machines & TCPA policies", () => {
     expect(second.fromCache).toBe(true);
     expect(second.ideas).toEqual(first.ideas);
   });
+
+  it("emits strictly non-decreasing progress milestones through >= 96% when generating a post + single visual", async () => {
+    const workspaceId = "00000000-0000-4000-a000-000000000089";
+    getOrCreateWorkspaceCoreState({
+      workspaceId,
+      ownerUserId: "user_89",
+      fullName: "Garvit Bansal",
+    });
+
+    const events: Array<{ percent: number; stage: string }> = [];
+    const post = await runPostGenerateWorkflow({
+      workspaceId,
+      postType: "contrarian",
+      topic: "Why production teams need peer-vetted crew booking instead of WhatsApp chains",
+      brandBlend: true,
+      requestedVisualFormat: "single",
+      onProgress: (evt) => {
+        events.push({ percent: evt.percent, stage: evt.stage });
+      },
+    });
+
+    expect(post.visualFormat).toBe("single");
+    expect(post.visualStatus).toBe("ready");
+    expect(events.length).toBeGreaterThanOrEqual(5);
+    for (let i = 1; i < events.length; i += 1) {
+      expect(events[i]!.percent).toBeGreaterThanOrEqual(events[i - 1]!.percent);
+    }
+    expect(events.at(-1)!.percent).toBeGreaterThanOrEqual(96);
+  });
 });

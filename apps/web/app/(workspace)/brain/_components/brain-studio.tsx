@@ -14,6 +14,10 @@ import {
   type FormEvent,
 } from "react";
 import {
+  CircularProgressSpinner,
+  useTimedStageProgress,
+} from "../../../_components/progress-spinner";
+import {
   addBannedPhraseAction,
   addBrainStoryAction,
   addContrarianTakeAction,
@@ -334,8 +338,14 @@ export function BrainStudio({
     });
   };
 
+  const syncLinkedInProgress = useTimedStageProgress([
+    { upToPercent: 35, label: "Fetching LinkedIn posts…" },
+    { upToPercent: 75, label: "Extracting voice patterns…" },
+    { upToPercent: 95, label: "Updating Brain chapters…" },
+  ]);
+
   const handleSyncLinkedIn = () => {
-    startTransition(async () => {
+    void syncLinkedInProgress.runWithProgress(async () => {
       try {
         const updated = await syncLinkedInBrainAction();
         setWs(updated);
@@ -403,11 +413,22 @@ export function BrainStudio({
           {linkedinConnected ? (
             <button
               type="button"
-              disabled={isPending}
+              disabled={isPending || syncLinkedInProgress.isRunning}
               onClick={handleSyncLinkedIn}
-              className="px-3 py-1.5 bg-white border border-rule hover:border-ink text-xs font-medium rounded-lg text-ink transition-colors disabled:opacity-60"
+              className="px-3 py-1.5 bg-white border border-rule hover:border-ink text-xs font-medium rounded-lg text-ink transition-colors disabled:opacity-75 inline-flex items-center gap-1.5"
             >
-              Sync LinkedIn posts
+              {syncLinkedInProgress.isRunning ? (
+                <>
+                  <CircularProgressSpinner
+                    percent={syncLinkedInProgress.progress.percent}
+                    size="xs"
+                    tone="dark"
+                  />
+                  <span>Syncing…</span>
+                </>
+              ) : (
+                "Sync LinkedIn posts"
+              )}
             </button>
           ) : (
             <a

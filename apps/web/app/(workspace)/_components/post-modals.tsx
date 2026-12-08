@@ -8,6 +8,23 @@ import {
   inspectAndCleanCaption,
 } from "@brandtopost/lint";
 import { useEffect, useState } from "react";
+import { CircularProgressSpinner } from "../../_components/progress-spinner";
+
+function usePendingActionPercent(active: boolean) {
+  const [percent, setPercent] = useState(0);
+  useEffect(() => {
+    if (!active) {
+      setPercent(0);
+      return;
+    }
+    setPercent(12);
+    const id = window.setInterval(() => {
+      setPercent((prev) => Math.min(92, prev + Math.max(1, (92 - prev) * 0.16)));
+    }, 140);
+    return () => window.clearInterval(id);
+  }, [active]);
+  return percent;
+}
 
 export interface PostEditorModalProps {
   post: WorkspacePostRecord | null;
@@ -34,13 +51,20 @@ export function PostEditorModal({
 }: PostEditorModalProps) {
   const [bodyText, setBodyText] = useState("");
   const [firstCommentText, setFirstCommentText] = useState("");
+  const [activeBtn, setActiveBtn] = useState<"save" | "planned" | null>(null);
+  const editorPercent = usePendingActionPercent(isPending && activeBtn !== null);
 
   useEffect(() => {
     if (post) {
       setBodyText(post.bodyText);
       setFirstCommentText(post.firstCommentText);
+      setActiveBtn(null);
     }
   }, [post]);
+
+  useEffect(() => {
+    if (!isPending) setActiveBtn(null);
+  }, [isPending]);
 
   if (!post) {
     return null;
@@ -163,18 +187,30 @@ export function PostEditorModal({
             <button
               type="button"
               disabled={isPending}
-              onClick={() =>
+              onClick={() => {
+                setActiveBtn("planned");
                 onSave({
                   postId: post.id,
                   expectedVersion: post.version,
                   bodyText,
                   firstCommentText,
                   nextStatus: "planned",
-                })
-              }
-              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-rule bg-white hover:border-ink text-ink"
+                });
+              }}
+              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-rule bg-white hover:border-ink text-ink disabled:opacity-70 inline-flex items-center gap-1.5"
             >
-              Save as Planned
+              {isPending && activeBtn === "planned" ? (
+                <>
+                  <CircularProgressSpinner
+                    percent={editorPercent}
+                    size="xs"
+                    tone="dark"
+                  />
+                  <span>Saving…</span>
+                </>
+              ) : (
+                "Save as Planned"
+              )}
             </button>
           ) : (
             <span />
@@ -191,17 +227,29 @@ export function PostEditorModal({
             <button
               type="button"
               disabled={isPending || bodyText.trim().length < 5}
-              onClick={() =>
+              onClick={() => {
+                setActiveBtn("save");
                 onSave({
                   postId: post.id,
                   expectedVersion: post.version,
                   bodyText,
                   firstCommentText,
-                })
-              }
-              className="px-4 py-2 text-xs font-medium rounded-lg bg-ink hover:bg-cobalt text-paper disabled:opacity-50"
+                });
+              }}
+              className="px-4 py-2 text-xs font-medium rounded-lg bg-ink hover:bg-cobalt text-paper disabled:opacity-50 inline-flex items-center gap-1.5"
             >
-              Save Changes
+              {isPending && activeBtn === "save" ? (
+                <>
+                  <CircularProgressSpinner
+                    percent={editorPercent}
+                    size="xs"
+                    tone="light"
+                  />
+                  <span>Saving…</span>
+                </>
+              ) : (
+                "Save Changes"
+              )}
             </button>
           </div>
         </div>
@@ -240,6 +288,12 @@ export function SchedulePostModal({
   const [schedDate, setSchedDate] = useState("2026-12-03");
   const [schedTime, setSchedTime] = useState("09:30");
   const [autoFirstComment, setAutoFirstComment] = useState(true);
+  const [activeBtn, setActiveBtn] = useState<"publish" | "schedule" | null>(null);
+  const schedPercent = usePendingActionPercent(isPending && activeBtn !== null);
+
+  useEffect(() => {
+    if (!isPending) setActiveBtn(null);
+  }, [isPending]);
 
   useEffect(() => {
     if (post) {
@@ -346,16 +400,28 @@ export function SchedulePostModal({
             <button
               type="button"
               disabled={isPending}
-              onClick={() =>
+              onClick={() => {
+                setActiveBtn("publish");
                 onPublishNow({
                   postId: post.id,
                   expectedVersion: post.version,
                   autoFirstComment,
-                })
-              }
-              className="px-3 py-2 text-xs font-medium rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 transition-colors"
+                });
+              }}
+              className="px-3 py-2 text-xs font-medium rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 transition-colors disabled:opacity-70 inline-flex items-center gap-1.5"
             >
-              Publish Now
+              {isPending && activeBtn === "publish" ? (
+                <>
+                  <CircularProgressSpinner
+                    percent={schedPercent}
+                    size="xs"
+                    tone="dark"
+                  />
+                  <span>Publishing…</span>
+                </>
+              ) : (
+                "Publish Now"
+              )}
             </button>
           ) : (
             <span />
@@ -372,18 +438,30 @@ export function SchedulePostModal({
             <button
               type="button"
               disabled={isPending}
-              onClick={() =>
+              onClick={() => {
+                setActiveBtn("schedule");
                 onConfirmSchedule({
                   postId: post.id,
                   expectedVersion: post.version,
                   scheduledDate: schedDate,
                   scheduledTime: schedTime,
                   autoFirstComment,
-                })
-              }
-              className="px-4 py-2 text-xs font-medium rounded-lg bg-ink hover:bg-cobalt text-paper transition-colors"
+                });
+              }}
+              className="px-4 py-2 text-xs font-medium rounded-lg bg-ink hover:bg-cobalt text-paper transition-colors disabled:opacity-70 inline-flex items-center gap-1.5"
             >
-              Confirm Schedule
+              {isPending && activeBtn === "schedule" ? (
+                <>
+                  <CircularProgressSpinner
+                    percent={schedPercent}
+                    size="xs"
+                    tone="light"
+                  />
+                  <span>Scheduling…</span>
+                </>
+              ) : (
+                "Confirm Schedule"
+              )}
             </button>
           </div>
         </div>

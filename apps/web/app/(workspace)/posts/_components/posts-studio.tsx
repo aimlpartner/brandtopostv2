@@ -15,17 +15,19 @@ import {
   SchedulePostModal,
 } from "../../_components/post-modals";
 import {
+  CircularProgressSpinner,
+  consumeNdjsonStream,
+  useSmoothServerProgress,
+} from "../../../_components/progress-spinner";
+import {
   clearDraftPrefillAction,
-  createManualPostAction,
-  generateGuidedPostAction,
   getPostsWorkspaceSnapshotAction,
   publishNowAction,
-  regeneratePostVisualAction,
   schedulePostAction,
   suggestPostIdeasAction,
-  switchPostVisualFormatAction,
   updatePostCopyAndStatusAction,
   uploadCustomPostVisualAction,
+  type PostsWorkspaceSnapshot,
 } from "../actions";
 
 type PostsFilterTab = "all" | "draft" | "planned" | "scheduled";
@@ -161,6 +163,31 @@ export function PostsStudio({
   );
   const [schedulingPost, setSchedulingPost] =
     useState<WorkspacePostRecord | null>(null);
+  const [lightboxPost, setLightboxPost] = useState<WorkspacePostRecord | null>(
+    null
+  );
+
+  // Real-time streaming percentage progress & double-click locks
+  const genProgress = useSmoothServerProgress();
+  const submittingRef = useRef(false);
+  const [pendingCardMeta, setPendingCardMeta] = useState<{
+    topic: string;
+    voiceName: string;
+    brandBlend: boolean;
+    wantsVisual: boolean;
+  } | null>(null);
+
+  const [visualProgressByPostId, setVisualProgressByPostId] = useState<
+    Record<string, { percent: number; nextCeiling: number; label: string }>
+  >({});
+  const busyVisualPostIdsRef = useRef<Set<string>>(new Set());
+
+  const [failedAssetKeys, setFailedAssetKeys] = useState<
+    Record<string, boolean>
+  >({});
+  const [loadedAssetKeys, setLoadedAssetKeys] = useState<
+    Record<string, boolean>
+  >({});
 
   const [isPending, startTransition] = useTransition();
   const [toast, setToast] = useState<string | null>(null);
@@ -170,6 +197,46 @@ export function PostsStudio({
     const timer = window.setTimeout(() => setToast(null), 3600);
     return () => window.clearTimeout(timer);
   }, [toast]);
+
+  // Smooth easing tick for per-post visual regeneration / switch overlays
+  const hasActiveVisualProgress = Object.keys(visualProgressByPostId).length > 0;
+  useEffect(() => {
+    if (!hasActiveVisualProgress) return;
+    const id = window.setInterval(() => {
+      setVisualProgressByPostId((prev) => {
+        const entries = Object.entries(prev);
+        if (entries.length === 0) return prev;
+        let changed = false;
+        const next: typeof prev = {};
+        for (const [k, item] of entries) {
+          if (item.percent < item.nextCeiling) {
+            const step = Math.max(0.4, (item.nextCeiling - item.percent) * 0.14);
+            next[k] = {
+              ...item,
+              percent: Math.min(item.nextCeiling, item.percent + step),
+            };
+            changed = true;
+          } else {
+            next[k] = item;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }, 160);
+    return () => window.clearInterval(id);
+  }, [hasActiveVisualProgress]);
+
+  // Close visual lightbox on Escape
+  useEffect(() => {
+    if (!lightboxPost) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setLightboxPost(null);
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [lightboxPost]);
 
   // Close ONLY the currently open custom popover when clicking outside its specific container or pressing Escape
   useEffect(() => {
@@ -325,90 +392,214 @@ export function PostsStudio({
     .replace(/^www\./i, "")
     .replace(/\/.*$/, "");
 
+  function runPostVisualStream(
+    postId: string,
+    payload: {
+      action: "regenerate" | "switch";
+      targetFormat?: "single" | "pdf_deck" | "none";
+      customArtDirection?: string;
+    },
+    initialLabel: string,
+    successMessage: string
+  ) {
+    if (busyVisualPostIdsRef.current.has(postId)) return;
+    busyVisualPostIdsRef.current.add(postId);
+    setVisualProgressByPostId((prev) => ({
+      ...prev,
+      [postId]: {
+        percent: 6,
+        nextCeiling: 18,
+        label: initialLabel,
+      },
+    }));
+
+    void (async () => {
+      try {
+        const res = await fetch(`/api/posts/${encodeURIComponent(postId)}/visual`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const done = await consumeNdjsonStream<
+          PostsWorkspaceSnapshot & { updatedPost?: WorkspacePostRecord | null }
+        >(res, (evt) => {
+          setVisualProgressByPostId((prev) => {
+            const cur = prev[postId];
+            return {
+              ...prev,
+              [postId]: {
+                percent: Math.max(cur?.percent ?? 0, Math.min(99, evt.percent)),
+                nextCeiling: Math.max(
+                  evt.percent,
+                  Math.min(99, evt.nextCeiling || evt.percent)
+                ),
+                label: evt.label || cur?.label || initialLabel,
+              },
+            };
+          });
+        });
+
+        setVisualProgressByPostId((prev) => ({
+          ...prev,
+          [postId]: {
+            percent: 100,
+            nextCeiling: 100,
+            label: "Done",
+          },
+        }));
+        await new Promise((r) => window.setTimeout(r, 180));
+        setWs(done.ws);
+        setPosts(done.posts);
+        router.refresh();
+        showToast(successMessage);
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : "Could not update visual right now — try again."
+        );
+      } finally {
+        busyVisualPostIdsRef.current.delete(postId);
+        setVisualProgressByPostId((prev) => {
+          const next = { ...prev };
+          delete next[postId];
+          return next;
+        });
+      }
+    })();
+  }
+
   function handleSubmitComposer(e: React.FormEvent) {
     e.preventDefault();
     setOpenMenu(null);
+    if (submittingRef.current) return;
 
     if (composerMode === "ai") {
       if (topic.trim().length < 3) {
         showToast("Tap one of the suggested ideas or type a quick topic first");
         return;
       }
-      startTransition(async () => {
+
+      submittingRef.current = true;
+      setPendingCardMeta({
+        topic: topic.trim(),
+        voiceName: activeVoice?.name ?? "My own voice",
+        brandBlend: effectiveBrandBlend,
+        wantsVisual: visualChoice !== "none",
+      });
+      genProgress.start("Loading your Brain, Brand DNA & voice…");
+
+      void (async () => {
         try {
-          const snap = await generateGuidedPostAction({
-            postType,
-            topic: topic.trim(),
-            proof: proof.trim() || undefined,
-            voiceStyleId: activeVoiceId,
-            brandBlend: effectiveBrandBlend,
-            requestedVisualFormat: visualChoice,
-            customArtDirection: customArtDirection.trim() || undefined,
+          const res = await fetch("/api/posts/generate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              mode: "ai",
+              postType,
+              topic: topic.trim(),
+              proof: proof.trim() || undefined,
+              voiceStyleId: activeVoiceId,
+              brandBlend: effectiveBrandBlend,
+              requestedVisualFormat: visualChoice,
+              customArtDirection: customArtDirection.trim() || undefined,
+            }),
           });
-          setWs(snap.ws);
-          setPosts(snap.posts);
-          if (snap.error || !snap.createdPost) {
-            showToast(
-              snap.error ?? "Post generation failed — please try again."
-            );
-            return;
-          }
+          const done = await consumeNdjsonStream<
+            PostsWorkspaceSnapshot & { createdPost?: WorkspacePostRecord }
+          >(res, (evt) => {
+            genProgress.pushServerEvent(evt);
+          });
+
+          await genProgress.finish("Post ready!");
+          setWs(done.ws);
+          setPosts(done.posts);
           setTopic("");
           setProof("");
           setCustomArtDirection("");
           setSelectedIdeaLabel(null);
           setFilterTab("all");
           router.refresh();
-          showToast(
-            snap.createdPost.visualFormat === "none"
-              ? "Text-only post assembled in your voice"
-              : `Assembled post + ${
-                  snap.createdPost.visualFormat === "pdf_deck"
-                    ? "Multi-Slide Vector PDF"
-                    : "Native 4:5 Visual"
-                }`
-          );
+
+          if (done.createdPost) {
+            showToast(
+              done.createdPost.visualFormat === "none"
+                ? "Text-only post assembled in your voice"
+                : `Assembled post + ${
+                    done.createdPost.visualFormat === "pdf_deck"
+                      ? "Multi-Slide Vector PDF"
+                      : "AI Art-Directed 4:5 Visual"
+                  }`
+            );
+          }
         } catch (err) {
+          genProgress.reset();
           showToast(
             err instanceof Error
               ? err.message
               : "Could not generate post right now — please try again."
           );
+        } finally {
+          submittingRef.current = false;
+          setPendingCardMeta(null);
         }
-      });
+      })();
     } else {
       if (manualText.trim().length < 5) {
         showToast("Write your LinkedIn post copy first");
         return;
       }
-      startTransition(async () => {
+
+      submittingRef.current = true;
+      const previewHook = (manualText.trim().split("\n")[0] ?? "").slice(0, 120);
+      setPendingCardMeta({
+        topic: previewHook,
+        voiceName: activeVoice?.name ?? "My own voice",
+        brandBlend: effectiveBrandBlend,
+        wantsVisual: visualChoice !== "none",
+      });
+      genProgress.start("Cleaning formatting & checking links…");
+
+      void (async () => {
         try {
-          const snap = await createManualPostAction({
-            bodyText: manualText.trim(),
-            voiceStyleId: activeVoiceId,
-            brandBlend: effectiveBrandBlend,
-            requestedVisualFormat: visualChoice,
-            customArtDirection: customArtDirection.trim() || undefined,
+          const res = await fetch("/api/posts/generate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              mode: "manual",
+              bodyText: manualText.trim(),
+              voiceStyleId: activeVoiceId,
+              brandBlend: effectiveBrandBlend,
+              requestedVisualFormat: visualChoice,
+              customArtDirection: customArtDirection.trim() || undefined,
+            }),
           });
-          setWs(snap.ws);
-          setPosts(snap.posts);
-          if (snap.error) {
-            showToast(snap.error);
-            return;
-          }
+          const done = await consumeNdjsonStream<
+            PostsWorkspaceSnapshot & { createdPost?: WorkspacePostRecord }
+          >(res, (evt) => {
+            genProgress.pushServerEvent(evt);
+          });
+
+          await genProgress.finish("Post saved!");
+          setWs(done.ws);
+          setPosts(done.posts);
           setManualText("");
           setCustomArtDirection("");
           setFilterTab("all");
           router.refresh();
           showToast("Added manual post with anti-slop & link check");
         } catch (err) {
+          genProgress.reset();
           showToast(
             err instanceof Error
               ? err.message
               : "Could not save manual post right now."
           );
+        } finally {
+          submittingRef.current = false;
+          setPendingCardMeta(null);
         }
-      });
+      })();
     }
   }
 
@@ -452,23 +643,42 @@ export function PostsStudio({
   }
 
   function renderPostMediaBlock(post: WorkspacePostRecord) {
+    const vp = visualProgressByPostId[post.id];
+
+    const wrapWithVisualOverlay = (inner: React.ReactNode) => (
+      <div className="relative">
+        {inner}
+        {vp && (
+          <div className="absolute inset-0 z-20 bg-[#F7F6F2]/88 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center border-y border-rule">
+            <CircularProgressSpinner
+              percent={vp.percent}
+              size="md"
+              tone="cobalt"
+              label={vp.label}
+            />
+          </div>
+        )}
+      </div>
+    );
+
     if (post.visualStatus === "generating" || post.visualStatus === "queued") {
-      return (
-        <div className="border-y border-[#E0DFDC] bg-[#F6F5F1] p-6 flex flex-col items-center justify-center min-h-[220px] gap-2 animate-pulse">
-          <div className="w-7 h-7 rounded-full border-2 border-ink border-t-transparent animate-spin" />
-          <div className="text-xs font-medium text-ink">
-            Art Director solving 4:5 layout &amp; Vision QC Gate…
-          </div>
-          <div className="text-[11px] font-mono text-muted">
-            gemini-nano-banana-2.1 → Cloudflare Browser Run
-          </div>
+      return wrapWithVisualOverlay(
+        <div className="border-y border-[#E0DFDC] bg-[#F6F5F1] p-6 flex flex-col items-center justify-center min-h-[240px] gap-2.5">
+          {!vp && (
+            <CircularProgressSpinner
+              percent={55}
+              size="md"
+              tone="cobalt"
+              label="Art Director designing 4:5 editorial visual…"
+            />
+          )}
         </div>
       );
     }
 
     // Engineering Rule 9: Degraded visual fallback never blocks post!
     if (post.visualStatus === "degraded_text_only") {
-      return (
+      return wrapWithVisualOverlay(
         <div className="mx-3.5 mb-2.5 p-3 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-between gap-3 text-xs">
           <div className="text-amber-900">
             <span className="font-semibold">Text-only ready:</span> Visual
@@ -476,26 +686,16 @@ export function PostsStudio({
           </div>
           <button
             type="button"
-            disabled={isPending}
-            onClick={() => {
-              startTransition(async () => {
-                try {
-                  const snap = await regeneratePostVisualAction({
-                    postId: post.id,
-                  });
-                  setWs(snap.ws);
-                  setPosts(snap.posts);
-                  showToast(snap.error ?? "Retried visual generation");
-                } catch (err) {
-                  showToast(
-                    err instanceof Error
-                      ? err.message
-                      : "Visual retry failed — try again."
-                  );
-                }
-              });
-            }}
-            className="px-2.5 py-1 rounded bg-amber-900 text-white text-[11px] font-medium shrink-0"
+            disabled={isPending || Boolean(vp)}
+            onClick={() =>
+              runPostVisualStream(
+                post.id,
+                { action: "regenerate" },
+                "Retrying AI visual…",
+                "Retried visual generation"
+              )
+            }
+            className="px-2.5 py-1 rounded bg-amber-900 text-white text-[11px] font-medium shrink-0 disabled:opacity-60"
           >
             ↻ Retry visual
           </button>
@@ -504,69 +704,46 @@ export function PostsStudio({
     }
 
     if (post.visualFormat === "none" || post.visualStatus === "none") {
-      return (
+      return wrapWithVisualOverlay(
         <div className="px-3.5 pb-2.5 flex items-center gap-2">
           <button
             type="button"
-            disabled={isPending}
-            onClick={() => {
-              startTransition(async () => {
-                try {
-                  const snap = await switchPostVisualFormatAction({
-                    postId: post.id,
-                    targetFormat: "single",
-                  });
-                  setWs(snap.ws);
-                  setPosts(snap.posts);
-                  showToast(snap.error ?? "Generated Native 4:5 visual");
-                } catch (err) {
-                  showToast(
-                    err instanceof Error
-                      ? err.message
-                      : "Visual generation failed."
-                  );
-                }
-              });
-            }}
-            className="flex-1 py-1.5 rounded-lg border border-dashed border-rule hover:border-ink text-[11px] text-muted hover:text-ink transition-colors"
+            disabled={isPending || Boolean(vp)}
+            onClick={() =>
+              runPostVisualStream(
+                post.id,
+                { action: "switch", targetFormat: "single" },
+                "Designing AI 4:5 visual…",
+                "Generated AI Art-Directed 4:5 visual"
+              )
+            }
+            className="flex-1 py-1.5 rounded-lg border border-dashed border-rule hover:border-ink text-[11px] text-muted hover:text-ink transition-colors disabled:opacity-60"
           >
             + Generate visual
           </button>
           <button
             type="button"
-            disabled={isPending}
-            onClick={() => {
-              startTransition(async () => {
-                try {
-                  const snap = await switchPostVisualFormatAction({
-                    postId: post.id,
-                    targetFormat: "pdf_deck",
-                  });
-                  setWs(snap.ws);
-                  setPosts(snap.posts);
-                  showToast(
-                    snap.error ?? "Generated multi-slide vector PDF deck"
-                  );
-                } catch (err) {
-                  showToast(
-                    err instanceof Error
-                      ? err.message
-                      : "PDF deck generation failed."
-                  );
-                }
-              });
-            }}
-            className="flex-1 py-1.5 rounded-lg border border-dashed border-rule hover:border-ink text-[11px] text-muted hover:text-ink transition-colors"
+            disabled={isPending || Boolean(vp)}
+            onClick={() =>
+              runPostVisualStream(
+                post.id,
+                { action: "switch", targetFormat: "pdf_deck" },
+                "Building multi-slide PDF deck…",
+                "Generated multi-slide vector PDF deck"
+              )
+            }
+            className="flex-1 py-1.5 rounded-lg border border-dashed border-rule hover:border-ink text-[11px] text-muted hover:text-ink transition-colors disabled:opacity-60"
           >
             + Generate PDF deck
           </button>
           <button
             type="button"
+            disabled={Boolean(vp)}
             onClick={() => {
               setUploadingPostId(post.id);
               uploadInputRef.current?.click();
             }}
-            className="px-2.5 py-1.5 rounded-lg border border-dashed border-rule hover:border-ink text-[11px] text-muted hover:text-ink transition-colors"
+            className="px-2.5 py-1.5 rounded-lg border border-dashed border-rule hover:border-ink text-[11px] text-muted hover:text-ink transition-colors disabled:opacity-60"
           >
             Upload
           </button>
@@ -575,7 +752,7 @@ export function PostsStudio({
     }
 
     if (post.visualFormat === "custom_upload" && post.uploadedMediaDataUrl) {
-      return (
+      return wrapWithVisualOverlay(
         <div className="border-y border-[#E0DFDC]">
           <img
             src={post.uploadedMediaDataUrl}
@@ -605,6 +782,10 @@ export function PostsStudio({
             .slice(0, 2)
             .toUpperCase();
 
+    const finalAssetUrl = post.finalAssetR2Key
+      ? `/api/posts/${encodeURIComponent(post.id)}/asset?kind=final&v=${post.version}`
+      : null;
+
     // Multi-Slide Vector LinkedIn PDF Deck Preview
     if (post.visualFormat === "pdf_deck" && slides.length > 0) {
       const total = slides.length;
@@ -615,6 +796,13 @@ export function PostsStudio({
         activeIdx === 0 && post.brandBlendUsed && ws.brand.companyBrandEnabled;
       const slideBg = isCoverDark ? accentHex : paperHex;
       const slideFg = isCoverDark ? "#FAF7F2" : "#121210";
+      const coverPlateUrl =
+        activeIdx === 0 && slides[0]?.cleanPlateR2Key
+          ? `/api/posts/${encodeURIComponent(post.id)}/asset?kind=plate&v=${post.version}`
+          : null;
+      const showCoverPlate = Boolean(
+        coverPlateUrl && !failedAssetKeys[coverPlateUrl]
+      );
       const pdfSlug =
         post.topic
           .toLowerCase()
@@ -622,7 +810,7 @@ export function PostsStudio({
           .replace(/^-|-$/g, "")
           .slice(0, 28) || "operator-deck";
 
-      return (
+      return wrapWithVisualOverlay(
         <div className="border-y border-[#E0DFDC]">
           <div className="px-3.5 py-2 bg-[#F3F2EF] flex items-center justify-between gap-2 text-[11.5px] text-[#00000099]">
             <span className="truncate font-medium text-[#000000cc]">
@@ -631,21 +819,53 @@ export function PostsStudio({
                 · {total} pages
               </span>
             </span>
-            <span className="text-[10.5px] font-mono text-[#00000099] shrink-0">
-              VECTOR PDF
-            </span>
+            {finalAssetUrl ? (
+              <a
+                href={`${finalAssetUrl}&download=1`}
+                className="text-[10.5px] font-mono text-cobalt hover:underline shrink-0"
+              >
+                Download PDF ↗
+              </a>
+            ) : (
+              <span className="text-[10.5px] font-mono text-[#00000099] shrink-0">
+                VECTOR PDF
+              </span>
+            )}
           </div>
 
           <div
             className="relative w-full aspect-[4/4.3] p-5 flex flex-col justify-between select-none overflow-hidden"
-            style={{ background: slideBg, color: slideFg }}
+            style={{ background: slideBg, color: showCoverPlate ? "#FAF7F2" : slideFg }}
           >
-            <div className="flex items-center justify-between">
+            {showCoverPlate && coverPlateUrl && (
+              <>
+                <img
+                  src={coverPlateUrl}
+                  alt={activeSlide?.headline ?? post.topic}
+                  onError={() =>
+                    setFailedAssetKeys((prev) => ({
+                      ...prev,
+                      [coverPlateUrl]: true,
+                    }))
+                  }
+                  className="absolute inset-0 w-full h-full object-cover"
+                />
+                <div
+                  className="absolute inset-0 pointer-events-none"
+                  style={{
+                    background:
+                      "linear-gradient(180deg, rgba(12,12,11,0.52) 0%, rgba(12,12,11,0.72) 60%, rgba(12,12,11,0.82) 100%)",
+                  }}
+                />
+              </>
+            )}
+
+            <div className="relative z-10 flex items-center justify-between">
               <span
                 className="w-6 h-6 rounded-full font-serif font-bold text-[10.5px] flex items-center justify-center overflow-hidden"
                 style={{
-                  background: isCoverDark ? "#FFFFFF" : "#121210",
-                  color: isCoverDark ? "#121210" : "#FAF7F2",
+                  background: isCoverDark || showCoverPlate ? "#FFFFFF" : "#121210",
+                  color: isCoverDark || showCoverPlate ? "#121210" : "#FAF7F2",
                 }}
               >
                 {post.brandBlendUsed && ws.brand.logoDataUrl ? (
@@ -663,9 +883,9 @@ export function PostsStudio({
               </span>
             </div>
 
-            <div className="my-auto pr-6 space-y-2">
+            <div className="relative z-10 my-auto pr-6 space-y-2">
               {activeSlide?.eyebrow && (
-                <div className="font-mono text-[9.5px] uppercase tracking-[0.14em] opacity-70">
+                <div className="font-mono text-[9.5px] uppercase tracking-[0.14em] opacity-75">
                   {activeSlide.eyebrow}
                 </div>
               )}
@@ -705,7 +925,7 @@ export function PostsStudio({
               )}
             </div>
 
-            <div className="flex items-center justify-between text-[10.5px] opacity-75 pt-2 border-t border-current/15">
+            <div className="relative z-10 flex items-center justify-between text-[10.5px] opacity-80 pt-2 border-t border-current/15">
               <span className="truncate pr-2">{footerSig}</span>
               <span className="text-[10px] shrink-0">Swipe →</span>
             </div>
@@ -719,7 +939,7 @@ export function PostsStudio({
                     [post.id]: activeIdx - 1,
                   }))
                 }
-                className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center text-sm shadow"
+                className="z-10 absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center text-sm shadow"
               >
                 ‹
               </button>
@@ -732,7 +952,7 @@ export function PostsStudio({
                   [post.id]: (activeIdx + 1) % total,
                 }))
               }
-              className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center text-sm shadow"
+              className="z-10 absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center text-sm shadow"
             >
               ›
             </button>
@@ -750,25 +970,74 @@ export function PostsStudio({
       );
     }
 
-    // Single 4:5 Autonomous Visual Preview (Bottom Paper Band / Vector SVG Data / Ink Sketch / Continuous Overlay)
+    // Single 4:5 Visual: Render the real R2-rendered 1080x1350 composite PNG whenever available!
     const primarySlide = slides[0];
     const mode = primarySlide?.layoutMode ?? "continuous_overlay";
+    const showRenderedImage = Boolean(
+      finalAssetUrl &&
+        post.visualStatus === "ready" &&
+        !failedAssetKeys[finalAssetUrl]
+    );
 
-    return (
+    if (showRenderedImage && finalAssetUrl) {
+      const isImgLoaded = Boolean(loadedAssetKeys[finalAssetUrl]);
+      return wrapWithVisualOverlay(
+        <div className="border-y border-[#E0DFDC]">
+          <button
+            type="button"
+            onClick={() => setLightboxPost(post)}
+            className="group relative block w-full aspect-[4/5] bg-[#EAE8E1] overflow-hidden text-left"
+            title="Click to inspect full 1080×1350 HD visual"
+          >
+            {!isImgLoaded && (
+              <div className="absolute inset-0 animate-pulse bg-[#EAE8E1] flex items-center justify-center text-[11px] font-mono text-muted">
+                Loading rendered 4:5 visual…
+              </div>
+            )}
+            <img
+              src={finalAssetUrl}
+              alt={primarySlide?.headline ?? post.topic}
+              onLoad={() =>
+                setLoadedAssetKeys((prev) => ({
+                  ...prev,
+                  [finalAssetUrl]: true,
+                }))
+              }
+              onError={() =>
+                setFailedAssetKeys((prev) => ({
+                  ...prev,
+                  [finalAssetUrl]: true,
+                }))
+              }
+              className={`w-full h-full object-cover block transition-opacity duration-200 ${
+                isImgLoaded ? "opacity-100" : "opacity-0"
+              }`}
+            />
+            <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-ink/80 text-paper text-[10.5px] font-medium shadow">
+              View HD ↗
+            </span>
+          </button>
+          {renderMediaControlFooter(post, "Switch to PDF")}
+        </div>
+      );
+    }
+
+    // Refined editorial fallback preview (fake mode or missing R2 asset; zero internal debug labels or QC scores)
+    return wrapWithVisualOverlay(
       <div className="border-y border-[#E0DFDC]">
         {mode === "bottom_paper_band" ? (
-          <div className="w-full aspect-[4/4.3] flex flex-col overflow-hidden">
+          <div className="w-full aspect-[4/4.5] flex flex-col overflow-hidden">
             <div
               className="flex-1 relative p-4 flex flex-col justify-between"
               style={{
                 background: `radial-gradient(circle at 72% 28%, ${accentHex} 0%, #0E1726 100%)`,
               }}
             >
-              <div className="flex items-center justify-between text-[10px] text-white/75 font-mono uppercase tracking-wider">
-                <span>{primarySlide?.eyebrow ?? "EDITORIAL PLATE"}</span>
-                <span>QC {post.qcScore ?? 9}/10</span>
-              </div>
-              {/* Abstract architectural still-life geometry (zero fake AI faces) */}
+              {primarySlide?.eyebrow && (
+                <div className="text-[10px] text-white/75 font-mono uppercase tracking-wider">
+                  {primarySlide.eyebrow}
+                </div>
+              )}
               <div className="my-auto flex items-center justify-end pr-4">
                 <div className="w-20 h-24 rounded-tr-3xl bg-[#EAE6DC]/90 shadow-lg mr-2" />
                 <div className="w-14 h-16 rounded-t-xl bg-white/30 backdrop-blur-xs" />
@@ -803,11 +1072,11 @@ export function PostsStudio({
           </div>
         ) : mode === "svg_data" ? (
           <div
-            className="w-full aspect-[4/4.2] p-5 flex flex-col justify-between"
+            className="w-full aspect-[4/4.5] p-5 flex flex-col justify-between"
             style={{ background: paperHex, color: "#121210" }}
           >
             <div className="flex items-center justify-between text-[10px] text-muted font-mono uppercase tracking-wider">
-              <span>{primarySlide?.eyebrow ?? "VECTOR DATA PLATE"}</span>
+              <span>{primarySlide?.eyebrow ?? post.postType.toUpperCase()}</span>
               <span className="w-6 h-6 rounded-full bg-ink text-paper font-serif text-[10.5px] font-bold flex items-center justify-center">
                 {badgeMark}
               </span>
@@ -820,10 +1089,10 @@ export function PostsStudio({
                 <div className="space-y-1">
                   <div className="flex justify-between font-mono text-[10px] text-muted">
                     <span>BEFORE</span>
-                    <span>Unmeasured Baseline</span>
+                    <span>Default Workflow</span>
                   </div>
                   <div className="h-3 rounded-full bg-surface overflow-hidden">
-                    <div className="h-full w-[92%] bg-ink/35 rounded-full" />
+                    <div className="h-full w-[88%] bg-ink/35 rounded-full" />
                   </div>
                 </div>
                 <div className="space-y-1">
@@ -835,7 +1104,7 @@ export function PostsStudio({
                   </div>
                   <div className="h-3 rounded-full bg-surface overflow-hidden">
                     <div
-                      className="h-full w-[24%] rounded-full"
+                      className="h-full w-[30%] rounded-full"
                       style={{ background: accentHex }}
                     />
                   </div>
@@ -844,15 +1113,16 @@ export function PostsStudio({
             </div>
             <div className="flex items-center justify-between text-[10.5px] text-muted pt-2 border-t border-rule">
               <span>{footerSig}</span>
-              <span className="font-mono text-[10px]">QC {post.qcScore ?? 9}/10</span>
             </div>
           </div>
         ) : (
           <div
-            className="w-full aspect-[4/4.2] p-5 flex flex-col justify-between"
+            className="w-full aspect-[4/4.5] p-5 flex flex-col justify-between"
             style={{
               background:
-                spec?.visualFamily === "ink_sketch" ? "#FAF9F5" : accentHex,
+                spec?.visualFamily === "ink_sketch"
+                  ? "#FAF9F5"
+                  : `linear-gradient(155deg, ${accentHex} 0%, #0D1624 100%)`,
               color:
                 spec?.visualFamily === "ink_sketch" ? "#121210" : "#FAF7F2",
               backgroundImage:
@@ -864,7 +1134,9 @@ export function PostsStudio({
             }}
           >
             <div className="flex items-center justify-between text-[10px] opacity-75 font-mono uppercase tracking-wider">
-              <span className="truncate">{post.visualConceptLabel}</span>
+              <span className="truncate">
+                {primarySlide?.eyebrow || (post.brandBlendUsed && ws.brand.brandName ? ws.brand.brandName : post.postType)}
+              </span>
               <span
                 className="w-6 h-6 rounded-full font-serif text-[10.5px] font-bold flex items-center justify-center shrink-0"
                 style={{
@@ -891,9 +1163,6 @@ export function PostsStudio({
 
             <div className="flex items-center justify-between text-[10.5px] opacity-75 pt-2 border-t border-current/20">
               <span className="truncate pr-2">{footerSig}</span>
-              <span className="font-mono text-[10px]">
-                QC {post.qcScore ?? 9}/10
-              </span>
             </div>
           </div>
         )}
@@ -908,94 +1177,77 @@ export function PostsStudio({
     switchLabel: "Switch to PDF" | "Switch to Single"
   ) {
     const nextFmt = switchLabel === "Switch to PDF" ? "pdf_deck" : "single";
+    const busy = Boolean(visualProgressByPostId[post.id]) || isPending;
+    const downloadUrl = post.finalAssetR2Key
+      ? `/api/posts/${encodeURIComponent(post.id)}/asset?kind=final&v=${post.version}&download=1`
+      : null;
+
     return (
       <div className="px-3.5 py-1.5 bg-[#FAF9F7] border-t border-[#E0DFDC] flex items-center justify-between gap-2 text-[11px] text-muted">
         <div className="flex items-center gap-3">
           <button
             type="button"
-            disabled={isPending}
-            onClick={() => {
-              startTransition(async () => {
-                try {
-                  const snap = await regeneratePostVisualAction({
-                    postId: post.id,
-                  });
-                  setWs(snap.ws);
-                  setPosts(snap.posts);
-                  showToast(
-                    snap.error ??
-                      "Regenerated clean plate & solved continuous layout"
-                  );
-                } catch (err) {
-                  showToast(
-                    err instanceof Error
-                      ? err.message
-                      : "Visual regeneration failed."
-                  );
-                }
-              });
-            }}
-            className="hover:text-ink font-medium"
+            disabled={busy}
+            onClick={() =>
+              runPostVisualStream(
+                post.id,
+                { action: "regenerate" },
+                "Regenerating AI visual…",
+                "Regenerated AI art-directed visual"
+              )
+            }
+            className="hover:text-ink font-medium disabled:opacity-50"
           >
             ↻ Regenerate
           </button>
           <button
             type="button"
-            disabled={isPending}
-            onClick={() => {
-              startTransition(async () => {
-                try {
-                  const snap = await switchPostVisualFormatAction({
-                    postId: post.id,
-                    targetFormat: nextFmt,
-                  });
-                  setWs(snap.ws);
-                  setPosts(snap.posts);
-                  showToast(
-                    snap.error ??
-                      (nextFmt === "pdf_deck"
-                        ? "Switched to Multi-Slide Vector PDF"
-                        : "Switched to Single 4:5 Visual")
-                  );
-                } catch (err) {
-                  showToast(
-                    err instanceof Error
-                      ? err.message
-                      : "Could not switch visual format."
-                  );
-                }
-              });
-            }}
-            className="hover:text-ink"
+            disabled={busy}
+            onClick={() =>
+              runPostVisualStream(
+                post.id,
+                { action: "switch", targetFormat: nextFmt },
+                nextFmt === "pdf_deck"
+                  ? "Building multi-slide PDF deck…"
+                  : "Designing Single 4:5 Visual…",
+                nextFmt === "pdf_deck"
+                  ? "Switched to Multi-Slide Vector PDF"
+                  : "Switched to Single 4:5 Visual"
+              )
+            }
+            className="hover:text-ink disabled:opacity-50"
           >
             {switchLabel}
           </button>
           <button
             type="button"
+            disabled={busy}
             onClick={() => {
               setUploadingPostId(post.id);
               uploadInputRef.current?.click();
             }}
-            className="hover:text-ink"
+            className="hover:text-ink disabled:opacity-50"
           >
             Upload
           </button>
+          {downloadUrl && (
+            <a href={downloadUrl} className="hover:text-ink">
+              Download
+            </a>
+          )}
         </div>
         <button
           type="button"
-          disabled={isPending}
-          onClick={() => {
-            startTransition(async () => {
-              const snap = await switchPostVisualFormatAction({
-                postId: post.id,
-                targetFormat: "none",
-              });
-              setWs(snap.ws);
-              setPosts(snap.posts);
-              showToast("Removed visual (text-only post)");
-            });
-          }}
-          className="hover:text-red-700"
+          disabled={busy}
+          onClick={() =>
+            runPostVisualStream(
+              post.id,
+              { action: "switch", targetFormat: "none" },
+              "Removing visual…",
+              "Removed visual (text-only post)"
+            )
+          }
+          className="hover:text-red-700 disabled:opacity-50"
         >
           Remove
         </button>
@@ -1139,9 +1391,15 @@ export function PostsStudio({
                         excludeLabels: seenIdeaLabelsRef.current,
                       })
                     }
-                    className="text-[11px] font-medium text-cobalt hover:underline ml-1 disabled:opacity-50"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-cobalt hover:underline ml-1 disabled:opacity-50"
                   >
-                    {ideasLoading ? "Refreshing…" : "↻ More"}
+                    {ideasLoading && (
+                      <span
+                        className="w-3 h-3 rounded-full border-[1.5px] border-cobalt border-t-transparent animate-spin"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>{ideasLoading ? "Refreshing…" : "↻ More"}</span>
                   </button>
                 </div>
               )}
@@ -1255,10 +1513,29 @@ export function PostsStudio({
                   <div className="lg:col-span-2">
                     <button
                       type="submit"
-                      disabled={isPending}
-                      className="w-full py-2.5 px-4 bg-ink hover:bg-cobalt text-paper text-[13px] font-medium rounded-lg transition-colors disabled:opacity-60"
+                      disabled={isPending || genProgress.progress.active}
+                      className="w-full py-2.5 px-4 bg-ink hover:bg-cobalt text-paper text-[13px] font-medium rounded-lg transition-colors disabled:opacity-80 inline-flex items-center justify-center gap-2"
                     >
-                      {isPending ? "Assembling…" : "Generate Post →"}
+                      {genProgress.progress.active ? (
+                        <>
+                          <CircularProgressSpinner
+                            percent={genProgress.progress.percent}
+                            size="xs"
+                            tone="light"
+                          />
+                          <span>
+                            {genProgress.progress.percent < 38
+                              ? "Writing…"
+                              : genProgress.progress.percent < 92
+                                ? "Designing…"
+                                : "Finalizing…"}
+                          </span>
+                        </>
+                      ) : isPending ? (
+                        "Working…"
+                      ) : (
+                        "Generate Post →"
+                      )}
                     </button>
                   </div>
                 </div>
@@ -1274,10 +1551,21 @@ export function PostsStudio({
                   <div className="flex justify-end">
                     <button
                       type="submit"
-                      disabled={isPending}
-                      className="py-2 px-5 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors"
+                      disabled={isPending || genProgress.progress.active}
+                      className="py-2 px-5 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors disabled:opacity-80 inline-flex items-center justify-center gap-2"
                     >
-                      Add to Posts
+                      {genProgress.progress.active ? (
+                        <>
+                          <CircularProgressSpinner
+                            percent={genProgress.progress.percent}
+                            size="xs"
+                            tone="light"
+                          />
+                          <span>Saving…</span>
+                        </>
+                      ) : (
+                        "Add to Posts"
+                      )}
                     </button>
                   </div>
                 </div>
@@ -1502,12 +1790,101 @@ export function PostsStudio({
               </span>
             </div>
 
-            {filteredPosts.length === 0 ? (
+            {filteredPosts.length === 0 && !(genProgress.progress.active && pendingCardMeta) ? (
               <div className="text-center py-12 text-xs text-muted">
                 No posts in this view yet. Create one above.
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 items-start">
+                {genProgress.progress.active && pendingCardMeta && (
+                  <div className="flex flex-col gap-2">
+                    <div className="px-1 flex items-center justify-between gap-2 text-[11.5px]">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-cobalt">
+                        <span className="w-1.5 h-1.5 rounded-full bg-cobalt animate-pulse" />
+                        <span>
+                          Creating · {Math.round(genProgress.progress.percent)}%
+                        </span>
+                      </span>
+                      <span className="text-muted truncate">
+                        {pendingCardMeta.voiceName}
+                      </span>
+                    </div>
+
+                    <div className="li-mobile-card bg-white border border-cobalt/35 rounded-xl overflow-hidden flex flex-col justify-between shadow-[0_2px_10px_rgba(19,78,142,0.08)]">
+                      <div>
+                        <div className="px-3.5 pt-3 pb-2 flex items-start gap-2.5 min-w-0">
+                          <div className="w-11 h-11 rounded-full overflow-hidden bg-ink text-paper text-xs font-semibold flex items-center justify-center shrink-0">
+                            {safeAuthorAvatar ? (
+                              <img
+                                src={safeAuthorAvatar}
+                                alt={ws.brain.displayName}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <span>{authorInitials}</span>
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1 leading-[1.2]">
+                              <span className="text-[14px] font-semibold text-[#000000e6] truncate">
+                                {ws.brain.displayName}
+                              </span>
+                              <span className="text-[12px] text-[#00000099] shrink-0">
+                                · 1st
+                              </span>
+                            </div>
+                            <div className="text-[12px] text-[#00000099] leading-[1.25] truncate mt-0.5">
+                              {authorHeadline}
+                            </div>
+                            <div className="text-[11.5px] text-[#00000099] mt-0.5">
+                              Just now · 🌐
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="px-3.5 pb-3 text-[13.5px] leading-[1.42] text-[#000000e6] whitespace-pre-line break-words">
+                          {genProgress.progress.partialHook ? (
+                            genProgress.progress.partialHook
+                          ) : (
+                            <span className="text-[#00000099]">
+                              {pendingCardMeta.topic}
+                            </span>
+                          )}
+                        </div>
+
+                        {pendingCardMeta.wantsVisual && (
+                          <div className="border-y border-[#E0DFDC] bg-[#F7F6F2] aspect-[4/5] p-6 flex flex-col items-center justify-center gap-4">
+                            <CircularProgressSpinner
+                              percent={genProgress.progress.percent}
+                              size="lg"
+                              tone="cobalt"
+                              label={genProgress.progress.label}
+                            />
+                            <div className="w-full max-w-[220px] h-1.5 rounded-full bg-surface overflow-hidden">
+                              <div
+                                className="h-full bg-cobalt rounded-full transition-all duration-200"
+                                style={{
+                                  width: `${Math.min(
+                                    100,
+                                    Math.round(genProgress.progress.percent)
+                                  )}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="px-3.5 py-2 flex items-center justify-between text-[11px] text-[#00000099] bg-[#FAF9F7]">
+                        <span>{genProgress.progress.label}</span>
+                        <span className="font-mono font-semibold text-cobalt tabular-nums">
+                          {Math.round(genProgress.progress.percent)}%
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {filteredPosts.map((post) => {
                   const hasMedia =
                     post.visualFormat !== "none" &&
@@ -1764,6 +2141,52 @@ export function PostsStudio({
           });
         }}
       />
+
+      {lightboxPost && lightboxPost.finalAssetR2Key && (
+        <div
+          className="fixed inset-0 z-50 bg-ink/75 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6"
+          onClick={() => setLightboxPost(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Full resolution visual preview"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-paper border border-rule rounded-2xl max-w-xl w-full overflow-hidden shadow-2xl flex flex-col"
+          >
+            <div className="px-4 py-3 border-b border-rule flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-ink truncate">
+                  {lightboxPost.visualSpec?.slides?.[0]?.headline ?? lightboxPost.topic}
+                </div>
+                <div className="text-[11px] text-muted">1080 × 1350 LinkedIn 4:5 HD</div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={`/api/posts/${encodeURIComponent(lightboxPost.id)}/asset?kind=final&v=${lightboxPost.version}&download=1`}
+                  className="px-3 py-1.5 rounded-lg bg-ink hover:bg-cobalt text-paper text-xs font-medium transition-colors"
+                >
+                  Download PNG ↗
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setLightboxPost(null)}
+                  className="px-2.5 py-1.5 rounded-lg border border-rule text-xs text-ink-soft hover:text-ink"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <div className="bg-[#EAE8E1] max-h-[78vh] flex items-center justify-center p-3 overflow-auto">
+              <img
+                src={`/api/posts/${encodeURIComponent(lightboxPost.id)}/asset?kind=final&v=${lightboxPost.version}`}
+                alt={lightboxPost.visualSpec?.slides?.[0]?.headline ?? lightboxPost.topic}
+                className="max-h-[72vh] w-auto rounded-lg shadow-md object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div className="fixed bottom-5 right-6 z-50 bg-ink text-paper text-xs px-3.5 py-2 rounded-lg shadow-lg">

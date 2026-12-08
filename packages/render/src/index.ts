@@ -142,15 +142,48 @@ export function solveContinuousSlidePlacement(input: {
   };
 }
 
+const FORBIDDEN_INTERNAL_EYEBROW_RE =
+  /\b(ai\s*art[- ]?directed|editorial.*plate|4\s*:\s*5|vector.*plate|qc\s*\d)\b/i;
+
+export function cleanInternalEyebrow(eyebrow?: string): string | undefined {
+  const trimmed = eyebrow?.trim();
+  if (!trimmed) return undefined;
+  if (FORBIDDEN_INTERNAL_EYEBROW_RE.test(trimmed)) return undefined;
+  return trimmed.slice(0, 28);
+}
+
 function trimWordsAndChars(
   text: string,
   maxWords: number,
   maxChars: number
 ): string {
   const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length <= maxWords && text.trim().length <= maxChars) {
+    return text.trim();
+  }
   let sliced = words.slice(0, maxWords).join(" ");
   if (sliced.length > maxChars) {
     sliced = sliced.slice(0, maxChars).replace(/\s+\S*$/, "").trim();
+  }
+  if (sliced.length >= 12) {
+    const sentenceMatches = Array.from(sliced.matchAll(/[.!?](?:\s|$)/g));
+    const lastMatch = sentenceMatches.at(-1);
+    if (lastMatch && lastMatch.index !== undefined) {
+      const endPos = lastMatch.index + 1;
+      if (endPos >= Math.floor(sliced.length * 0.42)) {
+        return sliced.slice(0, endPos).trim();
+      }
+    }
+  }
+  const cleanedTail = sliced
+    .replace(
+      /\s+(?:a|an|the|and|or|but|of|to|for|in|on|with|by|at|from|every|single|our|your|their)$/i,
+      ""
+    )
+    .replace(/[,:;\-]+$/, "")
+    .trim();
+  if (cleanedTail.split(/\s+/).filter(Boolean).length >= 3) {
+    sliced = cleanedTail;
   }
   if (sliced.length < 2) {
     return text.trim().slice(0, Math.max(2, maxChars));
@@ -164,9 +197,11 @@ export function enforceSlideWordBudgets(
   const result: VisualSlideSpec[] = [];
 
   for (const slide of slides) {
+    const cleanEyebrow = cleanInternalEyebrow(slide.eyebrow);
     if (slide.kind === "single") {
       result.push({
         ...slide,
+        eyebrow: cleanEyebrow,
         headline: trimWordsAndChars(slide.headline, 10, 58),
         supportingText: slide.supportingText
           ? trimWordsAndChars(slide.supportingText, 12, 96)
@@ -178,6 +213,7 @@ export function enforceSlideWordBudgets(
     if (slide.kind === "cover" || slide.kind === "closer") {
       result.push({
         ...slide,
+        eyebrow: cleanEyebrow,
         headline: trimWordsAndChars(slide.headline, 10, 64),
         supportingText: slide.supportingText
           ? trimWordsAndChars(slide.supportingText, 10, 84)
@@ -186,7 +222,7 @@ export function enforceSlideWordBudgets(
       continue;
     }
 
-    // Body slide: max 6-word headline, max 55-word supporting body (split overflow across an extra slide!)
+    // Body slide: max 7-word headline, max 55-word supporting body (split overflow across an extra slide!)
     const trimmedHeadline = trimWordsAndChars(slide.headline, 7, 54);
     const bodyWords = (slide.supportingText ?? "")
       .trim()
@@ -196,6 +232,7 @@ export function enforceSlideWordBudgets(
     if (bodyWords.length <= 55 || result.length >= 8) {
       result.push({
         ...slide,
+        eyebrow: cleanEyebrow,
         headline: trimmedHeadline,
         supportingText: slide.supportingText
           ? trimWordsAndChars(slide.supportingText, 55, 360)
@@ -206,11 +243,13 @@ export function enforceSlideWordBudgets(
       const secondHalf = bodyWords.slice(42, 92).join(" ");
       result.push({
         ...slide,
+        eyebrow: cleanEyebrow,
         headline: trimmedHeadline,
         supportingText: firstHalf,
       });
       result.push({
         ...slide,
+        eyebrow: cleanEyebrow,
         headline: `${trimmedHeadline} (cont.)`.slice(0, 54),
         supportingText: secondHalf,
       });
@@ -301,6 +340,30 @@ function renderCornerPositionCss(corner: LogoCorner): string {
   }
 }
 
+function buildPlateScrimGradientCss(
+  originY: number,
+  textInkHex: string
+): string {
+  const isLightInk = textInkHex.toUpperCase() === "#FAF7F2";
+  const cStrong = isLightInk
+    ? "rgba(12,12,11,0.80)"
+    : "rgba(247,246,242,0.90)";
+  const cMid = isLightInk
+    ? "rgba(12,12,11,0.38)"
+    : "rgba(247,246,242,0.52)";
+  const cZero = isLightInk
+    ? "rgba(12,12,11,0)"
+    : "rgba(247,246,242,0)";
+
+  if (originY < 0.35) {
+    return `linear-gradient(180deg, ${cStrong} 0%, ${cMid} 38%, ${cZero} 70%, ${cMid} 100%)`;
+  }
+  if (originY >= 0.45) {
+    return `linear-gradient(0deg, ${cStrong} 0%, ${cMid} 40%, ${cZero} 72%, ${cMid} 100%)`;
+  }
+  return `linear-gradient(180deg, ${cMid} 0%, ${cStrong} 48%, ${cZero} 82%, ${cMid} 100%)`;
+}
+
 export function compileVisualSpecToHtml(
   spec: VisualSpec,
   assets: CompileVisualHtmlAssets = {}
@@ -323,12 +386,18 @@ export function compileVisualSpecToHtml(
       const topPct = (slide.solvedBox.origin_y * 100).toFixed(2);
       const widthPct = (slide.solvedBox.width * 100).toFixed(2);
       const plateUrl = assets.plateDataUrlsBySlide?.[slide.slideIndex];
+      const eyebrow = cleanInternalEyebrow(slide.eyebrow);
       const pageBadge =
         totalSlides > 1
           ? `<div class="page-pill">${String(idx + 1).padStart(2, "0")} / ${String(
               totalSlides
             ).padStart(2, "0")}</div>`
           : "";
+
+      const markBg =
+        slide.textInkHex.toUpperCase() === "#FAF7F2"
+          ? "rgba(18,18,16,0.45)"
+          : "rgba(247,246,242,0.82)";
 
       const markHtml =
         spec.brandBlendUsed && assets.brandLogoDataUrl
@@ -337,59 +406,77 @@ export function compileVisualSpecToHtml(
             )}"><img src="${assets.brandLogoDataUrl}" alt="Brand" /></div>`
           : `<div class="monogram-mark" style="${renderCornerPositionCss(
               slide.logoCorner
-            )}color:${slide.textInkHex};border-color:${slide.textInkHex}33;">${escapeHtml(
+            )}color:${slide.textInkHex};border-color:${slide.textInkHex}44;background:${markBg};backdrop-filter:blur(6px);">${escapeHtml(
               spec.brandBlendUsed && assets.brandName
                 ? assets.brandName.charAt(0).toUpperCase()
                 : monogram
             )}</div>`;
 
       if (slide.layoutMode === "bottom_paper_band") {
+        const bandMark =
+          spec.brandBlendUsed && assets.brandLogoDataUrl
+            ? `<div class="brand-mark" style="bottom:44px;right:56px;"><img src="${assets.brandLogoDataUrl}" alt="Brand" /></div>`
+            : `<div class="monogram-mark" style="bottom:44px;right:56px;color:#121210;border-color:rgba(18,18,16,0.22);background:#FFFFFF;">${escapeHtml(
+                spec.brandBlendUsed && assets.brandName
+                  ? assets.brandName.charAt(0).toUpperCase()
+                  : monogram
+              )}</div>`;
         return `<section class="slide" style="background:${spec.palette.paperHex};color:#121210;">
-          <div class="top-plate" style="background:${spec.palette.accentHex};">
+          <div class="top-plate" style="background:linear-gradient(145deg, ${spec.palette.accentHex} 0%, #0E1726 100%);">
             ${
               plateUrl
-                ? `<img src="${plateUrl}" alt="" class="plate-img" />`
+                ? `<img src="${plateUrl}" alt="" class="plate-img" /><div class="top-plate-fade"></div>`
                 : `<div class="editorial-grain"></div>`
             }
           </div>
           <div class="bottom-band" style="background:${spec.palette.paperHex};">
             <div class="band-copy">
-              ${slide.eyebrow ? `<div class="eyebrow">${escapeHtml(slide.eyebrow)}</div>` : ""}
+              <div class="band-meta">
+                <span class="accent-bar" style="background:${spec.palette.accentHex};"></span>
+                ${eyebrow ? `<div class="eyebrow band-eyebrow">${escapeHtml(eyebrow)}</div>` : ""}
+              </div>
               <h1 style="font-size:${Math.min(54, fontSizePx)}px;text-wrap:balance;">${escapeHtml(
                 slide.headline
               )}</h1>
               ${
                 slide.supportingText
-                  ? `<p>${escapeHtml(slide.supportingText)}</p>`
+                  ? `<p class="band-sub">${escapeHtml(slide.supportingText)}</p>`
                   : ""
               }
+              <div class="band-author">${escapeHtml(spec.authorSignature)}</div>
             </div>
           </div>
-          ${markHtml}
+          ${bandMark}
           ${pageBadge}
         </section>`;
       }
 
       if (slide.layoutMode === "svg_data") {
         return `<section class="slide" style="background:${spec.palette.paperHex};color:${spec.palette.inkHex};">
+          <div class="hairline-frame" style="border-color:${spec.palette.inkHex}1A;"></div>
           <div class="copy-box" style="left:7%;top:10%;width:86%;">
-            ${slide.eyebrow ? `<div class="eyebrow">${escapeHtml(slide.eyebrow)}</div>` : ""}
+            <div class="accent-rule" style="background:${spec.palette.accentHex};"></div>
+            ${eyebrow ? `<div class="eyebrow">${escapeHtml(eyebrow)}</div>` : ""}
             <h1 style="font-size:${Math.min(64, fontSizePx)}px;text-wrap:balance;">${escapeHtml(
               slide.headline
             )}</h1>
-            <svg viewBox="0 0 880 420" width="880" height="420" style="margin-top:48px;">
-              <rect x="0" y="36" width="820" height="64" rx="12" fill="${spec.palette.inkHex}" fill-opacity="0.1" />
-              <rect x="0" y="36" width="760" height="64" rx="12" fill="${spec.palette.inkHex}" fill-opacity="0.24" />
-              <text x="24" y="76" font-family="Inter, sans-serif" font-size="22" fill="${spec.palette.inkHex}">BEFORE · Default Habit</text>
-              <rect x="0" y="148" width="820" height="64" rx="12" fill="${spec.palette.inkHex}" fill-opacity="0.08" />
-              <rect x="0" y="148" width="260" height="64" rx="12" fill="${spec.palette.accentHex}" />
-              <text x="24" y="188" font-family="Inter, sans-serif" font-size="22" font-weight="600" fill="#FAF7F2">AFTER · ${escapeHtml(
+            <svg viewBox="0 0 880 400" width="880" height="400" style="margin-top:44px;">
+              <line x1="0" y1="20" x2="820" y2="20" stroke="${spec.palette.inkHex}" stroke-opacity="0.08" stroke-width="1" />
+              <line x1="0" y1="260" x2="820" y2="260" stroke="${spec.palette.inkHex}" stroke-opacity="0.08" stroke-width="1" />
+              <text x="0" y="54" font-family="Inter, sans-serif" font-size="17" font-weight="600" letter-spacing="1.8" fill="${spec.palette.inkHex}" fill-opacity="0.58">BEFORE</text>
+              <rect x="0" y="72" width="820" height="62" rx="12" fill="${spec.palette.inkHex}" fill-opacity="0.08" />
+              <rect x="0" y="72" width="760" height="62" rx="12" fill="${spec.palette.inkHex}" fill-opacity="0.24" />
+              <text x="24" y="110" font-family="Inter, sans-serif" font-size="22" font-weight="500" fill="${spec.palette.inkHex}">Default Habit</text>
+              <text x="0" y="180" font-family="Inter, sans-serif" font-size="17" font-weight="700" letter-spacing="1.8" fill="${spec.palette.accentHex}">AFTER</text>
+              <rect x="0" y="198" width="820" height="62" rx="12" fill="${spec.palette.inkHex}" fill-opacity="0.06" />
+              <rect x="0" y="198" width="320" height="62" rx="12" fill="${spec.palette.accentHex}" />
+              <text x="24" y="236" font-family="Inter, sans-serif" font-size="22" font-weight="600" fill="#FAF7F2">${escapeHtml(
                 (slide.supportingText ?? "Measured Operator Fix").slice(0, 38)
               )}</text>
             </svg>
             ${
               slide.supportingText
-                ? `<p style="margin-top:24px;">${escapeHtml(slide.supportingText)}</p>`
+                ? `<p style="margin-top:16px;">${escapeHtml(slide.supportingText)}</p>`
                 : ""
             }
           </div>
@@ -401,19 +488,33 @@ export function compileVisualSpecToHtml(
         </section>`;
       }
 
-      const bgColor =
-        slide.kind === "cover" && spec.brandBlendUsed
-          ? spec.palette.accentHex
-          : spec.palette.paperHex;
+      const isBrandCover = slide.kind === "cover" && spec.brandBlendUsed;
+      const isDarkSlide =
+        slide.textInkHex.toUpperCase() === "#FAF7F2" || isBrandCover;
+      const bgStyle = isBrandCover
+        ? `background:linear-gradient(155deg, ${spec.palette.accentHex} 0%, #0D1624 100%);`
+        : plateUrl
+          ? `background:#0E1116;`
+          : `background:${spec.palette.paperHex};background-image:radial-gradient(rgba(18,18,16,0.06) 1px, transparent 1px);background-size:22px 22px;`;
+      const scrimCss = plateUrl
+        ? buildPlateScrimGradientCss(slide.solvedBox.origin_y, slide.textInkHex)
+        : "";
+      const textShadowCss =
+        plateUrl && isDarkSlide
+          ? "text-shadow:0 2px 20px rgba(0,0,0,0.42);"
+          : "";
 
-      return `<section class="slide" style="background:${bgColor};color:${slide.textInkHex};">
+      return `<section class="slide" style="${bgStyle}color:${slide.textInkHex};">
         ${
           plateUrl
-            ? `<img src="${plateUrl}" alt="" class="plate-full" />`
-            : `<div class="hairline-frame" style="border-color:${slide.textInkHex}1F;"></div>`
+            ? `<img src="${plateUrl}" alt="" class="plate-full" /><div class="plate-scrim" style="background:${scrimCss};"></div>`
+            : `<div class="hairline-frame" style="border-color:${slide.textInkHex}22;"></div>`
         }
-        <div class="copy-box" style="left:${leftPct}%;top:${topPct}%;width:${widthPct}%;">
-          ${slide.eyebrow ? `<div class="eyebrow">${escapeHtml(slide.eyebrow)}</div>` : ""}
+        <div class="copy-box" style="left:${leftPct}%;top:${topPct}%;width:${widthPct}%;${textShadowCss}">
+          <div class="accent-rule" style="background:${
+            isBrandCover ? "#FAF7F2" : spec.palette.accentHex
+          };opacity:${isBrandCover ? "0.7" : "0.95"};"></div>
+          ${eyebrow ? `<div class="eyebrow">${escapeHtml(eyebrow)}</div>` : ""}
           <h1 style="font-size:${fontSizePx}px;text-wrap:balance;">${escapeHtml(
             slide.headline
           )}</h1>
@@ -423,7 +524,7 @@ export function compileVisualSpecToHtml(
               : ""
           }
         </div>
-        <div class="author-sig" style="color:${slide.textInkHex};">${escapeHtml(
+        <div class="author-sig" style="color:${slide.textInkHex};${textShadowCss}">${escapeHtml(
           spec.authorSignature
         )}</div>
         ${markHtml}
@@ -436,24 +537,36 @@ export function compileVisualSpecToHtml(
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&display=swap" />
   <style>
     @page { size: 1080px 1350px; margin: 0; }
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    .slide { position: relative; width: 1080px; height: 1350px; page-break-after: always; overflow: hidden; font-family: '${spec.fonts.bodyFont}', -apple-system, sans-serif; }
+    .slide { position: relative; width: 1080px; height: 1350px; page-break-after: always; overflow: hidden; font-family: '${spec.fonts.bodyFont}', 'Inter', -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
     .plate-full { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-    .top-plate { position: absolute; top: 0; left: 0; right: 0; height: 78%; overflow: hidden; }
+    .plate-scrim { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+    .top-plate { position: absolute; top: 0; left: 0; right: 0; height: 72%; overflow: hidden; }
+    .top-plate-fade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,0) 76%, rgba(18,18,16,0.16) 100%); pointer-events: none; }
     .plate-img { width: 100%; height: 100%; object-fit: cover; }
-    .bottom-band { position: absolute; bottom: 0; left: 0; right: 0; height: 22%; padding: 40px 68px; display: flex; align-items: center; }
-    .band-copy { max-width: 820px; }
-    .hairline-frame { position: absolute; inset: 40px; border: 1px solid; border-radius: 20px; pointer-events: none; }
+    .editorial-grain { position: absolute; inset: 0; background-image: radial-gradient(rgba(255,255,255,0.14) 1px, transparent 1px); background-size: 20px 20px; }
+    .bottom-band { position: absolute; bottom: 0; left: 0; right: 0; height: 28%; padding: 34px 68px 36px; border-top: 1px solid rgba(18,18,16,0.10); display: flex; align-items: center; z-index: 2; }
+    .band-copy { width: 100%; padding-right: 96px; }
+    .band-meta { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; }
+    .accent-bar { display: inline-block; width: 36px; height: 3px; border-radius: 99px; }
+    .accent-rule { width: 42px; height: 3px; border-radius: 99px; margin-bottom: 18px; }
+    .band-eyebrow { margin-bottom: 0; }
+    .band-sub { margin-top: 10px; font-size: 23px; line-height: 1.38; opacity: 0.78; }
+    .band-author { margin-top: 16px; font-size: 17px; font-weight: 500; opacity: 0.62; letter-spacing: 0.01em; }
+    .hairline-frame { position: absolute; inset: 40px; border: 1px solid; border-radius: 20px; pointer-events: none; z-index: 1; }
     .copy-box { position: absolute; z-index: 2; }
-    .eyebrow { font-size: 16px; text-transform: uppercase; letter-spacing: 0.14em; opacity: 0.72; margin-bottom: 16px; font-weight: 600; }
-    h1 { font-family: '${spec.fonts.displayFont}', Georgia, serif; line-height: 1.08; letter-spacing: -0.02em; font-weight: 500; }
-    p { margin-top: 20px; font-size: 27px; line-height: 1.45; opacity: 0.86; }
-    .author-sig { position: absolute; left: 68px; bottom: 50px; font-size: 20px; opacity: 0.72; z-index: 2; }
-    .page-pill { position: absolute; top: 48px; right: 56px; font-family: monospace; font-size: 18px; padding: 6px 14px; border-radius: 999px; background: rgba(18,18,16,0.08); z-index: 3; }
-    .monogram-mark { position: absolute; width: 54px; height: 54px; border-radius: 999px; border: 1.5px solid; display: flex; align-items: center; justify-content: center; font-family: '${spec.fonts.displayFont}', Georgia, serif; font-size: 22px; font-weight: 600; z-index: 3; }
-    .brand-mark { position: absolute; width: 56px; height: 56px; border-radius: 14px; background: #FFFFFF; padding: 8px; display: flex; align-items: center; justify-content: center; z-index: 3; }
+    .eyebrow { font-size: 15px; text-transform: uppercase; letter-spacing: 0.16em; opacity: 0.78; margin-bottom: 14px; font-weight: 600; }
+    h1 { font-family: '${spec.fonts.displayFont}', 'Instrument Serif', Georgia, serif; line-height: 1.06; letter-spacing: -0.02em; font-weight: 500; }
+    p { margin-top: 18px; font-size: 26px; line-height: 1.42; opacity: 0.88; }
+    .author-sig { position: absolute; left: 68px; bottom: 50px; font-size: 20px; font-weight: 500; opacity: 0.82; z-index: 2; }
+    .page-pill { position: absolute; top: 48px; right: 56px; font-family: 'Inter', monospace; font-size: 17px; font-weight: 600; padding: 6px 14px; border-radius: 999px; background: rgba(18,18,16,0.08); backdrop-filter: blur(6px); z-index: 3; }
+    .monogram-mark { position: absolute; width: 54px; height: 54px; border-radius: 999px; border: 1.5px solid; display: flex; align-items: center; justify-content: center; font-family: '${spec.fonts.displayFont}', 'Instrument Serif', Georgia, serif; font-size: 22px; font-weight: 600; z-index: 3; }
+    .brand-mark { position: absolute; width: 56px; height: 56px; border-radius: 14px; background: #FFFFFF; padding: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); display: flex; align-items: center; justify-content: center; z-index: 3; }
     .brand-mark img { width: 100%; height: 100%; object-fit: contain; }
   </style>
 </head>

@@ -4,6 +4,10 @@ import type { AnalyticsRangeKey, AnalyticsSortKey } from "@brandtopost/db";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import {
+  CircularProgressSpinner,
+  useTimedStageProgress,
+} from "../../../_components/progress-spinner";
+import {
   getAnalyticsWorkspaceSnapshotAction,
   mintWorkspaceMcpTokenAction,
   openStripeBillingPortalAction,
@@ -38,6 +42,11 @@ export function AnalyticsStudio({
   );
   const [isPending, startTransition] = useTransition();
   const [toast, setToast] = useState<string | null>(null);
+  const syncProgress = useTimedStageProgress([
+    { upToPercent: 35, label: "Connecting to LinkedIn…" },
+    { upToPercent: 75, label: "Fetching post metrics…" },
+    { upToPercent: 95, label: "Computing rollups…" },
+  ]);
 
   const { ws, analytics, mcpConnections, usageSummary, mcpEndpointUrl, linkedinConnected } =
     snapshot;
@@ -169,9 +178,9 @@ export function AnalyticsStudio({
             {linkedinConnected ? (
               <button
                 type="button"
-                disabled={isPending}
+                disabled={isPending || syncProgress.isRunning}
                 onClick={() => {
-                  startTransition(async () => {
+                  void syncProgress.runWithProgress(async () => {
                     try {
                       const snap = await syncAnalyticsNowAction({ range });
                       setSnapshot(snap);
@@ -189,9 +198,20 @@ export function AnalyticsStudio({
                     }
                   });
                 }}
-                className="px-3 py-1.5 bg-white border border-rule hover:border-ink text-xs font-medium rounded-lg text-ink transition-colors disabled:opacity-60"
+                className="px-3 py-1.5 bg-white border border-rule hover:border-ink text-xs font-medium rounded-lg text-ink transition-colors disabled:opacity-75 inline-flex items-center gap-1.5"
               >
-                {isPending ? "Syncing…" : "Sync LinkedIn"}
+                {syncProgress.isRunning ? (
+                  <>
+                    <CircularProgressSpinner
+                      percent={syncProgress.progress.percent}
+                      size="xs"
+                      tone="dark"
+                    />
+                    <span>Syncing…</span>
+                  </>
+                ) : (
+                  "Sync LinkedIn"
+                )}
               </button>
             ) : (
               <a

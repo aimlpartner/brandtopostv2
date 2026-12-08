@@ -31,6 +31,7 @@ export const PlateSaliencyDtoSchema = z.object({
   leading_line_y: z.number().min(0).max(1).nullable(),
   best_logo_corner: LogoCornerSchema,
   plate_crowded: z.boolean(),
+  free_space_luminance: z.number().min(0).max(255).optional(),
 });
 export type PlateSaliencyDto = z.infer<typeof PlateSaliencyDtoSchema>;
 

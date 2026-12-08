@@ -123,4 +123,56 @@ describe("@brandtopost/render", () => {
     expect(html).toContain("@page { size: 1080px 1350px; margin: 0; }");
     expect(html).toContain("<svg");
   });
+
+  it("snaps long subtitles cleanly to sentence boundaries, embeds Google Fonts + scrims, and strips internal labels", () => {
+    const cleanSlides = enforceSlideWordBudgets([
+      {
+        slideIndex: 0,
+        kind: "single",
+        eyebrow: "AI ART-DIRECTED EDITORIAL 4:5 PLATE",
+        headline: "We said no to 11 requests.",
+        supportingText:
+          "14 users asked for 14 different features on Tuesday. Every single request sounded completely reasonable on the call until we looked at focus.",
+        layoutMode: "continuous_overlay",
+        solvedBox: { origin_x: 0.08, origin_y: 0.58, width: 0.82, height: 0.34 },
+        measuredLuminance: 40,
+        textInkHex: "#FAF7F2",
+        logoCorner: "top_left",
+        logoVariant: "monogram",
+      },
+    ]);
+
+    expect(cleanSlides[0]?.eyebrow).toBeUndefined();
+    expect(cleanSlides[0]?.supportingText).toBe(
+      "14 users asked for 14 different features on Tuesday."
+    );
+
+    const renderedHtml = compileVisualSpecToHtml(
+      {
+        version: 1,
+        aspectRatio: "4:5",
+        visualFamily: "editorial_still_life",
+        brandBlendUsed: true,
+        palette: {
+          paperHex: "#F7F6F2",
+          inkHex: "#121210",
+          accentHex: "#134E8E",
+        },
+        fonts: { displayFont: "Instrument Serif", bodyFont: "Inter" },
+        authorSignature: "Garvit Bansal",
+        slides: cleanSlides,
+      },
+      {
+        brandName: "KNWN",
+        plateDataUrlsBySlide: {
+          0: "data:image/jpeg;base64,/9j/4AAQ",
+        },
+      }
+    );
+
+    expect(renderedHtml).toContain("fonts.googleapis.com");
+    expect(renderedHtml).toContain("plate-scrim");
+    expect(renderedHtml).not.toContain("AI ART-DIRECTED EDITORIAL 4:5 PLATE");
+    expect(renderedHtml).not.toContain("QC ");
+  });
 });

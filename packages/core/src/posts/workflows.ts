@@ -28,6 +28,7 @@ import {
 } from "@brandtopost/providers";
 import {
   applyVisualQcFixAction,
+  cleanInternalEyebrow,
   compileVisualSpecToHtml,
   computeHexLuminance,
   solveContinuousSlidePlacement,
@@ -36,6 +37,56 @@ import { evaluateVisualQuotaForWorkspace } from "../billing/workflows";
 import { transitionVisualStatus } from "../state-machines";
 
 const logger = createLogger("packages/core:posts");
+
+export interface PostPipelineProgressEvent {
+  percent: number;
+  nextCeiling: number;
+  stage: string;
+  label: string;
+  postId?: string;
+  partialHook?: string;
+}
+
+function detectImageMimeType(
+  buf: Buffer
+): "image/png" | "image/jpeg" | "image/webp" {
+  if (
+    buf.length >= 4 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47
+  ) {
+    return "image/png";
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+    buf.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return "image/webp";
+  }
+  return "image/png";
+}
+
+function buildDomainEditorialPlatePrompt(input: {
+  topic: string;
+  brandName?: string;
+  brandOneLiner?: string;
+  customArtDirection?: string;
+}): string {
+  const custom = input.customArtDirection?.trim();
+  if (custom) {
+    return `${custom}. Editorial still-life composition inspired by "${input.topic.slice(0, 120)}". Calm negative space in the upper or lower third, tactile studio materials, warm daylight shadows.`;
+  }
+  const domainHint = input.brandOneLiner?.trim()
+    ? `${input.brandName || "Brand"} domain context: ${input.brandOneLiner.slice(0, 110)}.`
+    : "";
+  return `Tactile minimalist editorial still-life photograph capturing the metaphor of "${input.topic.slice(0, 120)}". ${domainHint} Natural morning sunlight across warm travertine, matte paper, or brushed anodized metal props with generous calm negative space in the upper third for clean serif typography.`;
+}
 
 function describeVisualConcept(
   spec: VisualSpec,
@@ -66,6 +117,8 @@ export async function runVisualGenerateWorkflow(input: {
   postId: string;
   requestedFormat: "auto" | Exclude<VisualFormat, "custom_upload">;
   customArtDirection?: string;
+  fromPostGenerate?: boolean;
+  onProgress?: (evt: PostPipelineProgressEvent) => void;
 }): Promise<WorkspacePostRecord | null> {
   const providers = getProviders();
   const posts = getOrCreateWorkspacePosts(input.workspaceId);
@@ -73,6 +126,23 @@ export async function runVisualGenerateWorkflow(input: {
   if (!existing) {
     return null;
   }
+
+  const emit = (
+    pctStandalone: number,
+    ceilStandalone: number,
+    pctCombined: number,
+    ceilCombined: number,
+    stage: string,
+    label: string
+  ) => {
+    input.onProgress?.({
+      percent: input.fromPostGenerate ? pctCombined : pctStandalone,
+      nextCeiling: input.fromPostGenerate ? ceilCombined : ceilStandalone,
+      stage,
+      label,
+      postId: input.postId,
+    });
+  };
 
   if (input.requestedFormat === "none") {
     const cleared = updateWorkspacePostById(
@@ -159,6 +229,15 @@ export async function runVisualGenerateWorkflow(input: {
       fullName: "Founder",
     });
 
+    emit(
+      10,
+      26,
+      40,
+      50,
+      "planning_visual",
+      "Planning editorial visual art direction…"
+    );
+
     const planned = await planAutonomousVisualSpec({
       gateway: providers.llmGateway,
       workspaceId: input.workspaceId,
@@ -187,14 +266,53 @@ export async function runVisualGenerateWorkflow(input: {
     }
 
     const resolvedFormat = planned.resolvedFormat;
-    let currentSpec: VisualSpec = planned.spec;
+    let currentSpec: VisualSpec = {
+      ...planned.spec,
+      slides: planned.spec.slides.map((s) => ({
+        ...s,
+        eyebrow: cleanInternalEyebrow(s.eyebrow),
+      })),
+    };
     const plateDataUrlsBySlide: Record<number, string> = {};
-    const specVer = 1;
+    const specVer = Math.max(1, existing.version + 1);
+
+    const explicitNoPhoto =
+      /\b(text[- ]?only|quote\s*card|no\s*(photo|image)|typograph|bar\s*chart|line\s*chart|diagram|infographic\s*chart)\b/i.test(
+        input.customArtDirection ?? existing.customArtDirection ?? ""
+      );
+
+    if (resolvedFormat === "single" && !explicitNoPhoto && currentSpec.slides[0]) {
+      if (
+        currentSpec.visualFamily === "matte_text_plate" ||
+        currentSpec.visualFamily === "vector_svg_data"
+      ) {
+        currentSpec = {
+          ...currentSpec,
+          visualFamily: "editorial_still_life",
+        };
+      }
+      if (!currentSpec.slides[0]?.cleanPlatePrompt?.trim()) {
+        const domainPrompt = buildDomainEditorialPlatePrompt({
+          topic: existing.topic,
+          brandName: core.brand.brandName,
+          brandOneLiner: core.brand.categoryOneLiner,
+          customArtDirection:
+            input.customArtDirection ?? existing.customArtDirection,
+        });
+        currentSpec = {
+          ...currentSpec,
+          slides: currentSpec.slides.map((s, idx) =>
+            idx === 0 ? { ...s, cleanPlatePrompt: domainPrompt } : s
+          ),
+        };
+      }
+    }
 
     // Stage 4 + 5: Generate clean text-free AI plate when needed & solve continuous placement.
     // If plate gen or saliency fails/times out, cleanly fall back to matte_text_plate vector layout
     // rather than losing the entire visual or breaching function timeouts.
     const needsAiPlate =
+      (resolvedFormat === "single" && !explicitNoPhoto) ||
       currentSpec.visualFamily === "editorial_still_life" ||
       currentSpec.visualFamily === "ink_sketch";
 
@@ -202,8 +320,23 @@ export async function runVisualGenerateWorkflow(input: {
       try {
         const coverSlide = currentSpec.slides[0];
         const platePrompt =
-          coverSlide.cleanPlatePrompt ??
-          `Editorial ${currentSpec.visualFamily.replace(/_/g, " ")} metaphor for: ${existing.topic}`;
+          coverSlide.cleanPlatePrompt?.trim() ||
+          buildDomainEditorialPlatePrompt({
+            topic: existing.topic,
+            brandName: core.brand.brandName,
+            brandOneLiner: core.brand.categoryOneLiner,
+            customArtDirection:
+              input.customArtDirection ?? existing.customArtDirection,
+          });
+
+        emit(
+          30,
+          62,
+          52,
+          70,
+          "generating_plate",
+          "Generating AI art-directed 4:5 image plate…"
+        );
 
         const plate = await providers.imagePlate.generateCleanPlate({
           prompt: platePrompt,
@@ -211,6 +344,7 @@ export async function runVisualGenerateWorkflow(input: {
           correlationId: getCorrelationId(),
         });
 
+        const plateMime = detectImageMimeType(plate.pngBuffer);
         const plateKey = R2_KEYS.postPlatePng(
           input.workspaceId,
           input.postId,
@@ -219,20 +353,29 @@ export async function runVisualGenerateWorkflow(input: {
         await providers.storage.putObject({
           key: plateKey,
           body: plate.pngBuffer,
-          contentType: "image/png",
+          contentType: plateMime,
         });
 
-        plateDataUrlsBySlide[0] = `data:image/png;base64,${plate.pngBuffer.toString(
+        plateDataUrlsBySlide[0] = `data:${plateMime};base64,${plate.pngBuffer.toString(
           "base64"
         )}`;
+
+        emit(
+          64,
+          76,
+          72,
+          82,
+          "analyzing_saliency",
+          "Analyzing focal subject & contrast zone…"
+        );
 
         const saliency = await providers.vision.analyzePlateSaliency(
           plate.pngBuffer
         );
-        const bgLum = computeHexLuminance(currentSpec.palette.paperHex);
+        const zoneLum = saliency.free_space_luminance ?? 55;
         const solved = solveContinuousSlidePlacement({
           saliency,
-          measuredZoneLuminance: bgLum,
+          measuredZoneLuminance: zoneLum,
           brandBlendUsed: currentSpec.brandBlendUsed,
         });
 
@@ -245,6 +388,7 @@ export async function runVisualGenerateWorkflow(input: {
                   cleanPlateR2Key: plateKey,
                   layoutMode: solved.layoutMode,
                   solvedBox: solved.solvedBox,
+                  measuredLuminance: zoneLum,
                   logoCorner: solved.logoCorner,
                   textInkHex: solved.textInkHex,
                   logoVariant: solved.logoVariant,
@@ -277,6 +421,15 @@ export async function runVisualGenerateWorkflow(input: {
     let finalPngBuf: Buffer | null = null;
     let qcScore = 9;
 
+    emit(
+      78,
+      88,
+      84,
+      91,
+      "rendering_visual",
+      "Compositing crisp 1080×1350 HD visual…"
+    );
+
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const html = compileVisualSpecToHtml(currentSpec, {
         plateDataUrlsBySlide,
@@ -287,8 +440,19 @@ export async function runVisualGenerateWorkflow(input: {
       finalPngBuf = await providers.browserRun.renderHtmlToPng(html, {
         width: 1080,
         height: 1350,
-        deviceScaleFactor: 2,
+        deviceScaleFactor: 1,
       });
+
+      if (attempt === 0) {
+        emit(
+          90,
+          95,
+          92,
+          96,
+          "qc_audit",
+          "Running art-director quality check…"
+        );
+      }
 
       try {
         const qc = await providers.vision.auditRenderedVisual(
@@ -304,11 +468,23 @@ export async function runVisualGenerateWorkflow(input: {
           !qc.text_clipped_or_overflowing &&
           qc.mobile_readability_pass;
 
-        if (passedQc || qc.fix_action === "none" || attempt === 1) {
+        if (passedQc || attempt === 1) {
           break;
         }
 
-        currentSpec = applyVisualQcFixAction(currentSpec, qc.fix_action);
+        let effectiveFix = qc.fix_action;
+        if (
+          (effectiveFix === "none" || effectiveFix === "regenerate_plate") &&
+          qc.whitespace_cleanliness_score < 7 &&
+          Boolean(plateDataUrlsBySlide[0])
+        ) {
+          effectiveFix = "move_to_bottom_band";
+        }
+        if (effectiveFix === "none") {
+          break;
+        }
+
+        currentSpec = applyVisualQcFixAction(currentSpec, effectiveFix);
       } catch (qcErr) {
         logger.warn(
           { qcErr, postId: input.postId },
@@ -318,6 +494,15 @@ export async function runVisualGenerateWorkflow(input: {
         break;
       }
     }
+
+    emit(
+      96,
+      99,
+      97,
+      99,
+      "saving_asset",
+      "Saving final asset to workspace…"
+    );
 
     let finalAssetR2Key: string;
     if (planned.resolvedFormat === "pdf_deck") {
@@ -350,7 +535,7 @@ export async function runVisualGenerateWorkflow(input: {
         await providers.storage.putObject({
           key: finalAssetR2Key,
           body: finalPngBuf,
-          contentType: "image/png",
+          contentType: detectImageMimeType(finalPngBuf),
         });
       }
     }
@@ -450,8 +635,17 @@ export async function runPostGenerateWorkflow(input: {
   brandBlend: boolean;
   requestedVisualFormat: "auto" | Exclude<VisualFormat, "custom_upload">;
   customArtDirection?: string;
+  onProgress?: (evt: PostPipelineProgressEvent) => void;
 }): Promise<WorkspacePostRecord> {
   const providers = getProviders();
+
+  input.onProgress?.({
+    percent: 8,
+    nextCeiling: 16,
+    stage: "loading_context",
+    label: "Loading your Brain, Brand DNA & voice…",
+  });
+
   const core = getOrCreateWorkspaceCoreState({
     workspaceId: input.workspaceId,
     ownerUserId: input.workspaceId,
@@ -463,6 +657,13 @@ export async function runPostGenerateWorkflow(input: {
     core.styles[0];
   const effectiveBrandBlend =
     Boolean(input.brandBlend) && core.brand.companyBrandEnabled;
+
+  input.onProgress?.({
+    percent: 18,
+    nextCeiling: 36,
+    stage: "writing_copy",
+    label: `Writing LinkedIn post in ${activeStyle?.name ?? "your voice"}…`,
+  });
 
   const assembled = await assembleSixLayerCaption({
     gateway: providers.llmGateway,
@@ -527,6 +728,14 @@ export async function runPostGenerateWorkflow(input: {
   prependWorkspacePost(input.workspaceId, created);
 
   if (input.requestedVisualFormat === "none") {
+    input.onProgress?.({
+      percent: 92,
+      nextCeiling: 99,
+      stage: "saving_post",
+      label: "Saving draft to workspace…",
+      postId,
+      partialHook: assembled.draft.hook,
+    });
     broadcastWorkspaceRealtimeEvent({
       workspaceId: input.workspaceId,
       table: "posts",
@@ -535,11 +744,22 @@ export async function runPostGenerateWorkflow(input: {
     return created;
   }
 
+  input.onProgress?.({
+    percent: 38,
+    nextCeiling: 50,
+    stage: "caption_ready",
+    label: "Caption ready · Planning editorial visual…",
+    postId,
+    partialHook: assembled.draft.hook,
+  });
+
   const withVisual = await runVisualGenerateWorkflow({
     workspaceId: input.workspaceId,
     postId,
     requestedFormat: input.requestedVisualFormat,
     customArtDirection: input.customArtDirection,
+    fromPostGenerate: true,
+    onProgress: input.onProgress,
   });
 
   return withVisual ?? created;

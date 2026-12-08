@@ -12,6 +12,10 @@ import type {
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition, type FormEvent } from "react";
 import {
+  CircularProgressSpinner,
+  useTimedStageProgress,
+} from "../../../_components/progress-spinner";
+import {
   activateIcpLibraryCreatorAction,
   cloneWritingStyleFromUrlAction,
   getWorkspaceCoreStateAction,
@@ -111,6 +115,12 @@ export function StylesStudio({
     syncRuleDrafts(style);
   };
 
+  const cloneProgress = useTimedStageProgress([
+    { upToPercent: 45, label: "Fetching LinkedIn creator posts…" },
+    { upToPercent: 80, label: "Compiling VoiceSpec v6…" },
+    { upToPercent: 95, label: "Saving writing style…" },
+  ]);
+
   const runCloneUrl = (rawUrl: string) => {
     const trimmed = rawUrl.trim();
     if (!trimmed) {
@@ -119,20 +129,28 @@ export function StylesStudio({
       );
       return;
     }
-    startTransition(async () => {
-      const res = await cloneWritingStyleFromUrlAction({ urlInput: trimmed });
-      setWs(res.state);
-      setInspectedId(res.styleId);
-      setCloneUrl("");
-      const target = res.state.styles.find((s) => s.id === res.styleId);
-      if (target) {
-        syncRuleDrafts(target);
+    void cloneProgress.runWithProgress(async () => {
+      try {
+        const res = await cloneWritingStyleFromUrlAction({ urlInput: trimmed });
+        setWs(res.state);
+        setInspectedId(res.styleId);
+        setCloneUrl("");
+        const target = res.state.styles.find((s) => s.id === res.styleId);
+        if (target) {
+          syncRuleDrafts(target);
+        }
+        showToast(
+          res.alreadyExisted
+            ? `Opened "${target?.name ?? "Creator"}" — already in your voices`
+            : `Added "${target?.name ?? "Creator"}" · compiled to VoiceSpec v6!`
+        );
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : "Could not clone LinkedIn voice — check the profile URL."
+        );
       }
-      showToast(
-        res.alreadyExisted
-          ? `Opened "${target?.name ?? "Creator"}" — already in your voices`
-          : `Added "${target?.name ?? "Creator"}" · compiled to VoiceSpec v6!`
-      );
     });
   };
 
@@ -341,10 +359,21 @@ export function StylesStudio({
             </div>
             <button
               type="submit"
-              disabled={isPending}
-              className="px-5 py-2.5 bg-ink hover:bg-cobalt text-paper text-xs font-semibold rounded-lg transition-colors shrink-0 disabled:opacity-60"
+              disabled={isPending || cloneProgress.isRunning}
+              className="px-5 py-2.5 bg-ink hover:bg-cobalt text-paper text-xs font-semibold rounded-lg transition-colors shrink-0 disabled:opacity-75 inline-flex items-center gap-2"
             >
-              Analyze &amp; Clone Voice →
+              {cloneProgress.isRunning ? (
+                <>
+                  <CircularProgressSpinner
+                    percent={cloneProgress.progress.percent}
+                    size="xs"
+                    tone="light"
+                  />
+                  <span>Cloning Voice…</span>
+                </>
+              ) : (
+                "Analyze & Clone Voice →"
+              )}
             </button>
             <button
               type="button"

@@ -11,6 +11,10 @@ import {
   type FormEvent,
 } from "react";
 import {
+  CircularProgressSpinner,
+  useTimedStageProgress,
+} from "../../../_components/progress-spinner";
+import {
   addCrawledBrandPageAction,
   addVerifiedBrandStatAction,
   getWorkspaceCoreStateAction,
@@ -209,19 +213,31 @@ export function CompanyBrandStudio({
     });
   };
 
+  const scanProgress = useTimedStageProgress([
+    { upToPercent: 40, label: "Crawling website…" },
+    { upToPercent: 78, label: "Extracting colors & fonts…" },
+    { upToPercent: 95, label: "Indexing Brand DNA…" },
+  ]);
+
   const handleRescanSite = (urlToCrawl?: string) => {
     const targetUrl = (urlToCrawl ?? siteUrlDraft ?? ws.brand.websiteUrl).trim();
     if (!targetUrl) {
       showToast("Enter a website URL first (e.g., https://yourcompany.com)");
       return;
     }
-    startTransition(async () => {
-      const updated = await recrawlBrandSiteAction({ websiteUrl: targetUrl });
-      syncFromWorkspace(updated);
-      router.refresh();
-      showToast(
-        `Scanning ${updated.brand.websiteUrl}…`
-      );
+    void scanProgress.runWithProgress(async () => {
+      try {
+        const updated = await recrawlBrandSiteAction({ websiteUrl: targetUrl });
+        syncFromWorkspace(updated);
+        router.refresh();
+        showToast(`Scanning ${updated.brand.websiteUrl}…`);
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : "Could not scan website right now — try again."
+        );
+      }
     });
   };
 
@@ -391,15 +407,30 @@ export function CompanyBrandStudio({
               />
               <button
                 type="button"
-                disabled={isPending || ws.brand.crawlStatus === "crawling"}
+                disabled={
+                  isPending ||
+                  scanProgress.isRunning ||
+                  ws.brand.crawlStatus === "crawling"
+                }
                 onClick={() => handleRescanSite()}
-                className="px-3 py-1.5 bg-paper border border-rule hover:border-ink text-xs font-medium rounded-lg text-ink transition-colors disabled:opacity-60"
+                className="px-3 py-1.5 bg-paper border border-rule hover:border-ink text-xs font-medium rounded-lg text-ink transition-colors disabled:opacity-75 inline-flex items-center gap-1.5"
               >
-                {ws.brand.crawlStatus === "crawling"
-                  ? "Scanning…"
-                  : cleanDomain
-                    ? "Re-scan website"
-                    : "Scan website"}
+                {scanProgress.isRunning ? (
+                  <>
+                    <CircularProgressSpinner
+                      percent={scanProgress.progress.percent}
+                      size="xs"
+                      tone="dark"
+                    />
+                    <span>Scanning…</span>
+                  </>
+                ) : ws.brand.crawlStatus === "crawling" ? (
+                  "Scanning…"
+                ) : cleanDomain ? (
+                  "Re-scan website"
+                ) : (
+                  "Scan website"
+                )}
               </button>
             </>
           )}
