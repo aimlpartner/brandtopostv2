@@ -79,39 +79,39 @@ export function InspirationPanelShowcase() {
 
   return (
     <div
-      className="rounded-2xl border border-neutral-200 bg-white shadow-[0_28px_80px_-34px_rgba(15,23,42,0.12)] overflow-hidden text-left"
+      className="rounded-2xl border border-[#C2D7DC] bg-[#F6FBFB] shadow-[0_28px_80px_-34px_rgba(15,27,36,0.14)] overflow-hidden text-left"
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
       onFocus={() => setIsPaused(true)}
       onBlur={() => setIsPaused(false)}
     >
       {/* Row 1 Header */}
-      <div className="px-6 py-4 border-b border-neutral-200 bg-white flex flex-wrap items-center justify-between gap-3">
+      <div className="px-6 py-4 border-b border-[#C2D7DC] bg-[#E1F0EC] flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-4 flex-1 min-w-[220px]">
-          <span className="text-[17px] font-semibold text-[#111111] tracking-tight shrink-0">
+          <span className="text-[17px] font-semibold text-[#0F1B24] tracking-tight shrink-0">
             Inspiration
           </span>
-          <div className="hidden sm:flex items-center gap-2 rounded-full bg-neutral-50 border border-neutral-200 px-3.5 py-1.5 text-xs text-neutral-500 w-60">
+          <div className="hidden sm:flex items-center gap-2 rounded-full bg-[#F6FBFB] border border-[#C2D7DC] px-3.5 py-1.5 text-xs text-[#5F7785] w-60">
             <span>Search posts or creators</span>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="px-3 py-1.5 rounded-xl border border-neutral-200 bg-white font-medium text-[#111111]">
+          <span className="px-3 py-1.5 rounded-xl border border-[#C2D7DC] bg-[#F6FBFB] font-medium text-[#0F1B24]">
             Last 30 days
           </span>
-          <span className="px-3 py-1.5 rounded-xl border border-neutral-200 bg-white font-medium text-[#111111]">
+          <span className="px-3 py-1.5 rounded-xl border border-[#C2D7DC] bg-[#F6FBFB] font-medium text-[#0F1B24]">
             Highest Outlier
           </span>
-          <span className="px-3 py-1.5 rounded-xl border border-neutral-200 bg-white font-medium text-neutral-600 inline-flex items-center gap-1.5">
-            <span className="text-[#0A66C2] font-bold">in</span>
+          <span className="px-3 py-1.5 rounded-xl border border-[#C2D7DC] bg-[#F6FBFB] font-medium text-[#374E5C] inline-flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-[#0D9488] shrink-0" />
             <span>Tracked (14/30)</span>
           </span>
         </div>
       </div>
 
       {/* Row 2 Topics & Auto-Simulating Signal Pills */}
-      <div className="px-6 py-3 border-b border-neutral-200 bg-white flex flex-wrap items-center justify-between gap-3">
+      <div className="px-6 py-3 border-b border-[#C2D7DC] bg-[#EAF4F2] flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {INSP_TOPICS.map((t) => (
             <button
@@ -120,8 +120,8 @@ export function InspirationPanelShowcase() {
               onClick={() => setTopic(t)}
               className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors ${
                 topic === t
-                  ? "bg-[#111111] text-white border-[#111111]"
-                  : "bg-white text-neutral-600 border-neutral-200 hover:border-neutral-400"
+                  ? "bg-[#0D9488] text-white border-[#0D9488]"
+                  : "bg-[#F8FCFD] text-[#374E5C] border-[#C2D7DC] hover:border-[#0D9488]/60"
               }`}
             >
               {t}
@@ -139,8 +139,8 @@ export function InspirationPanelShowcase() {
                 onClick={() => selectSignal(item.key)}
                 className={`relative overflow-hidden px-3 py-1 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
                   active
-                    ? "bg-white border-[#111111] text-[#111111] shadow-2xs"
-                    : "bg-white border-neutral-200 text-neutral-600 hover:border-neutral-400"
+                    ? "bg-[#F8FCFD] border-[#0D9488] text-[#0F1B24] shadow-2xs"
+                    : "bg-[#F8FCFD] border-[#C2D7DC] text-[#374E5C] hover:border-[#0D9488]/60"
                 }`}
               >
                 <span className={`w-2 h-2 rounded-full ${item.dotColor}`} />
@@ -158,38 +158,38 @@ export function InspirationPanelShowcase() {
         </div>
       </div>
 
-      {/* 3-Column Visual LinkedIn Feed */}
-      <div className="p-6 grid grid-cols-1 md:grid-cols-3 gap-5 bg-white">
+      {/* 3-Column Visual Creator Feed */}
+      <div className="p-6 grid grid-cols-1 md:grid-cols-3 gap-5 bg-[#EAF4F2]">
         {/* Card 1: Compare-Card Media */}
         <div
-          className={`rounded-xl border bg-white p-4 flex flex-col justify-between gap-4 transition-all duration-300 ${
+          className={`rounded-xl border bg-[#F8FCFD] p-4 flex flex-col justify-between gap-4 transition-all duration-300 ${
             signal === "outliers"
-              ? "border-[#134E8E] shadow-[0_18px_45px_-26px_rgba(19,78,142,0.28)]"
-              : "border-neutral-200"
+              ? "border-[#0D9488] shadow-[0_18px_45px_-26px_rgba(13,148,136,0.30)]"
+              : "border-[#C2D7DC]"
           }`}
         >
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <div className="text-xs font-semibold text-[#111111]">
+                <div className="text-xs font-semibold text-[#0F1B24]">
                   Elena Verna
                 </div>
-                <div className="text-[10.5px] text-neutral-500">
+                <div className="text-[10.5px] text-[#5F7785]">
                   Growth Advisor
                 </div>
               </div>
-              <span className="text-[10.5px] font-mono text-[#134E8E] bg-[#134E8E]/8 px-2 py-0.5 rounded-full">
+              <span className="text-[10.5px] font-mono text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full">
                 4.8× outlier
               </span>
             </div>
 
-            <p className="text-xs text-neutral-600 leading-relaxed">
+            <p className="text-xs text-[#374E5C] leading-relaxed">
               Most B2B teams add onboarding tooltips when activation drops. We
               deleted 4 steps instead.
             </p>
 
             {/* Compare-Card Visual */}
-            <div className="rounded-xl bg-[#111111] text-white p-3.5 space-y-2.5">
+            <div className="rounded-xl bg-[#0F1B24] text-white p-3.5 space-y-2.5">
               <div className="serif-display text-lg leading-tight">
                 Simplifying wins activation.
               </div>
@@ -202,8 +202,8 @@ export function InspirationPanelShowcase() {
                     8-step signup
                   </div>
                 </div>
-                <div className="rounded-lg bg-white text-[#111111] p-2.5">
-                  <div className="text-[9px] font-mono uppercase text-emerald-700 font-semibold">
+                <div className="rounded-lg bg-[#EBF4F6] text-[#0F1B24] p-2.5">
+                  <div className="text-[9px] font-mono uppercase text-[#0D9488] font-semibold">
                     ✓ New Way
                   </div>
                   <div className="text-[11px] font-semibold mt-0.5">
@@ -214,12 +214,12 @@ export function InspirationPanelShowcase() {
             </div>
           </div>
 
-          <div className="pt-2 border-t border-neutral-200 flex items-center justify-between text-[11px]">
-            <span className="text-neutral-500">1.4k reactions · 186 comments</span>
+          <div className="pt-2 border-t border-[#C2D7DC] flex items-center justify-between text-[11px]">
+            <span className="text-[#5F7785]">1.4k reactions · 186 comments</span>
             <button
               type="button"
               onClick={() => selectSignal("outliers")}
-              className="font-medium text-[#134E8E] hover:underline"
+              className="font-medium text-[#0D9488] hover:underline"
             >
               Remix structure →
             </button>
@@ -228,19 +228,19 @@ export function InspirationPanelShowcase() {
 
         {/* Card 2: Carousel-Preview Media */}
         <div
-          className={`rounded-xl border bg-white p-4 flex flex-col justify-between gap-4 transition-all duration-300 ${
+          className={`rounded-xl border bg-[#F8FCFD] p-4 flex flex-col justify-between gap-4 transition-all duration-300 ${
             signal === "top"
-              ? "border-[#134E8E] shadow-[0_18px_45px_-26px_rgba(19,78,142,0.28)]"
-              : "border-neutral-200"
+              ? "border-[#0D9488] shadow-[0_18px_45px_-26px_rgba(13,148,136,0.30)]"
+              : "border-[#C2D7DC]"
           }`}
         >
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <div className="text-xs font-semibold text-[#111111]">
+                <div className="text-xs font-semibold text-[#0F1B24]">
                   Devon Brooks
                 </div>
-                <div className="text-[10.5px] text-neutral-500">
+                <div className="text-[10.5px] text-[#5F7785]">
                   B2B Founder
                 </div>
               </div>
@@ -249,33 +249,33 @@ export function InspirationPanelShowcase() {
               </span>
             </div>
 
-            <p className="text-xs text-neutral-600 leading-relaxed">
+            <p className="text-xs text-[#374E5C] leading-relaxed">
               Your pricing page shouldn’t feel like a math test. Here is what
               happened after cutting tiers:
             </p>
 
-            {/* Cobalt Carousel Cover */}
-            <div className="rounded-xl bg-[#134E8E] text-white p-4 min-h-[132px] flex flex-col justify-between">
-              <div className="flex items-center justify-between text-[9.5px] font-mono uppercase opacity-80">
+            {/* Luminous Ocean-Teal Carousel Cover (Zero Purple) */}
+            <div className="rounded-xl bg-gradient-to-br from-[#0F766E] via-[#0D9488] to-[#0EA5E9] text-white p-4 min-h-[132px] flex flex-col justify-between">
+              <div className="flex items-center justify-between text-[9.5px] font-mono uppercase opacity-85">
                 <span>Field Notes</span>
                 <span>6 Slides</span>
               </div>
               <div className="serif-display text-xl leading-[1.12]">
                 Why we cut 3 pricing tiers down to 1
               </div>
-              <div className="text-[10px] opacity-80 pt-2 border-t border-white/20 flex justify-between">
+              <div className="text-[10px] opacity-85 pt-2 border-t border-white/25 flex justify-between">
                 <span>Devon Brooks</span>
                 <span>Swipe PDF →</span>
               </div>
             </div>
           </div>
 
-          <div className="pt-2 border-t border-neutral-200 flex items-center justify-between text-[11px]">
-            <span className="text-neutral-500">930 reactions · 112 comments</span>
+          <div className="pt-2 border-t border-[#C2D7DC] flex items-center justify-between text-[11px]">
+            <span className="text-[#5F7785]">930 reactions · 112 comments</span>
             <button
               type="button"
               onClick={() => selectSignal("top")}
-              className="font-medium text-[#134E8E] hover:underline"
+              className="font-medium text-[#0D9488] hover:underline"
             >
               Remix structure →
             </button>
@@ -284,19 +284,19 @@ export function InspirationPanelShowcase() {
 
         {/* Card 3: Steps-Card Media */}
         <div
-          className={`rounded-xl border bg-white p-4 flex flex-col justify-between gap-4 transition-all duration-300 ${
+          className={`rounded-xl border bg-[#F8FCFD] p-4 flex flex-col justify-between gap-4 transition-all duration-300 ${
             signal === "gems"
-              ? "border-[#134E8E] shadow-[0_18px_45px_-26px_rgba(19,78,142,0.28)]"
-              : "border-neutral-200"
+              ? "border-[#0D9488] shadow-[0_18px_45px_-26px_rgba(13,148,136,0.30)]"
+              : "border-[#C2D7DC]"
           }`}
         >
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <div className="text-xs font-semibold text-[#111111]">
+                <div className="text-xs font-semibold text-[#0F1B24]">
                   Samira Khan
                 </div>
-                <div className="text-[10.5px] text-neutral-500">
+                <div className="text-[10.5px] text-[#5F7785]">
                   Engineering Lead
                 </div>
               </div>
@@ -305,42 +305,42 @@ export function InspirationPanelShowcase() {
               </span>
             </div>
 
-            <p className="text-xs text-neutral-600 leading-relaxed">
+            <p className="text-xs text-[#374E5C] leading-relaxed">
               Before spending 3 months on a redesign, run this 30-minute audit on
               your call recordings:
             </p>
 
-            {/* Clean Neutral Steps Plate */}
-            <div className="rounded-xl bg-neutral-50 border border-neutral-200 p-3.5 space-y-2">
-              <div className="font-mono text-[9px] uppercase tracking-wider text-[#134E8E] font-semibold">
+            {/* Clean Studio Steps Plate */}
+            <div className="rounded-xl bg-[#E1F0EC] border border-[#C2D7DC] p-3.5 space-y-2">
+              <div className="font-mono text-[9px] uppercase tracking-wider text-[#0D9488] font-semibold">
                 Playbook
               </div>
-              <div className="serif-display text-lg leading-tight text-[#111111]">
+              <div className="serif-display text-lg leading-tight text-[#0F1B24]">
                 3 fixes before rewriting your homepage
               </div>
-              <div className="divide-y divide-neutral-200 border-t border-neutral-200 text-[11px]">
+              <div className="divide-y divide-[#C2D7DC] border-t border-[#C2D7DC] text-[11px]">
                 <div className="py-1.5 flex items-center gap-2">
-                  <span className="w-4 h-4 rounded-full bg-[#111111] text-white font-mono text-[9px] flex items-center justify-center shrink-0">
+                  <span className="w-4 h-4 rounded-full bg-[#0D9488] text-white font-mono text-[9px] flex items-center justify-center shrink-0">
                     01
                   </span>
-                  <span className="text-[#111111]">Pull 6 lost-deal quotes</span>
+                  <span className="text-[#0F1B24]">Pull 6 lost-deal quotes</span>
                 </div>
                 <div className="py-1.5 flex items-center gap-2">
-                  <span className="w-4 h-4 rounded-full bg-[#111111] text-white font-mono text-[9px] flex items-center justify-center shrink-0">
+                  <span className="w-4 h-4 rounded-full bg-[#F43F5E] text-white font-mono text-[9px] flex items-center justify-center shrink-0">
                     02
                   </span>
-                  <span className="text-[#111111]">Rewrite top 4 objections</span>
+                  <span className="text-[#0F1B24]">Rewrite top 4 objections</span>
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="pt-2 border-t border-neutral-200 flex items-center justify-between text-[11px]">
-            <span className="text-neutral-500">612 reactions · 74 comments</span>
+          <div className="pt-2 border-t border-[#C2D7DC] flex items-center justify-between text-[11px]">
+            <span className="text-[#5F7785]">612 reactions · 74 comments</span>
             <button
               type="button"
               onClick={() => selectSignal("gems")}
-              className="font-medium text-[#134E8E] hover:underline"
+              className="font-medium text-[#0D9488] hover:underline"
             >
               Remix structure →
             </button>
@@ -351,20 +351,20 @@ export function InspirationPanelShowcase() {
       {/* Live Bottom 1-Click Structure Remix Preview */}
       <div
         key={`remix-${signal}`}
-        className="landing-card-swap px-6 py-4 border-t border-neutral-200 bg-neutral-50 flex flex-col md:flex-row md:items-center justify-between gap-4"
+        className="landing-card-swap px-6 py-4 border-t border-[#C2D7DC] bg-[#E1F0EC] flex flex-col md:flex-row md:items-center justify-between gap-4"
       >
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2 text-[11px]">
-            <span className="font-mono uppercase tracking-wider text-emerald-700 font-semibold">
+            <span className="font-mono uppercase tracking-wider text-[#0D9488] font-semibold">
               1-Click Structure Remix Preview
             </span>
-            <span className="text-neutral-400">·</span>
-            <span className="text-neutral-600">
+            <span className="text-[#84A9B4]">·</span>
+            <span className="text-[#374E5C]">
               From {remix.sourceAuthor} ({remix.sourceMultiplier}) ·{" "}
               {remix.skeletonNote}
             </span>
           </div>
-          <p className="text-xs sm:text-[13.5px] font-medium text-[#111111]">
+          <p className="text-xs sm:text-[13.5px] font-medium text-[#0F1B24]">
             {remix.remixedDraft}
           </p>
         </div>
@@ -445,7 +445,7 @@ const CREATOR_SPECS: Record<CreatorKey, CreatorSpec> = {
     key: "sahil",
     name: "Sahil Bloom",
     initials: "SB",
-    avatarBg: "#134E8E",
+    avatarBg: "#0D9488",
     tag: "Cloned · High-clarity lists",
     url: "https://www.linkedin.com/in/sahilbloom",
     sourceMeta: "10 original posts analyzed · structure only",
@@ -497,7 +497,7 @@ const CREATOR_SPECS: Record<CreatorKey, CreatorSpec> = {
       "Blocks clickbait exaggeration and empty hype words",
     ],
     sample:
-      "If your LinkedIn posts sound like AI, buyers scroll past.\n\nTalk for 90 seconds after your next sales call instead. One honest story beats ten polished templates—every time.",
+      "If your posts sound like AI, buyers scroll past.\n\nTalk for 90 seconds after your next sales call instead. One honest story beats ten polished templates—every time.",
   },
   katelyn: {
     key: "katelyn",
@@ -553,41 +553,40 @@ export function CreatorStylePanelShowcase() {
 
   return (
     <div
-      className="rounded-2xl border border-neutral-200 bg-white shadow-[0_28px_80px_-34px_rgba(15,23,42,0.12)] overflow-hidden text-left"
+      className="rounded-2xl border border-[#CBDCC7] bg-[#F6FBFB] shadow-[0_28px_80px_-34px_rgba(15,27,36,0.14)] overflow-hidden text-left"
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
       onFocus={() => setIsPaused(true)}
       onBlur={() => setIsPaused(false)}
     >
       {/* Top Header */}
-      <div className="px-6 py-4 border-b border-neutral-200 bg-white flex flex-wrap items-center justify-between gap-3">
+      <div className="px-6 py-4 border-b border-[#CBDCC7] bg-[#E6EFE4] flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-[16px] font-semibold text-[#111111]">
+          <span className="text-[16px] font-semibold text-[#0F1B24]">
             Writing Styles
           </span>
-          <span className="hidden sm:inline text-xs text-neutral-500">
-            Pick your default voice or clone any LinkedIn creator’s exact
-            structure
+          <span className="hidden sm:inline text-xs text-[#5F7785]">
+            Pick your default voice or clone any creator’s exact structure
           </span>
         </div>
-        <div className="text-xs text-neutral-500">
+        <div className="text-xs text-[#5F7785]">
           Active voice:{" "}
-          <span className="font-semibold text-[#111111]">{spec.name}</span>
+          <span className="font-semibold text-[#0F1B24]">{spec.name}</span>
         </div>
       </div>
 
       {/* Clone URL Strip */}
-      <div className="px-6 py-4 border-b border-neutral-200 bg-neutral-50 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex-1 flex items-center gap-2.5 bg-white border border-neutral-200 rounded-lg px-3.5 py-2 text-xs">
-          <span className="text-[#0A66C2] font-bold shrink-0">in</span>
-          <span className="font-mono text-[#111111] truncate">{spec.url}</span>
+      <div className="px-6 py-4 border-b border-[#CBDCC7] bg-[#E3EFE3] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex-1 flex items-center gap-2.5 bg-[#F8FCFD] border border-[#CBDCC7] rounded-lg px-3.5 py-2 text-xs">
+          <span className="w-2 h-2 rounded-full bg-[#0D9488] shrink-0" />
+          <span className="font-mono text-[#0F1B24] truncate">{spec.url}</span>
           <span className="ml-auto text-[11px] font-medium text-emerald-700 shrink-0">
             Compiled ✓
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="px-3 py-1.5 rounded-lg bg-white border border-neutral-200 text-neutral-600 font-medium">
+          <span className="px-3 py-1.5 rounded-lg bg-[#F8FCFD] border border-[#CBDCC7] text-[#374E5C] font-medium">
             180 ICP Creators Pre-Cached ($0 instant)
           </span>
         </div>
@@ -596,9 +595,9 @@ export function CreatorStylePanelShowcase() {
       {/* 2-Pane Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12">
         {/* Left Creator Directory Rail */}
-        <div className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-neutral-200 p-4 space-y-4 bg-neutral-50">
+        <div className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-[#CBDCC7] p-4 space-y-4 bg-[#E3EFE3]">
           <div className="space-y-1">
-            <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-neutral-500">
+            <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#5F7785]">
               My Personal Voice
             </div>
             {(["own"] as const).map((key) => {
@@ -611,8 +610,8 @@ export function CreatorStylePanelShowcase() {
                   onClick={() => selectCreator(key)}
                   className={`relative overflow-hidden w-full text-left px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 transition-colors ${
                     active
-                      ? "bg-white border border-neutral-200 shadow-2xs"
-                      : "hover:bg-neutral-100"
+                      ? "bg-[#F8FCFD] border border-[#0D9488]/45 shadow-2xs"
+                      : "hover:bg-[#D5E5D6]"
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -623,10 +622,10 @@ export function CreatorStylePanelShowcase() {
                       {item.initials}
                     </span>
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-[#111111] truncate">
+                      <div className="text-xs font-semibold text-[#0F1B24] truncate">
                         {item.name}
                       </div>
-                      <div className="text-[10.5px] text-neutral-500 truncate">
+                      <div className="text-[10.5px] text-[#5F7785] truncate">
                         {item.tag}
                       </div>
                     </div>
@@ -647,7 +646,7 @@ export function CreatorStylePanelShowcase() {
           </div>
 
           <div className="space-y-1">
-            <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-neutral-500">
+            <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#5F7785]">
               Cloned &amp; 180 ICP Creators
             </div>
             {CREATOR_ORDER.filter((k) => k !== "own").map((key) => {
@@ -660,8 +659,8 @@ export function CreatorStylePanelShowcase() {
                   onClick={() => selectCreator(key)}
                   className={`relative overflow-hidden w-full text-left px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 transition-colors ${
                     active
-                      ? "bg-white border border-neutral-200 shadow-2xs"
-                      : "hover:bg-neutral-100"
+                      ? "bg-[#F8FCFD] border border-[#0D9488]/45 shadow-2xs"
+                      : "hover:bg-[#D5E5D6]"
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -672,10 +671,10 @@ export function CreatorStylePanelShowcase() {
                       {item.initials}
                     </span>
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-[#111111] truncate">
+                      <div className="text-xs font-semibold text-[#0F1B24] truncate">
                         {item.name}
                       </div>
-                      <div className="text-[10.5px] text-neutral-500 truncate">
+                      <div className="text-[10.5px] text-[#5F7785] truncate">
                         {item.tag}
                       </div>
                     </div>
@@ -694,7 +693,7 @@ export function CreatorStylePanelShowcase() {
         </div>
 
         {/* Right Editorial Voice Spec Canvas */}
-        <div className="lg:col-span-8 p-6 bg-white">
+        <div className="lg:col-span-8 p-6 bg-[#F6FBFB]">
           <div key={activeKey} className="landing-card-swap space-y-5">
             {/* Identity Row */}
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -707,12 +706,14 @@ export function CreatorStylePanelShowcase() {
                 </span>
                 <div>
                   <div className="flex items-center gap-2">
-                    <h3 className="serif-display text-2xl font-medium text-[#111111] leading-tight">
+                    <h3 className="serif-display text-2xl font-medium text-[#0F1B24] leading-tight">
                       {spec.name}
                     </h3>
-                    <span className="text-xs font-bold text-[#0A66C2]">in</span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#0D9488]/10 border border-[#0D9488]/25 px-2 py-0.5 text-[10px] font-mono text-[#0D9488]">
+                      Voice DNA
+                    </span>
                   </div>
-                  <div className="text-xs text-neutral-500">
+                  <div className="text-xs text-[#5F7785]">
                     {spec.sourceMeta}
                   </div>
                 </div>
@@ -720,33 +721,33 @@ export function CreatorStylePanelShowcase() {
             </div>
 
             {/* 4 Quantitative Mobile Layout Stats */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-4 border-y border-neutral-200">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-4 border-y border-[#CBDCC7]">
               <div>
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#5F7785]">
                   Avg Post Length
                 </div>
-                <div className="font-mono text-sm font-semibold text-[#111111] mt-1">
+                <div className="font-mono text-sm font-semibold text-[#0F1B24] mt-1">
                   {spec.stats.avgChars}
                 </div>
               </div>
               <div>
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#5F7785]">
                   Mobile Rhythm
                 </div>
-                <div className="font-mono text-sm font-semibold text-[#111111] mt-1">
+                <div className="font-mono text-sm font-semibold text-[#0F1B24] mt-1">
                   {spec.stats.rhythm}
                 </div>
               </div>
               <div>
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#5F7785]">
                   Opening Hook
                 </div>
-                <div className="font-mono text-sm font-semibold text-[#111111] mt-1">
+                <div className="font-mono text-sm font-semibold text-[#0F1B24] mt-1">
                   {spec.stats.hookMax}
                 </div>
               </div>
               <div>
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#5F7785]">
                   Anti-Slop Lock
                 </div>
                 <div className="font-mono text-sm font-semibold text-emerald-700 mt-1">
@@ -758,39 +759,39 @@ export function CreatorStylePanelShowcase() {
             {/* 3-Column Voice Rules */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5 text-xs">
               <div className="space-y-2">
-                <div className="text-[10.5px] font-semibold uppercase tracking-wider text-neutral-500">
+                <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#5F7785]">
                   Opening Hooks
                 </div>
-                <ul className="space-y-1.5 text-neutral-600 leading-relaxed">
+                <ul className="space-y-1.5 text-[#374E5C] leading-relaxed">
                   {spec.hooks.map((h) => (
                     <li key={h} className="flex gap-1.5">
-                      <span className="text-neutral-400">•</span>
+                      <span className="text-[#0D9488]">•</span>
                       <span>{h}</span>
                     </li>
                   ))}
                 </ul>
               </div>
               <div className="space-y-2">
-                <div className="text-[10.5px] font-semibold uppercase tracking-wider text-neutral-500">
+                <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#5F7785]">
                   Body &amp; Rhythm
                 </div>
-                <ul className="space-y-1.5 text-neutral-600 leading-relaxed">
+                <ul className="space-y-1.5 text-[#374E5C] leading-relaxed">
                   {spec.rhythmRules.map((r) => (
                     <li key={r} className="flex gap-1.5">
-                      <span className="text-neutral-400">•</span>
+                      <span className="text-[#0EA5E9]">•</span>
                       <span>{r}</span>
                     </li>
                   ))}
                 </ul>
               </div>
               <div className="space-y-2">
-                <div className="text-[10.5px] font-semibold uppercase tracking-wider text-red-800">
+                <div className="text-[10.5px] font-semibold uppercase tracking-wider text-rose-700">
                   Hard Guardrails
                 </div>
-                <ul className="space-y-1.5 text-neutral-600 leading-relaxed">
+                <ul className="space-y-1.5 text-[#374E5C] leading-relaxed">
                   {spec.guardrails.map((g) => (
                     <li key={g} className="flex gap-1.5">
-                      <span className="text-red-700">✕</span>
+                      <span className="text-[#E11D48]">✕</span>
                       <span>{g}</span>
                     </li>
                   ))}
@@ -799,11 +800,11 @@ export function CreatorStylePanelShowcase() {
             </div>
 
             {/* Live Sample Opening */}
-            <div className="rounded-xl bg-neutral-50 border border-neutral-200 p-4 space-y-1.5">
-              <div className="text-[10px] font-mono uppercase tracking-wider text-neutral-500">
+            <div className="rounded-xl bg-[#E6EFE4] border border-[#CBDCC7] p-4 space-y-1.5">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-[#5F7785]">
                 Your Story Written in {spec.name}’s Structure
               </div>
-              <p className="text-xs sm:text-[13px] text-[#111111] whitespace-pre-line leading-relaxed">
+              <p className="text-xs sm:text-[13px] text-[#0F1B24] whitespace-pre-line leading-relaxed">
                 {spec.sample}
               </p>
             </div>

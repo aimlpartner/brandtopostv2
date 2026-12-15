@@ -157,7 +157,7 @@ export function WorkspaceSidebar({
           </button>
 
           {menuOpen && (
-            <div className="absolute left-3 top-[52px] w-[236px] bg-white border border-rule rounded-xl shadow-xl py-1.5 z-50">
+            <div className="absolute left-3 top-[52px] w-[236px] bg-[#F6FBFB] border border-rule rounded-xl shadow-xl py-1.5 z-50">
               <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
                 LinkedIn Profile
               </div>
@@ -481,7 +481,7 @@ export function WorkspaceSidebar({
 
       {/* Sidebar Footer: Clean Usage & Onboarding Link */}
       <div className="p-3 border-t border-rule/80 space-y-2.5">
-        <div className="bg-white border border-rule rounded-lg p-2.5 text-[11px]">
+        <div className="bg-[#F6FBFB] border border-rule rounded-lg p-2.5 text-[11px]">
           <div className="flex items-center justify-between text-ink font-medium mb-1.5">
             <span>
               {plan === "free"
@@ -497,7 +497,9 @@ export function WorkspaceSidebar({
           <div className="w-full h-1 bg-surface rounded-full overflow-hidden">
             <div
               className={`h-full rounded-full transition-all ${
-                usagePct >= 100 ? "bg-amber-600" : "bg-ink"
+                usagePct >= 100
+                  ? "bg-amber-600"
+                  : "bg-gradient-to-r from-[#0D9488] via-[#0EA5E9] to-[#F43F5E]"
               }`}
               style={{ width: `${usagePct}%` }}
             />

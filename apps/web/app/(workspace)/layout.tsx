@@ -70,7 +70,13 @@ async function AuthenticatedWorkspaceShell({
 
 export default function WorkspaceLayout({ children }: { children: ReactNode }) {
   return (
-    <div className="h-screen w-screen overflow-hidden flex bg-paper text-ink">
+    <div
+      className="h-screen w-screen overflow-hidden flex bg-paper text-ink"
+      style={{
+        backgroundImage:
+          "radial-gradient(circle at 14% 0%, rgba(13,148,136,0.07), transparent 38%), radial-gradient(circle at 92% 4%, rgba(244,63,94,0.05), transparent 34%), radial-gradient(circle at 88% 96%, rgba(14,165,233,0.06), transparent 40%)",
+      }}
+    >
       <Suspense
         fallback={
           <div className="flex-1 flex items-center justify-center text-xs font-mono text-muted">

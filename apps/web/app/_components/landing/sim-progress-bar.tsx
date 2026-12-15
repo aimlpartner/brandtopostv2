@@ -32,7 +32,7 @@ export function SimProgressBar({
   return (
     <span
       aria-hidden="true"
-      className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#134E8E] pointer-events-none"
+      className="absolute bottom-0 left-0 right-0 h-[2px] bg-gradient-to-r from-[#0D9488] via-[#F59E0B] to-[#F43F5E] pointer-events-none"
       style={{
         transformOrigin: "left",
         transform: armed ? "scaleX(1)" : "scaleX(0)",

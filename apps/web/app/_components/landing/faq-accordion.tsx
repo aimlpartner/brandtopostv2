@@ -9,14 +9,14 @@ interface FaqItem {
 
 const FAQ_ITEMS: ReadonlyArray<FaqItem> = [
   {
-    question: "Will people on LinkedIn be able to tell I used AI?",
+    question: "Will people be able to tell I used AI?",
     answer:
       "No—because BrandToPost never asks you to generate posts from scratch with generic prompts. It studies your real past posts, keeps a notebook of your actual work stories and opinions, and enforces a strict ban list on robotic AI phrases so every post starts from something you really said.",
   },
   {
-    question: "Why personal profiles instead of Company Pages?",
+    question: "Why personal profiles instead of corporate brand pages?",
     answer:
-      "Because people read and trust people on LinkedIn, not corporate logos. You publish from your personal profile, and whenever you want to mention what you’re building, one toggle weaves your company in naturally without turning the post into an ad.",
+      "Because people read and trust people across social feeds, not corporate logos. You publish from your personal voice, and whenever you want to mention what you’re building, one toggle weaves your company in naturally without turning the post into an ad.",
   },
   {
     question: "How do the 2-minute phone calls and voice notes work?",
@@ -40,7 +40,7 @@ export function FaqAccordion() {
   const [openIndex, setOpenIndex] = useState<number | null>(0);
 
   return (
-    <div className="border-t border-b border-neutral-200 divide-y divide-neutral-200">
+    <div className="border-t border-b border-[#C2D7DC] divide-y divide-[#C2D7DC]">
       {FAQ_ITEMS.map((item, idx) => {
         const isOpen = openIndex === idx;
         return (
@@ -51,15 +51,15 @@ export function FaqAccordion() {
               onClick={() => setOpenIndex(isOpen ? null : idx)}
               className="w-full py-5 sm:py-6 flex items-center justify-between gap-6 text-left group"
             >
-              <span className="text-base sm:text-[17px] font-medium text-[#111111] group-hover:text-[#134E8E] transition-colors">
+              <span className="text-base sm:text-[17px] font-medium text-[#0F1B24] group-hover:text-[#0D9488] transition-colors">
                 {item.question}
               </span>
               <span
                 aria-hidden="true"
                 className={`text-lg font-light shrink-0 w-5 text-center transition-transform duration-300 ${
                   isOpen
-                    ? "rotate-45 text-[#134E8E]"
-                    : "rotate-0 text-neutral-400"
+                    ? "rotate-45 text-[#0D9488]"
+                    : "rotate-0 text-[#5F7785]"
                 }`}
               >
                 +
@@ -73,7 +73,7 @@ export function FaqAccordion() {
               }`}
             >
               <div className="overflow-hidden">
-                <p className="pb-6 pr-8 text-[15px] leading-relaxed text-neutral-600">
+                <p className="pb-6 pr-8 text-[15px] leading-relaxed text-[#374E5C]">
                   {item.answer}
                 </p>
               </div>

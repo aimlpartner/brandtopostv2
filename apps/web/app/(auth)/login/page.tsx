@@ -65,7 +65,13 @@ export default function LoginPage(props: {
   }>;
 }) {
   return (
-    <div className="min-h-screen flex flex-col justify-between bg-paper text-ink px-6 py-8">
+    <div
+      className="min-h-screen flex flex-col justify-between bg-paper text-ink px-6 py-8"
+      style={{
+        backgroundImage:
+          "radial-gradient(circle at 14% 0%, rgba(13,148,136,0.07), transparent 38%), radial-gradient(circle at 92% 4%, rgba(244,63,94,0.05), transparent 34%), radial-gradient(circle at 88% 96%, rgba(14,165,233,0.06), transparent 40%)",
+      }}
+    >
       <header className="max-w-5xl w-full mx-auto flex items-center justify-between">
         <a
           href="/"
@@ -86,7 +92,7 @@ export default function LoginPage(props: {
       </header>
 
       <main className="flex-1 flex items-center justify-center py-10">
-        <div className="w-full max-w-md bg-white border border-rule rounded-2xl p-7 space-y-6">
+        <div className="w-full max-w-md bg-[#F6FBFB] border border-rule rounded-2xl p-7 space-y-6 shadow-[0_24px_60px_-28px_rgba(15,27,36,0.14)]">
           <div className="space-y-1.5 text-center">
             <img
               src="/b2plogo.png"
@@ -121,7 +127,7 @@ export default function LoginPage(props: {
 
           <div className="relative flex items-center justify-center">
             <div className="border-t border-rule w-full" />
-            <span className="bg-white px-3 text-[11px] text-muted">or</span>
+            <span className="bg-[#F6FBFB] px-3 text-[11px] text-muted">or</span>
             <div className="border-t border-rule w-full" />
           </div>
 

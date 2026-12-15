@@ -62,7 +62,7 @@ export function DarkShowcase() {
           <h2 className="serif-display text-4xl sm:text-6xl text-white leading-[1.04] text-balance">
             Stop losing Tuesday nights to Canva.
           </h2>
-          <p className="text-base sm:text-lg text-white/75 leading-relaxed">
+          <p className="text-base sm:text-lg text-[#A9C2CE] leading-relaxed">
             Most founders don’t have a photo library or time to nudge text
             boxes. Once your post is written, BrandToPost creates clean
             editorial artwork or a swipeable carousel built around your exact
@@ -101,14 +101,11 @@ export function DarkShowcase() {
           </div>
         </Reveal>
 
-        {/* Card 2: Pure-White Editorial Ink Sketch (Vector SVG, zero beige JPEG tint) */}
+        {/* Card 2: Tinted Studio Editorial Ink Sketch */}
         <Reveal variant="up" delayMs={130}>
           <div className="group space-y-3.5 transition-transform duration-500 hover:-translate-y-1.5">
-            <div
-              className="aspect-[4/5] rounded-2xl bg-white text-[#111111] p-7 flex flex-col justify-between overflow-hidden"
-              style={{ backgroundColor: "#FFFFFF" }}
-            >
-              <h3 className="serif-display text-3xl sm:text-[34px] leading-[1.05] text-[#111111] text-balance">
+            <div className="aspect-[4/5] rounded-2xl bg-[#EBF4F6] border border-white/15 text-[#0F1B24] p-7 flex flex-col justify-between overflow-hidden">
+              <h3 className="serif-display text-3xl sm:text-[34px] leading-[1.05] text-[#0F1B24] text-balance">
                 Most roadmaps fail in the calendar, not the codebase.
               </h3>
 
@@ -128,9 +125,9 @@ export function DarkShowcase() {
                       y2="60"
                       gradientUnits="userSpaceOnUse"
                     >
-                      <stop offset="0%" stopColor="#111111" />
-                      <stop offset="60%" stopColor="#111111" />
-                      <stop offset="100%" stopColor="#134E8E" />
+                      <stop offset="0%" stopColor="#0F1B24" />
+                      <stop offset="50%" stopColor="#0D9488" />
+                      <stop offset="100%" stopColor="#F43F5E" />
                     </linearGradient>
                   </defs>
                   <path
@@ -140,11 +137,11 @@ export function DarkShowcase() {
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
-                  <circle cx="300" cy="60" r="4.5" fill="#134E8E" />
+                  <circle cx="300" cy="60" r="4.5" fill="#F43F5E" />
                 </svg>
               </div>
 
-              <span className="text-xs font-medium text-neutral-600">
+              <span className="text-xs font-medium text-[#374E5C]">
                 Maya Lin
               </span>
             </div>
@@ -227,7 +224,7 @@ export function DarkShowcase() {
             ) : (
               <div
                 key={slideIdx}
-                className="landing-card-swap aspect-[4/5] rounded-2xl bg-[#1A1A1A] border border-white/15 p-7 flex flex-col justify-between"
+                className="landing-card-swap aspect-[4/5] rounded-2xl bg-[#121F2B] border border-white/15 p-7 flex flex-col justify-between"
               >
                 <div className="flex items-center justify-between text-xs text-white/60">
                   <span>Slide {currentSlide.num}</span>
@@ -282,7 +279,7 @@ export function DarkShowcase() {
             )}
 
             <p className="text-sm text-white/70">
-              Multi-slide LinkedIn carousel — click ‹ › to flip through.
+              Multi-slide social carousel — click ‹ › to flip through.
             </p>
           </div>
         </Reveal>

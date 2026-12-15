@@ -282,14 +282,14 @@ export function WorkspaceTour() {
 
   return (
     <div
-      className="max-w-[1340px] mx-auto rounded-2xl border border-neutral-200 bg-white shadow-[0_32px_90px_-34px_rgba(15,23,42,0.14)] overflow-hidden text-left"
+      className="max-w-[1340px] mx-auto rounded-2xl border border-[#C2D7DC] bg-[#EBF4F6] shadow-[0_36px_100px_-28px_rgba(0,0,0,0.60)] overflow-hidden text-left"
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
       onFocus={() => setIsPaused(true)}
       onBlur={() => setIsPaused(false)}
     >
       {/* Mobile Horizontal View Switcher */}
-      <div className="flex md:hidden items-center gap-1.5 overflow-x-auto p-3 border-b border-neutral-200 bg-neutral-50">
+      <div className="flex md:hidden items-center gap-1.5 overflow-x-auto p-3 border-b border-[#C2D7DC] bg-[#DFECEF]">
         {MOBILE_TABS.map((tab) => {
           const isActive = tab.key === activeView;
           return (
@@ -299,8 +299,8 @@ export function WorkspaceTour() {
               onClick={() => selectView(tab.key)}
               className={`relative overflow-hidden px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
                 isActive
-                  ? "bg-white text-[#111111] border border-neutral-200 shadow-2xs"
-                  : "text-neutral-600 hover:text-[#111111]"
+                  ? "bg-[#F6FBFB] text-[#0F1B24] border border-[#C2D7DC] shadow-2xs"
+                  : "text-[#374E5C] hover:text-[#0F1B24]"
               }`}
             >
               <span>{tab.label}</span>
@@ -318,20 +318,20 @@ export function WorkspaceTour() {
 
       <div className="flex min-h-[540px]">
         {/* Authentic Left App Sidebar */}
-        <aside className="hidden md:flex w-[228px] shrink-0 bg-neutral-50 border-r border-neutral-200 flex-col justify-between p-3 select-none">
+        <aside className="hidden md:flex w-[228px] shrink-0 bg-[#DFECEF] border-r border-[#C2D7DC] flex-col justify-between p-3 select-none">
           <div className="space-y-3">
             {/* Profile Row */}
-            <div className="flex items-center gap-2.5 px-2 py-1.5 border-b border-neutral-200 pb-3">
-              <div className="w-7 h-7 rounded-full bg-[#111111] text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
+            <div className="flex items-center gap-2.5 px-2 py-1.5 border-b border-[#C2D7DC] pb-3">
+              <div className="w-7 h-7 rounded-full bg-[#0F1B24] text-[#F6FBFB] text-[11px] font-semibold flex items-center justify-center shrink-0">
                 AM
               </div>
               <div className="min-w-0">
-                <div className="text-[13px] font-semibold text-[#111111] truncate leading-tight">
+                <div className="text-[13px] font-semibold text-[#0F1B24] truncate leading-tight">
                   Arjun Mehta
                 </div>
-                <div className="flex items-center gap-1.5 text-[11px] text-neutral-500 leading-tight mt-0.5">
+                <div className="flex items-center gap-1.5 text-[11px] text-[#5F7785] leading-tight mt-0.5">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0" />
-                  <span className="truncate">LinkedIn connected</span>
+                  <span className="truncate">Profile connected</span>
                 </div>
               </div>
             </div>
@@ -340,7 +340,7 @@ export function WorkspaceTour() {
             <button
               type="button"
               onClick={() => selectView("posts")}
-              className="w-full py-2 px-3 bg-[#111111] hover:bg-[#134E8E] text-white text-[13px] font-medium rounded-lg transition-colors flex items-center justify-center gap-1.5"
+              className="w-full py-2 px-3 bg-[#0D9488] hover:bg-[#0F766E] text-white text-[13px] font-medium rounded-lg transition-colors flex items-center justify-center gap-1.5"
             >
               <span>+</span>
               <span>New post</span>
@@ -350,7 +350,7 @@ export function WorkspaceTour() {
             <nav aria-label="Workspace views" className="space-y-3.5 pt-1">
               {NAV_GROUPS.map((group) => (
                 <div key={group.heading}>
-                  <div className="px-2 mb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-neutral-500">
+                  <div className="px-2 mb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#5F7785]">
                     {group.heading}
                   </div>
                   <div className="space-y-0.5">
@@ -363,8 +363,8 @@ export function WorkspaceTour() {
                           onClick={() => selectView(item.key)}
                           className={`relative overflow-hidden flex items-center gap-2 w-full rounded-lg text-[13px] font-medium text-left transition-colors ${
                             isActive
-                              ? "bg-white text-[#111111] border border-neutral-200 shadow-2xs px-2.5 py-1.5"
-                              : "text-neutral-600 hover:bg-neutral-100 hover:text-[#111111] px-2.5 py-1.5"
+                              ? "bg-[#F6FBFB] text-[#0F1B24] border border-[#C2D7DC] shadow-2xs px-2.5 py-1.5"
+                              : "text-[#374E5C] hover:bg-[#D2E4E8] hover:text-[#0F1B24] px-2.5 py-1.5"
                           }`}
                         >
                           <span className="flex-1 truncate">{item.label}</span>
@@ -374,7 +374,7 @@ export function WorkspaceTour() {
                                 {item.badge}
                               </span>
                             ) : (
-                              <span className="text-[10px] font-mono text-neutral-500">
+                              <span className="text-[10px] font-mono text-[#5F7785]">
                                 {item.badge}
                               </span>
                             )
@@ -396,17 +396,17 @@ export function WorkspaceTour() {
           </div>
 
           {/* Bottom Workspace Status */}
-          <div className="bg-white border border-neutral-200 rounded-lg p-2.5 text-[11px] space-y-1.5">
-            <div className="flex items-center justify-between text-[#111111] font-medium">
+          <div className="bg-[#F6FBFB] border border-[#C2D7DC] rounded-lg p-2.5 text-[11px] space-y-1.5">
+            <div className="flex items-center justify-between text-[#0F1B24] font-medium">
               <span>Pro Workspace</span>
-              <span className="font-mono text-[10px] text-neutral-500">
+              <span className="font-mono text-[10px] text-[#5F7785]">
                 14/20 visuals
               </span>
             </div>
-            <div className="w-full h-1 bg-neutral-100 rounded-full overflow-hidden">
-              <div className="h-full bg-[#111111] rounded-full w-[70%]" />
+            <div className="w-full h-1 bg-[#D2E4E8] rounded-full overflow-hidden">
+              <div className="h-full bg-gradient-to-r from-[#0D9488] via-[#0EA5E9] to-[#F43F5E] rounded-full w-[70%]" />
             </div>
-            <div className="flex items-center justify-between text-[10px] text-neutral-500">
+            <div className="flex items-center justify-between text-[10px] text-[#5F7785]">
               <span>Voice: Unlimited</span>
               <span>MCP: Connected</span>
             </div>
@@ -414,7 +414,7 @@ export function WorkspaceTour() {
         </aside>
 
         {/* Right Interactive Studio Canvas */}
-        <div className="flex-1 bg-white flex flex-col min-w-0">
+        <div className="flex-1 bg-[#EBF4F6] flex flex-col min-w-0">
           <div
             key={activeView}
             className="landing-card-swap flex-1 flex flex-col"
@@ -422,19 +422,19 @@ export function WorkspaceTour() {
             {/* 1. VOICE CAPTURE */}
             {activeView === "voice" ? (
               <div className="flex-1 flex flex-col">
-                <div className="px-6 py-3.5 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-3">
+                <div className="px-6 py-3.5 border-b border-[#C2D7DC] flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-3">
-                    <span className="text-[15px] font-semibold text-[#111111]">
+                    <span className="text-[15px] font-semibold text-[#0F1B24]">
                       Voice Capture
                     </span>
-                    <div className="inline-flex bg-neutral-100 p-0.5 rounded-lg border border-neutral-200">
+                    <div className="inline-flex bg-[#DFECEF] p-0.5 rounded-lg border border-[#C2D7DC]">
                       <button
                         type="button"
                         onClick={() => setVoiceSubMode("self")}
                         className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
                           voiceSubMode === "self"
-                            ? "bg-[#111111] text-white"
-                            : "text-neutral-600 hover:text-[#111111]"
+                            ? "bg-[#0F1B24] text-[#F6FBFB]"
+                            : "text-[#374E5C] hover:text-[#0F1B24]"
                         }`}
                       >
                         Record Yourself
@@ -444,8 +444,8 @@ export function WorkspaceTour() {
                         onClick={() => setVoiceSubMode("call")}
                         className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
                           voiceSubMode === "call"
-                            ? "bg-[#111111] text-white"
-                            : "text-neutral-600 hover:text-[#111111]"
+                            ? "bg-[#0F1B24] text-[#F6FBFB]"
+                            : "text-[#374E5C] hover:text-[#0F1B24]"
                         }`}
                       >
                         Daily AI Phone Call
@@ -455,8 +455,8 @@ export function WorkspaceTour() {
                         onClick={() => setVoiceSubMode("link")}
                         className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
                           voiceSubMode === "link"
-                            ? "bg-[#111111] text-white"
-                            : "text-neutral-600 hover:text-[#111111]"
+                            ? "bg-[#0F1B24] text-[#F6FBFB]"
+                            : "text-[#374E5C] hover:text-[#0F1B24]"
                         }`}
                       >
                         Send Link to Someone Else
@@ -473,17 +473,17 @@ export function WorkspaceTour() {
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
                       <div className="lg:col-span-7 space-y-5">
                         <div>
-                          <h3 className="serif-display text-3xl text-[#111111]">
+                          <h3 className="serif-display text-3xl text-[#0F1B24]">
                             Don’t stare at a blank page. Just talk.
                           </h3>
-                          <p className="text-xs sm:text-sm text-neutral-600 mt-1">
+                          <p className="text-xs sm:text-sm text-[#374E5C] mt-1">
                             Pick a prompt below and talk for 2 minutes. Our
                             interviewer asks 3 follow-ups so your real story
                             comes out naturally.
                           </p>
                         </div>
 
-                        <div className="divide-y divide-neutral-200 border-y border-neutral-200">
+                        <div className="divide-y divide-[#C2D7DC] border-y border-[#C2D7DC]">
                           {VOICE_TOPICS.map((t, idx) => {
                             const selected = idx === selectedTopicIdx;
                             return (
@@ -493,23 +493,23 @@ export function WorkspaceTour() {
                                 onClick={() => setSelectedTopicIdx(idx)}
                                 className={`w-full text-left py-3 px-2.5 flex items-center justify-between gap-3 transition-colors ${
                                   selected
-                                    ? "bg-neutral-50"
-                                    : "bg-white hover:bg-neutral-50/70"
+                                    ? "bg-[#F6FBFB]"
+                                    : "bg-transparent hover:bg-[#DFECEF]"
                                 }`}
                               >
                                 <div>
-                                  <div className="text-xs sm:text-[13px] font-medium text-[#111111]">
+                                  <div className="text-xs sm:text-[13px] font-medium text-[#0F1B24]">
                                     {t.title}
                                   </div>
-                                  <div className="text-[11px] text-neutral-500 mt-0.5">
+                                  <div className="text-[11px] text-[#5F7785] mt-0.5">
                                     {t.subtitle}
                                   </div>
                                 </div>
                                 <span
                                   className={`text-xs font-medium shrink-0 ${
                                     selected
-                                      ? "text-[#134E8E]"
-                                      : "text-neutral-500"
+                                      ? "text-[#0D9488]"
+                                      : "text-[#5F7785]"
                                   }`}
                                 >
                                   {selected ? "Selected ✓" : "Pick"}
@@ -522,34 +522,34 @@ export function WorkspaceTour() {
                         <button
                           type="button"
                           onClick={() => selectView("posts")}
-                          className="px-5 py-2.5 rounded-full bg-[#111111] hover:bg-[#134E8E] text-white text-xs font-semibold transition-colors"
+                          className="px-5 py-2.5 rounded-full bg-[#0F1B24] hover:bg-[#0D9488] text-white text-xs font-semibold transition-colors"
                         >
                           See generated drafts in Posts →
                         </button>
                       </div>
 
-                      <div className="lg:col-span-5 rounded-xl bg-neutral-50 border border-neutral-200 p-5 space-y-3">
+                      <div className="lg:col-span-5 rounded-xl bg-[#F6FBFB] border border-[#C2D7DC] p-5 space-y-3">
                         <div className="text-[11px] font-mono uppercase tracking-wider text-emerald-700">
                           ✓ Transcribed &amp; Filler-Free
                         </div>
-                        <div className="text-sm font-semibold text-[#111111]">
-                          3 ready LinkedIn angles extracted
+                        <div className="text-sm font-semibold text-[#0F1B24]">
+                          3 ready social angles extracted
                         </div>
-                        <div className="divide-y divide-neutral-200 text-xs">
+                        <div className="divide-y divide-[#C2D7DC] text-xs">
                           <div className="py-2.5">
-                            <span className="font-semibold text-[#134E8E]">
+                            <span className="font-semibold text-[#0D9488]">
                               Story:
                             </span>{" "}
                             14 untouched AI drafts vs. 2 lived call notes
                           </div>
                           <div className="py-2.5">
-                            <span className="font-semibold text-[#134E8E]">
+                            <span className="font-semibold text-[#E11D48]">
                               Contrarian:
                             </span>{" "}
-                            LinkedIn is a capture problem, not a writing problem
+                            Consistent posting is a capture problem, not a writing problem
                           </div>
                           <div className="py-2.5">
-                            <span className="font-semibold text-[#134E8E]">
+                            <span className="font-semibold text-[#D97706]">
                               How-to:
                             </span>{" "}
                             How to turn a 90s call rant into 6 inbound demos
@@ -560,18 +560,18 @@ export function WorkspaceTour() {
                   ) : voiceSubMode === "call" ? (
                     <div className="max-w-2xl space-y-5">
                       <div>
-                        <h3 className="text-base font-semibold text-[#111111]">
+                        <h3 className="text-base font-semibold text-[#0F1B24]">
                           Daily AI Phone Call (US +1)
                         </h3>
-                        <p className="text-xs text-neutral-500 mt-0.5">
+                        <p className="text-xs text-[#5F7785] mt-0.5">
                           We call your phone for 2 minutes, draft your post, and
                           send a 15-minute email preview before publishing.
                         </p>
                       </div>
 
-                      <div className="divide-y divide-neutral-200 border-y border-neutral-200 text-xs">
+                      <div className="divide-y divide-[#C2D7DC] border-y border-[#C2D7DC] text-xs">
                         <div className="py-3.5 flex items-center justify-between gap-4">
-                          <span className="font-medium text-[#111111]">
+                          <span className="font-medium text-[#0F1B24]">
                             Phone number
                           </span>
                           <span className="font-mono text-emerald-700">
@@ -579,7 +579,7 @@ export function WorkspaceTour() {
                           </span>
                         </div>
                         <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
-                          <span className="font-medium text-[#111111]">
+                          <span className="font-medium text-[#0F1B24]">
                             Call schedule · 08:15 AM
                           </span>
                           <div className="flex items-center gap-1.5">
@@ -598,8 +598,8 @@ export function WorkspaceTour() {
                                   }
                                   className={`w-7 h-7 rounded-full text-[11px] font-medium border transition-colors ${
                                     on
-                                      ? "bg-[#111111] text-white border-[#111111]"
-                                      : "bg-white text-neutral-600 border-neutral-200"
+                                      ? "bg-[#0D9488] text-white border-[#0D9488]"
+                                      : "bg-[#F6FBFB] text-[#374E5C] border-[#C2D7DC]"
                                   }`}
                                 >
                                   {day.short}
@@ -609,18 +609,18 @@ export function WorkspaceTour() {
                           </div>
                         </div>
                         <div className="py-3.5 flex items-center justify-between gap-4">
-                          <span className="font-medium text-[#111111]">
+                          <span className="font-medium text-[#0F1B24]">
                             If I miss the call
                           </span>
-                          <span className="text-neutral-600">
+                          <span className="text-[#374E5C]">
                             Call again in 30 minutes (no spam)
                           </span>
                         </div>
                         <div className="py-3.5 flex items-center justify-between gap-4">
-                          <span className="font-medium text-[#111111]">
+                          <span className="font-medium text-[#0F1B24]">
                             Before publishing
                           </span>
-                          <span className="text-[#134E8E] font-medium">
+                          <span className="text-[#0D9488] font-medium">
                             15-minute email preview with cancel link
                           </span>
                         </div>
@@ -629,19 +629,19 @@ export function WorkspaceTour() {
                   ) : (
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
                       <div className="lg:col-span-7 space-y-4">
-                        <h3 className="serif-display text-3xl text-[#111111]">
+                        <h3 className="serif-display text-3xl text-[#0F1B24]">
                           Collect a 2-minute voice note from a busy exec.
                         </h3>
-                        <p className="text-xs sm:text-sm text-neutral-600 leading-relaxed">
+                        <p className="text-xs sm:text-sm text-[#374E5C] leading-relaxed">
                           Send one private link—no login required. They tap
                           record on their phone, answer 2 quick prompts, and
                           their clean draft lands right in your workspace.
                         </p>
-                        <div className="rounded-xl bg-neutral-50 border border-neutral-200 p-4 space-y-2 text-xs">
-                          <div className="font-semibold text-[#111111]">
+                        <div className="rounded-xl bg-[#F6FBFB] border border-[#C2D7DC] p-4 space-y-2 text-xs">
+                          <div className="font-semibold text-[#0F1B24]">
                             Interviewing: Rohan (CTO)
                           </div>
-                          <div className="text-neutral-600">
+                          <div className="text-[#374E5C]">
                             1. What was the trickiest scaling bottleneck we
                             fixed this sprint?
                             <br />
@@ -652,21 +652,21 @@ export function WorkspaceTour() {
                       </div>
 
                       <div className="lg:col-span-5">
-                        <div className="mx-auto max-w-[260px] rounded-[26px] border-[5px] border-[#111111] bg-white p-4 shadow-sm space-y-3">
-                          <div className="w-10 h-1 rounded-full bg-neutral-200 mx-auto" />
-                          <div className="text-[10px] font-mono uppercase tracking-wider text-[#134E8E]">
+                        <div className="mx-auto max-w-[260px] rounded-[26px] border-[5px] border-[#0F1B24] bg-[#F6FBFB] p-4 shadow-sm space-y-3">
+                          <div className="w-10 h-1 rounded-full bg-[#C2D7DC] mx-auto" />
+                          <div className="text-[10px] font-mono uppercase tracking-wider text-[#0D9488]">
                             No-login voice link
                           </div>
-                          <div className="text-xs font-semibold text-[#111111]">
+                          <div className="text-xs font-semibold text-[#0F1B24]">
                             Hi Rohan (CTO),
                           </div>
-                          <p className="text-[11px] text-neutral-600 leading-relaxed">
+                          <p className="text-[11px] text-[#374E5C] leading-relaxed">
                             Arjun asked for a quick 2-minute voice answer.
                           </p>
-                          <div className="py-2.5 border-y border-neutral-200 text-[11px] text-[#111111] leading-relaxed">
+                          <div className="py-2.5 border-y border-[#C2D7DC] text-[11px] text-[#0F1B24] leading-relaxed">
                             1. Trickiest scaling bottleneck fixed this sprint?
                           </div>
-                          <div className="w-full py-2 rounded-full bg-[#111111] text-white text-[11px] font-semibold text-center">
+                          <div className="w-full py-2 rounded-full bg-[#0D9488] text-white text-[11px] font-semibold text-center">
                             Tap to Record Answer
                           </div>
                         </div>
@@ -680,49 +680,49 @@ export function WorkspaceTour() {
             {/* 2. POSTS COMPOSER & PREVIEW */}
             {activeView === "posts" ? (
               <div className="flex-1 flex flex-col">
-                <div className="px-6 py-3.5 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-3">
+                <div className="px-6 py-3.5 border-b border-[#C2D7DC] flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-4">
-                    <span className="text-[15px] font-semibold text-[#111111]">
+                    <span className="text-[15px] font-semibold text-[#0F1B24]">
                       Posts
                     </span>
-                    <span className="text-xs text-neutral-500">
+                    <span className="text-xs text-[#5F7785]">
                       Guided (AI) · Mobile Fold Linter · Post-First Visuals
                     </span>
                   </div>
-                  <label className="inline-flex items-center gap-2 text-xs font-medium text-[#111111] cursor-pointer">
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-[#0F1B24] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={mentionBrandInPosts}
                       onChange={(e) => setMentionBrandInPosts(e.target.checked)}
-                      className="accent-[#111111]"
+                      className="accent-[#0D9488]"
                     />
                     <span>Mention BrandToPost</span>
                   </label>
                 </div>
 
                 <div className="p-6 space-y-6">
-                  <div className="bg-neutral-50 border border-neutral-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center text-xs">
+                  <div className="bg-[#DFECEF] border border-[#C2D7DC] rounded-xl p-4 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center text-xs">
                     <div className="sm:col-span-3">
-                      <div className="text-[10px] text-neutral-500 mb-0.5">
+                      <div className="text-[10px] text-[#5F7785] mb-0.5">
                         Post type
                       </div>
-                      <div className="font-medium text-[#111111]">
+                      <div className="font-medium text-[#0F1B24]">
                         Story / Lesson
                       </div>
                     </div>
                     <div className="sm:col-span-5">
-                      <div className="text-[10px] text-neutral-500 mb-0.5">
+                      <div className="text-[10px] text-[#5F7785] mb-0.5">
                         Captured topic
                       </div>
-                      <div className="font-medium text-[#111111] truncate">
+                      <div className="font-medium text-[#0F1B24] truncate">
                         Why 90-second voice notes beat 14 untouched AI drafts
                       </div>
                     </div>
                     <div className="sm:col-span-4 flex items-center justify-between sm:justify-end gap-3">
-                      <span className="text-neutral-500">
+                      <span className="text-[#5F7785]">
                         Voice: My own voice
                       </span>
-                      <span className="px-3 py-1.5 rounded-lg bg-[#111111] text-white font-medium">
+                      <span className="px-3 py-1.5 rounded-lg bg-[#0D9488] text-white font-medium">
                         Generated ✓
                       </span>
                     </div>
@@ -730,32 +730,32 @@ export function WorkspaceTour() {
 
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     {/* Preview Card A */}
-                    <div className="bg-white border border-neutral-200 rounded-xl p-4 space-y-3">
+                    <div className="bg-[#F6FBFB] border border-[#C2D7DC] rounded-xl p-4 space-y-3">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <span className="w-7 h-7 rounded-full bg-[#111111] text-white text-[10px] font-semibold flex items-center justify-center">
+                          <span className="w-7 h-7 rounded-full bg-[#0F1B24] text-[#F6FBFB] text-[10px] font-semibold flex items-center justify-center">
                             AM
                           </span>
-                          <span className="text-xs font-semibold text-[#111111]">
+                          <span className="text-xs font-semibold text-[#0F1B24]">
                             Arjun Mehta
                           </span>
                         </div>
-                        <span className="text-[10px] font-mono text-[#134E8E]">
+                        <span className="text-[10px] font-mono text-[#0D9488]">
                           4:5 Editorial Plate
                         </span>
                       </div>
-                      <p className="text-xs text-[#111111] leading-relaxed">
+                      <p className="text-xs text-[#0F1B24] leading-relaxed">
                         A founder showed me 14 ChatGPT drafts sitting untouched.
                         We switched him to a 90s voice note after calls—and he
                         booked 6 demos in 7 days.
                         {mentionBrandInPosts ? (
-                          <span className="text-[#134E8E]">
+                          <span className="text-[#0D9488]">
                             {" "}
                             (Built with BrandToPost.)
                           </span>
                         ) : null}
                       </p>
-                      <div className="relative h-40 rounded-lg overflow-hidden border border-neutral-200">
+                      <div className="relative h-40 rounded-lg overflow-hidden border border-[#C2D7DC]">
                         <img
                           src="/landing/still-life-stone.jpg"
                           alt="Editorial still-life visual"
@@ -763,10 +763,10 @@ export function WorkspaceTour() {
                         />
                         <div
                           aria-hidden="true"
-                          className="absolute inset-0 bg-gradient-to-br from-white/85 via-white/30 to-transparent"
+                          className="absolute inset-0 bg-gradient-to-br from-[#EBF4F6]/90 via-[#EBF4F6]/35 to-transparent"
                         />
                         <div className="absolute inset-0 p-4">
-                          <div className="serif-display text-xl text-[#111111] leading-tight max-w-[65%]">
+                          <div className="serif-display text-xl text-[#0F1B24] leading-tight max-w-[65%]">
                             14 AI drafts vs. 2 call stories.
                           </div>
                         </div>
@@ -774,26 +774,26 @@ export function WorkspaceTour() {
                     </div>
 
                     {/* Preview Card B */}
-                    <div className="bg-white border border-neutral-200 rounded-xl p-4 space-y-3">
+                    <div className="bg-[#F6FBFB] border border-[#C2D7DC] rounded-xl p-4 space-y-3">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <span className="w-7 h-7 rounded-full bg-[#111111] text-white text-[10px] font-semibold flex items-center justify-center">
+                          <span className="w-7 h-7 rounded-full bg-[#0F1B24] text-[#F6FBFB] text-[10px] font-semibold flex items-center justify-center">
                             AM
                           </span>
-                          <span className="text-xs font-semibold text-[#111111]">
+                          <span className="text-xs font-semibold text-[#0F1B24]">
                             Arjun Mehta
                           </span>
                         </div>
-                        <span className="text-[10px] font-mono text-neutral-600">
+                        <span className="text-[10px] font-mono text-[#374E5C]">
                           Multi-Slide PDF · 5 slides
                         </span>
                       </div>
-                      <p className="text-xs text-[#111111] leading-relaxed">
+                      <p className="text-xs text-[#0F1B24] leading-relaxed">
                         4 things we learned after cutting three vague pricing
                         tiers down to one clear offer—and seeing upgrades climb
                         31%.
                       </p>
-                      <div className="relative h-40 rounded-lg overflow-hidden border border-neutral-200">
+                      <div className="relative h-40 rounded-lg overflow-hidden border border-[#C2D7DC]">
                         <img
                           src="/landing/still-life-dark-notebook.jpg"
                           alt="Dark notebook carousel cover"
@@ -818,8 +818,8 @@ export function WorkspaceTour() {
             {/* 3. INSPIRATION */}
             {activeView === "inspiration" ? (
               <div className="flex-1 flex flex-col">
-                <div className="px-6 py-3.5 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-[15px] font-semibold text-[#111111]">
+                <div className="px-6 py-3.5 border-b border-[#C2D7DC] flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-[15px] font-semibold text-[#0F1B24]">
                     Inspiration · Breakout Posts
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -837,8 +837,8 @@ export function WorkspaceTour() {
                         onClick={() => setInspFilter(f.key)}
                         className={`px-3 py-1 rounded-full border transition-colors ${
                           inspFilter === f.key
-                            ? "bg-[#111111] text-white border-[#111111]"
-                            : "bg-white text-neutral-600 border-neutral-200 hover:border-neutral-400"
+                            ? "bg-[#0D9488] text-white border-[#0D9488]"
+                            : "bg-[#F6FBFB] text-[#374E5C] border-[#C2D7DC] hover:border-[#0D9488]/60"
                         }`}
                       >
                         {f.label}
@@ -851,35 +851,35 @@ export function WorkspaceTour() {
                   {visibleInspPosts.map((post) => (
                     <div
                       key={post.id}
-                      className="bg-white border border-neutral-200 rounded-xl p-4 flex flex-col justify-between gap-4"
+                      className="bg-[#F6FBFB] border border-[#C2D7DC] rounded-xl p-4 flex flex-col justify-between gap-4"
                     >
                       <div className="space-y-3">
                         <div className="flex items-center justify-between gap-2">
                           <div>
-                            <div className="text-xs font-semibold text-[#111111]">
+                            <div className="text-xs font-semibold text-[#0F1B24]">
                               {post.author}
                             </div>
-                            <div className="text-[10.5px] text-neutral-500">
+                            <div className="text-[10.5px] text-[#5F7785]">
                               {post.role}
                             </div>
                           </div>
-                          <span className="text-[10px] font-mono text-[#134E8E] bg-[#134E8E]/8 px-2 py-0.5 rounded-full">
+                          <span className="text-[10px] font-mono text-[#0D9488] bg-[#0D9488]/10 px-2 py-0.5 rounded-full">
                             {post.badge}
                           </span>
                         </div>
-                        <p className="text-xs leading-relaxed text-neutral-600">
+                        <p className="text-xs leading-relaxed text-[#374E5C]">
                           “{post.hook}”
                         </p>
                       </div>
 
-                      <div className="pt-3 border-t border-neutral-200 space-y-2.5">
-                        <div className="text-[10.5px] text-neutral-500">
+                      <div className="pt-3 border-t border-[#C2D7DC] space-y-2.5">
+                        <div className="text-[10.5px] text-[#5F7785]">
                           {post.metrics}
                         </div>
                         <button
                           type="button"
                           onClick={() => selectView("posts")}
-                          className="w-full py-1.5 rounded-lg border border-neutral-200 hover:border-[#111111] text-xs font-medium text-[#111111] transition-colors"
+                          className="w-full py-1.5 rounded-lg border border-[#C2D7DC] hover:border-[#0D9488] text-xs font-medium text-[#0F1B24] transition-colors"
                         >
                           Remix structure in Posts →
                         </button>
@@ -893,11 +893,11 @@ export function WorkspaceTour() {
             {/* 4. WRITING STYLES */}
             {activeView === "styles" ? (
               <div className="flex-1 flex flex-col">
-                <div className="px-6 py-3.5 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-[15px] font-semibold text-[#111111]">
+                <div className="px-6 py-3.5 border-b border-[#C2D7DC] flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-[15px] font-semibold text-[#0F1B24]">
                     Writing Styles · Clone Any Creator
                   </span>
-                  <span className="text-xs text-neutral-500">
+                  <span className="text-xs text-[#5F7785]">
                     Structure only — facts always stay 100% yours
                   </span>
                 </div>
@@ -916,8 +916,8 @@ export function WorkspaceTour() {
                           onClick={() => setStyleKey(key)}
                           className={`px-3.5 py-1.5 rounded-full text-xs font-medium border transition-colors ${
                             active
-                              ? "bg-[#111111] text-white border-[#111111]"
-                              : "bg-white text-neutral-600 border-neutral-200 hover:border-neutral-400"
+                              ? "bg-[#0D9488] text-white border-[#0D9488]"
+                              : "bg-[#F6FBFB] text-[#374E5C] border-[#C2D7DC] hover:border-[#0D9488]/60"
                           }`}
                         >
                           {entry.label}
@@ -926,40 +926,40 @@ export function WorkspaceTour() {
                     })}
                   </div>
 
-                  <div className="bg-white border border-neutral-200 rounded-xl p-6 space-y-5">
-                    <div className="flex items-center justify-between gap-3 pb-3 border-b border-neutral-200">
-                      <div className="text-base font-semibold text-[#111111]">
+                  <div className="bg-[#F6FBFB] border border-[#C2D7DC] rounded-xl p-6 space-y-5">
+                    <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#C2D7DC]">
+                      <div className="text-base font-semibold text-[#0F1B24]">
                         {activeStyle.label}
                       </div>
-                      <span className="text-xs font-mono text-[#134E8E]">
+                      <span className="text-xs font-mono text-[#0D9488]">
                         {activeStyle.tag}
                       </span>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
                       <div className="space-y-1">
-                        <div className="text-[10px] font-mono uppercase tracking-wider text-neutral-500">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-[#5F7785]">
                           Opening Hook Pattern
                         </div>
-                        <div className="text-sm text-[#111111] font-medium">
+                        <div className="text-sm text-[#0F1B24] font-medium">
                           {activeStyle.hookPattern}
                         </div>
                       </div>
                       <div className="space-y-1">
-                        <div className="text-[10px] font-mono uppercase tracking-wider text-neutral-500">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-[#5F7785]">
                           Mobile Line Rhythm
                         </div>
-                        <div className="text-sm text-[#111111] font-medium">
+                        <div className="text-sm text-[#0F1B24] font-medium">
                           {activeStyle.rhythm}
                         </div>
                       </div>
                     </div>
 
-                    <div className="rounded-lg bg-neutral-50 border border-neutral-200 p-4 space-y-1.5">
-                      <div className="text-[10px] font-mono uppercase tracking-wider text-neutral-500">
+                    <div className="rounded-lg bg-[#DFECEF] border border-[#C2D7DC] p-4 space-y-1.5">
+                      <div className="text-[10px] font-mono uppercase tracking-wider text-[#5F7785]">
                         Sample Opening
                       </div>
-                      <p className="text-sm text-[#111111] whitespace-pre-line leading-relaxed">
+                      <p className="text-sm text-[#0F1B24] whitespace-pre-line leading-relaxed">
                         {activeStyle.sampleOpening}
                       </p>
                     </div>
@@ -971,11 +971,11 @@ export function WorkspaceTour() {
             {/* 5. CALENDAR */}
             {activeView === "calendar" ? (
               <div className="flex-1 flex flex-col">
-                <div className="px-6 py-3.5 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-[15px] font-semibold text-[#111111]">
+                <div className="px-6 py-3.5 border-b border-[#C2D7DC] flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-[15px] font-semibold text-[#0F1B24]">
                     Calendar · Week Overview
                   </span>
-                  <span className="text-xs text-[#134E8E] font-medium">
+                  <span className="text-xs text-[#0D9488] font-medium">
                     Auto 1st comment (+60s) active
                   </span>
                 </div>
@@ -1015,22 +1015,22 @@ export function WorkspaceTour() {
                   ].map((slot) => (
                     <div
                       key={slot.day}
-                      className="bg-white border border-neutral-200 rounded-xl p-3.5 flex flex-col justify-between gap-4"
+                      className="bg-[#F6FBFB] border border-[#C2D7DC] rounded-xl p-3.5 flex flex-col justify-between gap-4"
                     >
                       <div className="space-y-2">
                         <div className="flex items-center justify-between text-[11px]">
-                          <span className="font-semibold text-[#111111]">
+                          <span className="font-semibold text-[#0F1B24]">
                             {slot.day}
                           </span>
-                          <span className="font-mono text-neutral-500">
+                          <span className="font-mono text-[#5F7785]">
                             {slot.time}
                           </span>
                         </div>
-                        <div className="text-xs font-medium text-[#111111] leading-snug">
+                        <div className="text-xs font-medium text-[#0F1B24] leading-snug">
                           {slot.title}
                         </div>
                       </div>
-                      <span className="text-[10.5px] font-medium text-[#134E8E]">
+                      <span className="text-[10.5px] font-medium text-[#0D9488]">
                         {slot.status}
                       </span>
                     </div>
@@ -1042,18 +1042,18 @@ export function WorkspaceTour() {
             {/* 6. TEAM POSTS */}
             {activeView === "team" ? (
               <div className="flex-1 flex flex-col">
-                <div className="px-6 py-3.5 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-[15px] font-semibold text-[#111111]">
+                <div className="px-6 py-3.5 border-b border-[#C2D7DC] flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-[15px] font-semibold text-[#0F1B24]">
                     Team Posts · One Update, Everyone’s Own Voice
                   </span>
-                  <span className="text-xs text-neutral-500">
+                  <span className="text-xs text-[#5F7785]">
                     No-login review links
                   </span>
                 </div>
 
                 <div className="p-6 space-y-5">
-                  <div className="bg-neutral-50 border border-neutral-200 rounded-xl p-4 text-xs text-neutral-600">
-                    <span className="font-semibold text-[#111111] mr-2">
+                  <div className="bg-[#DFECEF] border border-[#C2D7DC] rounded-xl p-4 text-xs text-[#374E5C]">
+                    <span className="font-semibold text-[#0F1B24] mr-2">
                       Company milestone:
                     </span>
                     “We just shipped post-first editorial visuals and searchable
@@ -1064,28 +1064,28 @@ export function WorkspaceTour() {
                     {TEAM_DRAFTS.map((draft) => (
                       <div
                         key={draft.id}
-                        className="bg-white border border-neutral-200 rounded-xl p-4 flex flex-col justify-between gap-4"
+                        className="bg-[#F6FBFB] border border-[#C2D7DC] rounded-xl p-4 flex flex-col justify-between gap-4"
                       >
                         <div className="space-y-2.5">
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
-                              <span className="w-7 h-7 rounded-full bg-[#111111] text-white text-[10px] font-semibold flex items-center justify-center">
+                              <span className="w-7 h-7 rounded-full bg-[#0F1B24] text-[#F6FBFB] text-[10px] font-semibold flex items-center justify-center">
                                 {draft.initials}
                               </span>
                               <div>
-                                <div className="text-xs font-semibold text-[#111111]">
+                                <div className="text-xs font-semibold text-[#0F1B24]">
                                   {draft.name}
                                 </div>
-                                <div className="text-[10px] text-neutral-500">
+                                <div className="text-[10px] text-[#5F7785]">
                                   {draft.role}
                                 </div>
                               </div>
                             </div>
-                            <span className="text-[10px] font-medium text-[#134E8E]">
+                            <span className="text-[10px] font-medium text-[#0D9488]">
                               {draft.angle}
                             </span>
                           </div>
-                          <p className="text-xs leading-relaxed text-neutral-600">
+                          <p className="text-xs leading-relaxed text-[#374E5C]">
                             {draft.body}
                           </p>
                         </div>
@@ -1093,7 +1093,7 @@ export function WorkspaceTour() {
                         <button
                           type="button"
                           onClick={() => void copyReviewLink(draft.id, draft.link)}
-                          className="w-full py-1.5 rounded-lg border border-neutral-200 hover:border-[#111111] text-xs font-medium text-[#111111] transition-colors"
+                          className="w-full py-1.5 rounded-lg border border-[#C2D7DC] hover:border-[#0D9488] text-xs font-medium text-[#0F1B24] transition-colors"
                         >
                           {copiedId === draft.id
                             ? "Copied review link ✓"
@@ -1109,8 +1109,8 @@ export function WorkspaceTour() {
             {/* 7. MY BRAIN */}
             {activeView === "brain" ? (
               <div className="flex-1 flex flex-col">
-                <div className="px-6 py-3.5 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-[15px] font-semibold text-[#111111]">
+                <div className="px-6 py-3.5 border-b border-[#C2D7DC] flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-[15px] font-semibold text-[#0F1B24]">
                     My Brain · 7 Personal Chapters
                   </span>
                   <div className="flex items-center gap-1.5 text-xs">
@@ -1127,8 +1127,8 @@ export function WorkspaceTour() {
                         onClick={() => setBrainTab(t.key)}
                         className={`px-3 py-1 rounded-full border transition-colors ${
                           brainTab === t.key
-                            ? "bg-[#111111] text-white border-[#111111]"
-                            : "bg-white text-neutral-600 border-neutral-200"
+                            ? "bg-[#0D9488] text-white border-[#0D9488]"
+                            : "bg-[#F6FBFB] text-[#374E5C] border-[#C2D7DC]"
                         }`}
                       >
                         {t.label}
@@ -1139,53 +1139,53 @@ export function WorkspaceTour() {
 
                 <div className="p-6">
                   {brainTab === "stories" ? (
-                    <div className="bg-white border border-neutral-200 rounded-xl divide-y divide-neutral-200">
+                    <div className="bg-[#F6FBFB] border border-[#C2D7DC] rounded-xl divide-y divide-[#C2D7DC]">
                       <div className="p-4 space-y-1">
-                        <div className="text-xs font-semibold text-[#134E8E]">
+                        <div className="text-xs font-semibold text-[#0D9488]">
                           Real Win · 6 demos from 2 voice notes
                         </div>
-                        <p className="text-xs text-neutral-600 leading-relaxed">
+                        <p className="text-xs text-[#374E5C] leading-relaxed">
                           Switched a founder with 14 untouched ChatGPT drafts to
                           90s post-call voice notes. Booked 6 demos in 7 days.
                         </p>
                       </div>
                       <div className="p-4 space-y-1">
-                        <div className="text-xs font-semibold text-[#134E8E]">
+                        <div className="text-xs font-semibold text-[#E11D48]">
                           Mistake · Almost rebuilt the whole homepage
                         </div>
-                        <p className="text-xs text-neutral-600 leading-relaxed">
+                        <p className="text-xs text-[#374E5C] leading-relaxed">
                           Rewrote 4 sections around real call objections instead
                           of a 3-month redesign—demo bookings rose 38%.
                         </p>
                       </div>
                     </div>
                   ) : brainTab === "guardrails" ? (
-                    <div className="bg-white border border-neutral-200 rounded-xl p-5 space-y-3">
-                      <div className="text-xs font-semibold text-[#111111]">
+                    <div className="bg-[#F6FBFB] border border-[#C2D7DC] rounded-xl p-5 space-y-3">
+                      <div className="text-xs font-semibold text-[#0F1B24]">
                         Automatically banned from every draft
                       </div>
-                      <div className="flex flex-wrap gap-3 text-sm text-neutral-500 line-through">
+                      <div className="flex flex-wrap gap-3 text-sm text-[#5F7785] line-through">
                         <span>“In today’s fast-paced world”</span>
                         <span>“Let’s delve into”</span>
                         <span>“Game-changer”</span>
                         <span>“Here’s the harsh truth”</span>
                       </div>
-                      <p className="text-xs text-neutral-600">
+                      <p className="text-xs text-[#374E5C]">
                         Plus strict zero-fabrication rules: never invents stats
                         or stories you haven’t shared.
                       </p>
                     </div>
                   ) : (
-                    <div className="bg-white border border-neutral-200 rounded-xl p-5 space-y-3">
+                    <div className="bg-[#F6FBFB] border border-[#C2D7DC] rounded-xl p-5 space-y-3">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-[#111111]">
+                        <span className="text-xs font-semibold text-[#0F1B24]">
                           Optional Company Brand DNA
                         </span>
                         <span className="text-[11px] text-emerald-700 font-medium">
                           Toggle per post
                         </span>
                       </div>
-                      <p className="text-xs text-neutral-600 leading-relaxed">
+                      <p className="text-xs text-[#374E5C] leading-relaxed">
                         Stores your product one-liner, palette, fonts, and logo
                         mark—only woven in when you check “Mention Brand” on a
                         post.

@@ -17,15 +17,19 @@ const NEXT_CAPTURE: Record<CaptureMode, CaptureMode> = {
   link: "self",
 };
 
-const WAVE_BARS: ReadonlyArray<{ heightPx: number; delayMs: number }> = [
-  { heightPx: 8, delayMs: 0 },
-  { heightPx: 14, delayMs: 110 },
-  { heightPx: 10, delayMs: 220 },
-  { heightPx: 18, delayMs: 70 },
-  { heightPx: 20, delayMs: 180 },
-  { heightPx: 12, delayMs: 290 },
-  { heightPx: 16, delayMs: 130 },
-  { heightPx: 19, delayMs: 240 },
+const WAVE_BARS: ReadonlyArray<{
+  heightPx: number;
+  delayMs: number;
+  colorClass: string;
+}> = [
+  { heightPx: 8, delayMs: 0, colorClass: "bg-[#0D9488]" },
+  { heightPx: 14, delayMs: 110, colorClass: "bg-[#0EA5E9]" },
+  { heightPx: 10, delayMs: 220, colorClass: "bg-[#10B981]" },
+  { heightPx: 18, delayMs: 70, colorClass: "bg-[#F59E0B]" },
+  { heightPx: 20, delayMs: 180, colorClass: "bg-[#F43F5E]" },
+  { heightPx: 12, delayMs: 290, colorClass: "bg-[#0EA5E9]" },
+  { heightPx: 16, delayMs: 130, colorClass: "bg-[#0D9488]" },
+  { heightPx: 19, delayMs: 240, colorClass: "bg-[#F59E0B]" },
 ];
 
 const WEEKDAYS: ReadonlyArray<{ id: string; short: string; name: string }> = [
@@ -83,15 +87,15 @@ export function CaptureDeepDive() {
 
   return (
     <div
-      className="rounded-2xl border border-neutral-200 bg-white shadow-[0_24px_65px_-30px_rgba(15,23,42,0.12)] overflow-hidden text-left"
+      className="rounded-2xl border border-[#C2D7DC] bg-[#F6FBFB] shadow-[0_24px_65px_-30px_rgba(15,27,36,0.14)] overflow-hidden text-left"
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
       onFocus={() => setIsPaused(true)}
       onBlur={() => setIsPaused(false)}
     >
       {/* Top 3-Mode Bar */}
-      <div className="px-5 py-3.5 border-b border-neutral-200 bg-neutral-50 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-[#111111]">
+      <div className="px-5 py-3.5 border-b border-[#C2D7DC] bg-[#E2EFF2] flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-[#0F1B24]">
           Voice Capture
         </span>
 
@@ -111,8 +115,8 @@ export function CaptureDeepDive() {
                 onClick={() => selectMode(tab.key)}
                 className={`relative overflow-hidden px-3 py-1 rounded-full text-xs font-medium border transition-colors ${
                   active
-                    ? "bg-white text-[#111111] border-[#111111]/25 shadow-2xs"
-                    : "bg-transparent text-neutral-600 border-transparent hover:text-[#111111]"
+                    ? "bg-[#F6FBFB] text-[#0F1B24] border-[#0D9488]/45 shadow-2xs"
+                    : "bg-transparent text-[#374E5C] border-transparent hover:text-[#0F1B24]"
                 }`}
               >
                 <span>{tab.label}</span>
@@ -130,17 +134,17 @@ export function CaptureDeepDive() {
       </div>
 
       {/* Compact Balanced Body (~340px) */}
-      <div className="p-5 sm:p-6 min-h-[340px] flex flex-col justify-between bg-white">
+      <div className="p-5 sm:p-6 min-h-[340px] flex flex-col justify-between bg-[#F6FBFB]">
         {mode === "self" ? (
           <div
             key="self"
             className="landing-card-swap flex-1 flex flex-col justify-between gap-4"
           >
             <div className="space-y-4">
-              <div className="flex items-center justify-between gap-3 pb-3 border-b border-neutral-200">
+              <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#C2D7DC]">
                 <div className="flex items-center gap-2.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" />
-                  <span className="text-xs font-semibold text-[#111111]">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#F43F5E] animate-pulse" />
+                  <span className="text-xs font-semibold text-[#0F1B24]">
                     Listening to your mic
                   </span>
                   <div
@@ -150,7 +154,7 @@ export function CaptureDeepDive() {
                     {WAVE_BARS.map((bar, idx) => (
                       <span
                         key={idx}
-                        className="landing-wave-bar w-[2px] rounded-full bg-[#134E8E]/80 inline-block"
+                        className={`landing-wave-bar w-[2px] rounded-full inline-block ${bar.colorClass}`}
                         style={{
                           height: `${bar.heightPx}px`,
                           animationDelay: `${bar.delayMs}ms`,
@@ -159,34 +163,34 @@ export function CaptureDeepDive() {
                     ))}
                   </div>
                 </div>
-                <span className="font-mono text-xs text-neutral-500 tabular-nums">
+                <span className="font-mono text-xs text-[#5F7785] tabular-nums">
                   {formatMmSs(elapsedSec)}
                 </span>
               </div>
 
               <div className="space-y-1.5">
-                <div className="text-[11px] font-medium text-[#134E8E]">
+                <div className="text-[11px] font-medium text-[#0D9488]">
                   Question 2 of 3 · AI Interviewer
                 </div>
-                <h3 className="serif-display text-2xl sm:text-[26px] leading-[1.15] text-[#111111]">
+                <h3 className="serif-display text-2xl sm:text-[26px] leading-[1.15] text-[#0F1B24]">
                   What was the exact number or turning point that stood out?
                 </h3>
               </div>
 
-              <div className="border-y border-neutral-200 py-2.5 flex flex-wrap gap-x-5 gap-y-1 text-xs font-medium text-emerald-700">
+              <div className="border-y border-[#C2D7DC] py-2.5 flex flex-wrap gap-x-5 gap-y-1 text-xs font-medium text-emerald-700">
                 <span>✓ Real moment</span>
                 <span>✓ Specific number (6 demos)</span>
                 <span>✓ Clear takeaway</span>
               </div>
 
-              <div className="rounded-xl bg-neutral-50 border border-neutral-200 p-3.5 text-xs sm:text-[13px] text-neutral-600 leading-relaxed">
+              <div className="rounded-xl bg-[#E2EFF2] border border-[#C2D7DC] p-3.5 text-xs sm:text-[13px] text-[#374E5C] leading-relaxed">
                 “We switched him to recording a 2-minute raw voice rant right
                 after sales calls. He shared 2 honest stories and booked 6 demos
                 in 7 days.”
               </div>
             </div>
 
-            <div className="text-[11px] text-neutral-500 pt-1">
+            <div className="text-[11px] text-[#5F7785] pt-1">
               Browser voice capture is free and unlimited on all plans
             </div>
           </div>
@@ -196,19 +200,19 @@ export function CaptureDeepDive() {
             className="landing-card-swap flex-1 flex flex-col justify-between gap-4"
           >
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-neutral-200">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#C2D7DC]">
                 <div className="flex items-center gap-3">
                   <img
                     src="/landing/morning-call-coffee.jpg"
                     alt="Warm morning espresso cup beside smartphone"
-                    className="w-14 h-14 rounded-xl object-cover shrink-0 border border-neutral-200"
+                    className="w-14 h-14 rounded-xl object-cover shrink-0 border border-[#C2D7DC]"
                   />
                   <div>
-                    <div className="flex items-center gap-2 text-sm font-semibold text-[#111111]">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-[#0F1B24]">
                       <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
                       <span>Morning Producer Call · 8:15 AM</span>
                     </div>
-                    <div className="text-xs text-neutral-500 mt-0.5">
+                    <div className="text-xs text-[#5F7785] mt-0.5">
                       2-minute phone interview on the days you pick
                     </div>
                   </div>
@@ -230,8 +234,8 @@ export function CaptureDeepDive() {
                         onClick={() => toggleDay(day.id)}
                         className={`w-7 h-7 rounded-full text-[11px] font-medium transition-colors border ${
                           active
-                            ? "bg-[#111111] text-white border-[#111111]"
-                            : "bg-white text-neutral-600 border-neutral-200 hover:border-neutral-400"
+                            ? "bg-[#0D9488] text-white border-[#0D9488]"
+                            : "bg-[#F6FBFB] text-[#374E5C] border-[#C2D7DC] hover:border-[#0D9488]/60"
                         }`}
                       >
                         {day.short}
@@ -241,31 +245,31 @@ export function CaptureDeepDive() {
                 </div>
               </div>
 
-              <div className="divide-y divide-neutral-200 text-xs">
+              <div className="divide-y divide-[#C2D7DC] text-xs">
                 <div className="py-3 flex items-center justify-between gap-3">
-                  <span className="font-medium text-[#111111]">Phone</span>
+                  <span className="font-medium text-[#0F1B24]">Phone</span>
                   <span className="font-mono text-emerald-700">
                     +1 (415) 555-0148 · Verified ✓
                   </span>
                 </div>
                 <div className="py-3 flex items-center justify-between gap-3">
-                  <span className="font-medium text-[#111111]">
+                  <span className="font-medium text-[#0F1B24]">
                     Missed call
                   </span>
-                  <span className="text-neutral-600">
+                  <span className="text-[#374E5C]">
                     Retries once in 30m (no spam)
                   </span>
                 </div>
                 <div className="py-3 flex items-center justify-between gap-3">
-                  <span className="font-medium text-[#111111]">Safety</span>
-                  <span className="text-[#134E8E] font-medium">
+                  <span className="font-medium text-[#0F1B24]">Safety</span>
+                  <span className="text-[#0D9488] font-medium">
                     15-minute email preview before publishing
                   </span>
                 </div>
               </div>
             </div>
 
-            <div className="text-[11px] text-neutral-500 pt-1">
+            <div className="text-[11px] text-[#5F7785] pt-1">
               Answer on your morning walk — edit or cancel anytime via email
             </div>
           </div>
@@ -276,22 +280,22 @@ export function CaptureDeepDive() {
           >
             <div className="space-y-3.5">
               <div>
-                <div className="text-xs font-semibold text-[#111111]">
+                <div className="text-xs font-semibold text-[#0F1B24]">
                   Interviewing: Rohan (CTO)
                 </div>
-                <p className="text-xs text-neutral-600 mt-1 leading-relaxed">
+                <p className="text-xs text-[#374E5C] mt-1 leading-relaxed">
                   Send a private link to any founder or client. Zero login—they
                   tap record on their phone and answer 2 tailored prompts.
                 </p>
               </div>
 
-              <div className="rounded-xl bg-neutral-50 border border-neutral-200 p-3 space-y-1 text-xs text-[#111111]">
+              <div className="rounded-xl bg-[#E2EFF2] border border-[#C2D7DC] p-3 space-y-1 text-xs text-[#0F1B24]">
                 <div>1. What scaling bottleneck did we fix this sprint?</div>
                 <div>2. What advice would you share with another CTO?</div>
               </div>
 
               <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
-                <span className="text-neutral-600 truncate">
+                <span className="text-[#374E5C] truncate">
                   brandtopost.com/v/r8k2m9
                 </span>
                 <span className="text-emerald-700 font-semibold shrink-0">
@@ -300,22 +304,22 @@ export function CaptureDeepDive() {
               </div>
             </div>
 
-            <div className="mx-auto w-full max-w-[245px] rounded-[24px] border-[4px] border-[#111111] bg-white p-4 space-y-3 shadow-sm">
-              <div className="w-10 h-1 rounded-full bg-neutral-200 mx-auto" />
-              <div className="text-[10px] font-mono uppercase tracking-wider text-[#134E8E]">
+            <div className="mx-auto w-full max-w-[245px] rounded-[24px] border-[4px] border-[#0F1B24] bg-[#F6FBFB] p-4 space-y-3 shadow-sm">
+              <div className="w-10 h-1 rounded-full bg-[#C2D7DC] mx-auto" />
+              <div className="text-[10px] font-mono uppercase tracking-wider text-[#0D9488]">
                 Zero Login · Mobile Voice
               </div>
-              <div className="text-xs font-semibold text-[#111111]">
+              <div className="text-xs font-semibold text-[#0F1B24]">
                 Hi Rohan (CTO),
               </div>
-              <p className="text-[11px] text-neutral-600 leading-relaxed">
+              <p className="text-[11px] text-[#374E5C] leading-relaxed">
                 Arjun asked for a quick 2-minute voice answer.
               </p>
               <div className="flex items-center gap-[2.5px] h-5 justify-center">
                 {WAVE_BARS.map((bar, idx) => (
                   <span
                     key={idx}
-                    className="landing-wave-bar w-[2px] rounded-full bg-[#134E8E]/80 inline-block"
+                    className={`landing-wave-bar w-[2px] rounded-full inline-block ${bar.colorClass}`}
                     style={{
                       height: `${bar.heightPx}px`,
                       animationDelay: `${bar.delayMs}ms`,
@@ -323,7 +327,7 @@ export function CaptureDeepDive() {
                   />
                 ))}
               </div>
-              <div className="w-full py-2 rounded-full bg-[#111111] text-white text-[11px] font-semibold text-center">
+              <div className="w-full py-2 rounded-full bg-[#0D9488] text-white text-[11px] font-semibold text-center">
                 Tap to Record Answer
               </div>
             </div>
@@ -355,19 +359,19 @@ export function BrainRewriteDeepDive() {
 
   return (
     <div
-      className="rounded-2xl border border-neutral-200 bg-white p-6 sm:p-8 shadow-[0_24px_60px_-30px_rgba(15,23,42,0.12)] space-y-6 text-left"
+      className="rounded-2xl border border-[#DFC9C7] bg-[#F8FBFB] p-6 sm:p-8 shadow-[0_24px_60px_-30px_rgba(15,27,36,0.14)] space-y-6 text-left"
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
       onFocus={() => setIsPaused(true)}
       onBlur={() => setIsPaused(false)}
     >
-      <div className="relative flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-neutral-200">
-        <span className="text-sm font-semibold text-[#111111]">
+      <div className="relative flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#DFC9C7]">
+        <span className="text-sm font-semibold text-[#0F1B24]">
           My Brain · Story Vault &amp; Guardrails
         </span>
 
         <div className="flex items-center gap-2.5">
-          <span className="text-xs font-medium text-neutral-600">
+          <span className="text-xs font-medium text-[#374E5C]">
             Weave in my company
           </span>
           <button
@@ -390,11 +394,11 @@ export function BrainRewriteDeepDive() {
       </div>
 
       {/* Generic AI Slop Strip */}
-      <div className="rounded-xl bg-neutral-50 border border-neutral-200/80 p-4 space-y-1.5">
-        <div className="text-xs font-medium text-neutral-500">
+      <div className="rounded-xl bg-[#F1E6E5] border border-[#DFC9C7] p-4 space-y-1.5">
+        <div className="text-xs font-medium text-[#5F7785]">
           What generic AI writes (auto-blocked)
         </div>
-        <p className="text-[13.5px] leading-relaxed text-neutral-500 line-through">
+        <p className="text-[13.5px] leading-relaxed text-[#5F7785] line-through">
           In today’s fast-paced digital landscape, listening to customers is a
           total game-changer! Let’s delve into 3 key takeaways that will
           transform your conversion funnel overnight…
@@ -403,19 +407,19 @@ export function BrainRewriteDeepDive() {
 
       {/* Real Human Voice Output */}
       <div className="space-y-3">
-        <div className="text-xs font-medium text-[#134E8E]">
+        <div className="text-xs font-medium text-[#0D9488]">
           What BrandToPost writes in your voice
         </div>
-        <div className="text-[15px] leading-[1.65] text-[#111111] space-y-2.5">
+        <div className="text-[15px] leading-[1.65] text-[#0F1B24] space-y-2.5">
           <p className="font-medium">
             We almost spent three months rebuilding our entire homepage.
           </p>
-          <p className="text-neutral-600">
+          <p className="text-[#374E5C]">
             Signups felt flat, so a full redesign seemed obvious. Instead we
             listened back to six customer calls and rewrote four sections around
             the exact doubts buyers brought up.
           </p>
-          <p className="text-neutral-600">
+          <p className="text-[#374E5C]">
             Demo bookings jumped 38% in two weeks. Same product, clearer words.
           </p>
           <div
@@ -426,7 +430,7 @@ export function BrainRewriteDeepDive() {
             }`}
           >
             <div className="overflow-hidden">
-              <p className="text-[#134E8E] text-[14px] border-l-2 border-[#134E8E] pl-3 py-0.5">
+              <p className="text-[#0D9488] text-[14px] border-l-2 border-[#0D9488] pl-3 py-0.5">
                 That habit of pulling straight from real customer calls is why
                 we built BrandToPost around talking instead of prompting.
               </p>
@@ -540,19 +544,19 @@ export function TeamAndCalendarDeepDive() {
       onBlur={() => setIsPaused(false)}
     >
       {/* Left: Team Posts Campaign Studio */}
-      <div className="lg:col-span-7 rounded-2xl border border-neutral-200 bg-white p-6 sm:p-7 shadow-[0_24px_60px_-30px_rgba(15,23,42,0.12)] flex flex-col justify-between gap-5">
+      <div className="lg:col-span-7 rounded-2xl border border-[#C2D7DC] bg-[#F6FBFB] p-6 sm:p-7 shadow-[0_24px_60px_-30px_rgba(15,27,36,0.14)] flex flex-col justify-between gap-5">
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-neutral-200">
-            <span className="text-sm font-semibold text-[#111111]">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-[#C2D7DC]">
+            <span className="text-sm font-semibold text-[#0F1B24]">
               Team Posts · One Company Update → Unique Voices
             </span>
-            <span className="text-[11px] font-mono text-neutral-500">
+            <span className="text-[11px] font-mono text-[#5F7785]">
               No-login review links
             </span>
           </div>
 
-          <div className="rounded-xl bg-neutral-50 border border-neutral-200 p-3.5 text-xs text-neutral-600 leading-relaxed">
-            <span className="font-semibold text-[#111111] mr-1.5">
+          <div className="rounded-xl bg-[#E2EFF2] border border-[#C2D7DC] p-3.5 text-xs text-[#374E5C] leading-relaxed">
+            <span className="font-semibold text-[#0F1B24] mr-1.5">
               2-sentence update:
             </span>
             “We just shipped post-first editorial visuals and searchable PDF
@@ -568,34 +572,34 @@ export function TeamAndCalendarDeepDive() {
                   onMouseEnter={() => setActiveRowIdx(idx)}
                   className={`rounded-xl border p-3.5 space-y-1.5 transition-all duration-300 ${
                     highlighted
-                      ? "border-[#134E8E]/60 bg-[#134E8E]/[0.02] shadow-2xs"
-                      : "border-neutral-200 bg-white"
+                      ? "border-[#0D9488]/60 bg-[#0D9488]/[0.06] shadow-2xs"
+                      : "border-[#C2D7DC] bg-[#F6FBFB]"
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5">
-                      <span className="w-7 h-7 rounded-full bg-[#111111] text-white text-[10px] font-semibold flex items-center justify-center shrink-0">
+                      <span className="w-7 h-7 rounded-full bg-[#0F1B24] text-[#F6FBFB] text-[10px] font-semibold flex items-center justify-center shrink-0">
                         {row.initials}
                       </span>
-                      <span className="text-xs font-semibold text-[#111111]">
+                      <span className="text-xs font-semibold text-[#0F1B24]">
                         {row.name}{" "}
-                        <span className="font-normal text-neutral-500">
+                        <span className="font-normal text-[#5F7785]">
                           · {row.role}
                         </span>
                       </span>
                     </div>
-                    <span className="text-[11px] font-medium text-[#134E8E]">
+                    <span className="text-[11px] font-medium text-[#0D9488]">
                       {row.angle}
                     </span>
                   </div>
-                  <p className="text-xs sm:text-[13px] text-neutral-600 leading-relaxed pl-9">
+                  <p className="text-xs sm:text-[13px] text-[#374E5C] leading-relaxed pl-9">
                     {row.hook}
                   </p>
                   <div className="pl-9">
                     <button
                       type="button"
                       onClick={() => void copyText(row.id, row.reviewUrl)}
-                      className="text-[11px] font-mono font-medium text-[#134E8E] hover:underline"
+                      className="text-[11px] font-mono font-medium text-[#0D9488] hover:underline"
                     >
                       {copiedId === row.id
                         ? "Copied no-login review link ✓"
@@ -610,35 +614,35 @@ export function TeamAndCalendarDeepDive() {
       </div>
 
       {/* Right: Calendar + 30-Day Outlier Analytics + Remote MCP */}
-      <div className="lg:col-span-5 rounded-2xl border border-neutral-200 bg-white p-6 sm:p-7 shadow-[0_24px_60px_-30px_rgba(15,23,42,0.12)] flex flex-col justify-between gap-5">
+      <div className="lg:col-span-5 rounded-2xl border border-[#C2D7DC] bg-[#F6FBFB] p-6 sm:p-7 shadow-[0_24px_60px_-30px_rgba(15,27,36,0.14)] flex flex-col justify-between gap-5">
         {/* Scheduled Post + Auto 1st Comment */}
-        <div className="rounded-xl bg-neutral-50 border border-neutral-200 p-4 space-y-2">
+        <div className="rounded-xl bg-[#E2EFF2] border border-[#C2D7DC] p-4 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#111111]">
+            <span className="text-xs font-semibold text-[#0F1B24]">
               Tue 9:00 AM · Scheduled
             </span>
-            <span className="text-[10.5px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+            <span className="text-[10.5px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
               Auto 1st Comment (+60s)
             </span>
           </div>
-          <p className="text-xs text-neutral-600 leading-relaxed">
-            Drops your external link in comment #1 after 60 seconds so LinkedIn
-            never throttles post reach.
+          <p className="text-xs text-[#374E5C] leading-relaxed">
+            Drops your external link in comment #1 after 60 seconds so feed
+            algorithms never throttle post reach.
           </p>
         </div>
 
         {/* 6-Bar 30-Day Impressions & Outlier Chart */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#111111]">
+            <span className="text-xs font-semibold text-[#0F1B24]">
               30-Day Impressions &amp; Outliers
             </span>
-            <span className="text-[11px] font-mono text-[#134E8E]">
+            <span className="text-[11px] font-mono text-[#0D9488]">
               2.6× outlier winner
             </span>
           </div>
 
-          <div className="h-28 flex items-end gap-2.5 pt-2 border-b border-neutral-200 pb-2">
+          <div className="h-28 flex items-end gap-2.5 pt-2 border-b border-[#C2D7DC] pb-2">
             {ANALYTICS_BARS.map((bar) => (
               <div
                 key={bar.label}
@@ -648,13 +652,13 @@ export function TeamAndCalendarDeepDive() {
                   <div
                     className={`w-full rounded-t-md transition-all duration-300 ${
                       bar.isWinner
-                        ? "bg-[#134E8E] group-hover:bg-[#111111]"
-                        : "bg-neutral-200 group-hover:bg-[#134E8E]/60"
+                        ? "bg-gradient-to-t from-[#0D9488] via-[#0EA5E9] to-[#F43F5E] group-hover:brightness-95"
+                        : "bg-[#C2D7DC] group-hover:bg-[#0D9488]/60"
                     }`}
                     style={{ height: `${bar.heightPct}%` }}
                   />
                 </div>
-                <span className="text-[10px] font-mono text-neutral-500">
+                <span className="text-[10px] font-mono text-[#5F7785]">
                   {bar.label}
                 </span>
               </div>
@@ -663,9 +667,9 @@ export function TeamAndCalendarDeepDive() {
         </div>
 
         {/* Remote MCP Connection Bar */}
-        <div className="rounded-xl bg-[#111111] text-white p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="rounded-xl bg-[#0F1B24] text-white p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-0.5 min-w-0">
-            <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-white/65">
+            <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-[#A9C2CE]">
               Claude · ChatGPT · Cursor (Free MCP)
             </div>
             <div className="font-mono text-xs text-white truncate">
@@ -675,7 +679,7 @@ export function TeamAndCalendarDeepDive() {
           <button
             type="button"
             onClick={() => void copyMcp()}
-            className="rounded-lg bg-white/15 hover:bg-white/25 text-white px-3 py-1.5 text-xs font-medium transition-colors shrink-0"
+            className="rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white px-3 py-1.5 text-xs font-medium transition-colors shrink-0"
           >
             {mcpCopied ? "Copied ✓" : "Copy"}
           </button>
