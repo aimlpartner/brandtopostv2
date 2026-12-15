@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { GEMINI_MODELS, getEnv } from "@brandtopost/config";
-import { UsPhoneE164Schema, type PaidPlanTier } from "@brandtopost/contracts";
+import {
+  UsPhoneE164Schema,
+  type PaidPlanTier,
+  type PreparedDailyPostContext,
+} from "@brandtopost/contracts";
 import type { z } from "zod";
 import { ProviderError } from "./errors";
 import { FakeJobQueueAdapter } from "./job-queue";
@@ -962,6 +966,7 @@ export class FakeVoiceAgentAdapter implements VoiceAgentPort {
       founderName?: string;
       mode?: "daily_phone_call" | "phone_verification";
       verificationCode?: string;
+      preparedPost?: PreparedDailyPostContext;
     },
     idempotencyKey: string
   ) {

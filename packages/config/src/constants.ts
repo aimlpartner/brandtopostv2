@@ -131,9 +131,9 @@ export const VOICE_INTERVIEW_PROMPTS: ReadonlyArray<VoiceInterviewPrompt> = [
     title: "Something that happened on a customer or team call",
     desc: "Best for authentic stories and high-intent buyer posts.",
     questions: [
-      "What happened on a customer or team call this week that surprised you?",
-      "What was the exact number, quote, or turning point that stood out?",
-      "What lesson would you tell another builder who hits that exact moment?",
+      "What came up on a customer or team call recently that stuck with you?",
+      "Was there a specific moment, quote, or number from that chat — totally optional if you just want to share the gist?",
+      "What would you tell someone else on your team or in your space if they ran into the same thing?",
     ],
     sampleReplies: [
       "A founder showed me 14 ChatGPT drafts sitting untouched in his folder because every single one opened with generic corporate fluff.",
@@ -146,9 +146,9 @@ export const VOICE_INTERVIEW_PROMPTS: ReadonlyArray<VoiceInterviewPrompt> = [
     title: "A strong opinion most people in my industry get wrong",
     desc: "Best for Contrarian Takes that spark peer debate.",
     questions: [
-      "What common advice in your industry quietly wastes people's time?",
-      "What real experience convinced you the mainstream advice is broken?",
-      "What should smart operators do instead starting tomorrow?",
+      "What popular advice in your space makes you roll your eyes a bit right now?",
+      "What did you see in real life that made you realize it doesn't hold up?",
+      "If someone asked what to do instead, how would you put it in plain words?",
     ],
     sampleReplies: [
       "Everyone tells early founders to post daily using viral AI templates so the LinkedIn algorithm rewards them.",
@@ -161,9 +161,9 @@ export const VOICE_INTERVIEW_PROMPTS: ReadonlyArray<VoiceInterviewPrompt> = [
     title: "A real win, mistake, or fix from recent work",
     desc: "Best for How-To breakdowns and swipeable carousels.",
     questions: [
-      "What unsexy fix or mistake taught you the most recently?",
-      "What changed in the numbers after you fixed it?",
-      "If someone wanted to copy your fix in 3 steps, where do they start?",
+      "What small win, mistake, or fix from this week feels worth sharing?",
+      "What actually changed once you spotted or fixed it?",
+      "If another builder hit that same issue tomorrow, what's the first thing you'd suggest?",
     ],
     sampleReplies: [
       "We almost spent 3 months rebuilding our entire homepage because signups felt flat.",
@@ -176,9 +176,9 @@ export const VOICE_INTERVIEW_PROMPTS: ReadonlyArray<VoiceInterviewPrompt> = [
     title: "Freestyle · let me just talk for 2 minutes",
     desc: "Zero script. Hit record and ramble · we organize it for you.",
     questions: [
-      "Go ahead · what is on your mind right now that feels worth sharing?",
-      "Can you give one concrete example so readers can picture it immediately?",
-      "If a reader only remembers one sentence from this, what is it?",
+      "Whenever you're ready — what's been on your mind today that might make a good post?",
+      "Is there a quick example or detail from your day that helps bring it to life?",
+      "And if someone only remembers one thing from this, what should it be?",
     ],
     sampleReplies: [
       "I noticed my best posts always start as half-formed rants right after closing a Zoom tab, never when I sit down to create content.",

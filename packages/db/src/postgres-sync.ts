@@ -765,6 +765,24 @@ function applySnapshotToMemory(
   workspaceId: string,
   snap: LivePersistedWorkspaceSnapshot
 ): void {
+  if (snap.userEmail && snap.userEmail.trim()) {
+    const existingMeta = getUserMetaMap().get(workspaceId);
+    getUserMetaMap().set(workspaceId, {
+      userId:
+        snap.onboarding?.ownerUserId ??
+        snap.core?.ownerUserId ??
+        existingMeta?.userId ??
+        workspaceId,
+      email: snap.userEmail.trim(),
+      fullName:
+        snap.userFullName ??
+        snap.onboarding?.fullName ??
+        existingMeta?.fullName ??
+        "Founder",
+      avatarUrl: snap.userAvatarUrl ?? existingMeta?.avatarUrl,
+    });
+  }
+
   if (snap.onboarding) {
     if (!g.__btpOnboardingStore) g.__btpOnboardingStore = new Map();
     g.__btpOnboardingStore.set(workspaceId, structuredClone(snap.onboarding));
@@ -1745,6 +1763,30 @@ export async function hydrateByPublicTokenOrMcpFromPostgres(input: {
   } catch (err) {
     logger.warn({ err }, "Token lookup hydration from Postgres failed");
   }
+}
+
+export function getWorkspaceOwnerEmail(workspaceId: string): string | null {
+  const fromUserMeta = getUserMetaMap().get(workspaceId)?.email?.trim();
+  if (
+    fromUserMeta &&
+    fromUserMeta.includes("@") &&
+    !fromUserMeta.endsWith("@brandtopost.local")
+  ) {
+    return fromUserMeta;
+  }
+
+  const fromTeamMember = g.__btpVoiceTeamStore
+    ?.get(workspaceId)
+    ?.teamMembers[0]?.email?.trim();
+  if (
+    fromTeamMember &&
+    fromTeamMember.includes("@") &&
+    !fromTeamMember.endsWith("@brandtopost.local")
+  ) {
+    return fromTeamMember;
+  }
+
+  return null;
 }
 
 // Automatically flush dirty Postgres writes at the end of every async withCorrelationContext block

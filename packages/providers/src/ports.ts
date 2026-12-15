@@ -8,6 +8,7 @@ import type {
   LogoCandidate,
   PaidPlanTier,
   PlateSaliencyDto,
+  PreparedDailyPostContext,
   PublishPdfCmd,
   PublishPostCmd,
   ScrapedPostDto,
@@ -207,6 +208,7 @@ export interface VoiceAgentPort {
       founderName?: string;
       mode?: "daily_phone_call" | "phone_verification";
       verificationCode?: string;
+      preparedPost?: PreparedDailyPostContext;
     },
     idempotencyKey: string
   ): Promise<{ livekitCallId: string }>;

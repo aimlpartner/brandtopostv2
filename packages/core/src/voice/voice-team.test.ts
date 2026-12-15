@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   findPublicMagicLinkByRawToken,
   getOrCreateVoiceAndTeamState,
+  getOrCreateWorkspaceCoreState,
   getOrCreateWorkspacePosts,
   updateVoiceAndTeamState,
 } from "@brandtopost/db";
@@ -26,6 +27,7 @@ import {
   handleDailyCallNoAnswerWorkflow,
   mintExecVoiceLinkWorkflow,
   normalizeUsPhoneToE164,
+  prepareDailyCallPostContextWorkflow,
   reconcileLiveKitWebhookEvent,
   runAudioRetentionPurgeCronWorkflow,
   runPublishScheduledPostWorkflow,
@@ -419,6 +421,163 @@ describe("@brandtopost/core Phase 5 Voice, Daily Call, Magic Links & Team workfl
       mutableProviders.mode = prevMode;
       providers.voiceAgent.dispatchVerificationCall = prevVerify;
       providers.voiceAgent.dispatchOutboundUsCall = prevOutbound;
+    }
+  });
+
+  it("prepares today's post before dialing, preserves it when extra input is skipped, emails link when requested, and handles customer problems for today vs later", async () => {
+    const workspaceId = randomUUID();
+    const providers = getProviders();
+    const prevOutbound = providers.voiceAgent.dispatchOutboundUsCall.bind(
+      providers.voiceAgent
+    );
+    const prevSendEmail = providers.email.sendTransactionalEmail.bind(
+      providers.email
+    );
+
+    const sentEmails: Array<{ to: string; subject: string; htmlBody: string }> =
+      [];
+    const dispatchedCalls: Array<{
+      preparedPostId?: string;
+      preparedTopic?: string;
+    }> = [];
+
+    try {
+      // Seed verified phone + owner email
+      const otp = await startPhoneVerificationCallWorkflow({
+        workspaceId,
+        rawPhone: "(415) 555-2671",
+      });
+      confirmPhoneVerificationCodeWorkflow({
+        workspaceId,
+        code: otp.devPreviewCode!,
+        tcpaConsented: true,
+      });
+      updateVoiceAndTeamState(workspaceId, (draft) => {
+        if (draft.teamMembers[0]) {
+          draft.teamMembers[0].email = "garvit@brandtopost.com";
+        }
+      });
+
+      const prepared = await prepareDailyCallPostContextWorkflow({ workspaceId });
+      expect(prepared.postId).toBeTruthy();
+      expect(prepared.topic.length).toBeGreaterThan(5);
+
+      const originalBody = getOrCreateWorkspacePosts(workspaceId).find(
+        (p) => p.id === prepared.postId
+      )!.bodyText;
+
+      providers.voiceAgent.dispatchOutboundUsCall = async (input) => {
+        dispatchedCalls.push({
+          preparedPostId: input.preparedPost?.postId,
+          preparedTopic: input.preparedPost?.topic,
+        });
+        return { livekitCallId: "PA_test_prepared_call" };
+      };
+      providers.email.sendTransactionalEmail = async (input, key) => {
+        sentEmails.push(input);
+        return prevSendEmail(input, key);
+      };
+
+      const started = await startLiveTestCallWorkflow({ workspaceId });
+      expect(started.ok).toBe(true);
+      expect(dispatchedCalls[0]?.preparedPostId).toBe(prepared.postId);
+
+      // Case A: User says sounds good as is, shares a customer problem for LATER, and asks for post link after call
+      await reconcileLiveKitWebhookEvent({
+        eventId: `lk_evt_keep_${workspaceId}`,
+        event: "call.completed",
+        workspaceId,
+        sessionId: started.recordingId,
+        transcriptText:
+          "AI: Hey! Ready for today's post?\n\nGarvit: Sounds good as is. Oh, a customer mentioned they hate writing hooks from scratch, save that for later. Yes, send me the post link.",
+        durationSec: 118,
+        callOutcome: {
+          preparedPostId: prepared.postId,
+          additionNotes: [],
+          sendPostLinkAfterCall: true,
+          postLinkPreferenceAsked: true,
+          customerProblems: [
+            {
+              id: "prob_1",
+              problemSummary:
+                "Customers struggle to write authentic LinkedIn hooks from scratch",
+              customerContext: "Mentioned during onboarding review",
+              postTiming: "later",
+            },
+          ],
+          userTranscriptText:
+            "Sounds good as is. A customer mentioned they hate writing hooks from scratch, save that for later. Yes, send me the post link.",
+        },
+      });
+
+      const postsAfterKeep = getOrCreateWorkspacePosts(workspaceId);
+      const keptPost = postsAfterKeep.find((p) => p.id === prepared.postId)!;
+      expect(keptPost.bodyText).toBe(originalBody);
+      expect(keptPost.status).toBe("scheduled");
+
+      const laterProblemPost = postsAfterKeep.find(
+        (p) =>
+          p.status === "planned" &&
+          p.topic.includes("Customers struggle to write authentic LinkedIn hooks")
+      );
+      expect(laterProblemPost).toBeDefined();
+
+      const brainAfterKeep = getOrCreateWorkspaceCoreState({
+        workspaceId,
+        ownerUserId: workspaceId,
+        fullName: "Garvit",
+      });
+      expect(
+        brainAfterKeep.brain.stories.some((s) =>
+          s.title.includes("Customers struggle to write authentic LinkedIn hooks")
+        )
+      ).toBe(true);
+
+      expect(sentEmails.length).toBe(1);
+      expect(sentEmails[0]?.to).toBe("garvit@brandtopost.com");
+      expect(sentEmails[0]?.htmlBody).toContain("/p/");
+
+      // Case B: New customer problem chosen for TODAY bumps the earlier scheduled prepared post to planned
+      const session2 = randomUUID();
+      await reconcileLiveKitWebhookEvent({
+        eventId: `lk_evt_today_${workspaceId}`,
+        event: "call.completed",
+        workspaceId,
+        sessionId: session2,
+        transcriptText:
+          "Garvit: Let's actually post today about customers losing 3 hours a week formatting carousels.",
+        durationSec: 75,
+        callOutcome: {
+          preparedPostId: prepared.postId,
+          additionNotes: [],
+          sendPostLinkAfterCall: false,
+          postLinkPreferenceAsked: true,
+          customerProblems: [
+            {
+              id: "prob_1",
+              problemSummary:
+                "Teams lose 3 hours a week manually formatting LinkedIn carousels",
+              postTiming: "today",
+            },
+          ],
+        },
+      });
+
+      const postsAfterToday = getOrCreateWorkspacePosts(workspaceId);
+      const bumpedPrepared = postsAfterToday.find(
+        (p) => p.id === prepared.postId
+      )!;
+      expect(bumpedPrepared.status).toBe("planned");
+
+      const todayCustomerPost = postsAfterToday.find(
+        (p) =>
+          p.status === "scheduled" &&
+          p.topic.includes("Teams lose 3 hours a week")
+      );
+      expect(todayCustomerPost).toBeDefined();
+    } finally {
+      providers.voiceAgent.dispatchOutboundUsCall = prevOutbound;
+      providers.email.sendTransactionalEmail = prevSendEmail;
     }
   });
 });

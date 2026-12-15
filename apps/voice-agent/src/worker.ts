@@ -15,7 +15,9 @@ import * as deepgram from "@livekit/agents-plugin-deepgram";
 import * as google from "@livekit/agents-plugin-google";
 import dotenv from "dotenv";
 import {
+  buildInterviewInstructions,
   buildVerificationCallScript,
+  createDailyCallAgentTools,
   parseLiveKitVoiceRoomMetadata,
   postSignedLiveKitWebhook,
   type VoiceInterviewConfig,
@@ -187,27 +189,6 @@ async function waitForActiveSipOrRemoteParticipant(
   return participant;
 }
 
-function buildInterviewInstructions(config: VoiceInterviewConfig): string {
-  const questionsList =
-    config.questions && config.questions.length > 0
-      ? config.questions.map((q, idx) => `${idx + 1}. ${q}`).join("\n")
-      : [
-          "1. What happened on a customer or team call this week that surprised you?",
-          "2. What was the exact number, quote, or turning point that stood out?",
-          "3. What lesson would you tell another builder who hits that exact moment?",
-        ].join("\n");
-
-  return [
-    `You are ${config.founderName}'s BrandToPost AI Ghostwriter on a crisp 2-minute spoken LinkedIn interview.`,
-    "Speak naturally, warmly, and concisely (1-2 short sentences per turn) suitable for phone audio.",
-    "Never read markdown, bullet symbols, or hashtags aloud.",
-    "Your goal is to collect: (a) one real customer or builder moment, (b) one concrete number, quote, or turning point, and (c) one sharp takeaway.",
-    "Follow these guiding questions across the 2-minute interview:",
-    questionsList,
-    'If the speaker says "stop calling", "do not call", or "unsubscribe", immediately acknowledge and end the call politely.',
-  ].join("\n");
-}
-
 export default defineAgent({
   entry: async (ctx: JobContext) => {
     loadLocalEnvFallback();
@@ -329,53 +310,72 @@ export default defineAgent({
     const runtime = new VoiceInterviewSessionRuntime(config);
     const started = runtime.start();
     const startedAtMs = Date.now();
-    let finalized = false;
     let maxCapTimer: ReturnType<typeof setTimeout> | null = null;
+    let sessionRef: voice.AgentSession | null = null;
+    let finalizePromise: Promise<void> | null = null;
 
-    const finalizeAndPostWebhook = async (reason: string) => {
-      if (finalized) return;
-      finalized = true;
-      if (maxCapTimer) {
-        clearTimeout(maxCapTimer);
-        maxCapTimer = null;
-      }
+    const finalizeAndPostWebhook = (reason: string): Promise<void> => {
+      if (finalizePromise) return finalizePromise;
+      finalizePromise = (async () => {
+        if (maxCapTimer) {
+          clearTimeout(maxCapTimer);
+          maxCapTimer = null;
+        }
 
-      const elapsedSec = Math.max(
-        1,
-        Math.round((Date.now() - startedAtMs) / 1000)
-      );
-      const payload = runtime.finalizeWebhookEvent(elapsedSec);
-
-      if (!webhookUrl || !config.workspaceId) {
-        logger.info(
-          { reason, roomName: ctx.room.name },
-          "Interview finished without webhook target"
+        const elapsedSec = Math.max(
+          1,
+          Math.round((Date.now() - startedAtMs) / 1000)
         );
-        return;
-      }
 
-      try {
-        const res = await postSignedLiveKitWebhook({
-          webhookUrl,
-          webhookSecret,
-          payload,
-        });
-        logger.info(
-          {
-            reason,
-            event: payload.event,
-            status: res.status,
-            ok: res.ok,
-            workspaceId: config.workspaceId,
-          },
-          "Delivered signed LiveKit webhook"
-        );
-      } catch (err: unknown) {
-        logger.error(
-          { err, reason, workspaceId: config.workspaceId },
-          "Failed to deliver signed LiveKit webhook"
-        );
-      }
+        if (sessionRef) {
+          const historyMessages: Array<{ role: string; text: string }> = [];
+          for (const item of sessionRef.history.items) {
+            if (item.type === "message") {
+              const text = item.textContent?.trim();
+              if (text) {
+                historyMessages.push({ role: item.role, text });
+              }
+            }
+          }
+          runtime.syncFromChatMessages(historyMessages, elapsedSec);
+        } else {
+          runtime.flushPendingSttSegments();
+        }
+
+        const payload = runtime.finalizeWebhookEvent(elapsedSec);
+
+        if (!webhookUrl || !config.workspaceId) {
+          logger.info(
+            { reason, roomName: ctx.room.name },
+            "Interview finished without webhook target"
+          );
+          return;
+        }
+
+        try {
+          const res = await postSignedLiveKitWebhook({
+            webhookUrl,
+            webhookSecret,
+            payload,
+          });
+          logger.info(
+            {
+              reason,
+              event: payload.event,
+              status: res.status,
+              ok: res.ok,
+              workspaceId: config.workspaceId,
+            },
+            "Delivered signed LiveKit webhook"
+          );
+        } catch (err: unknown) {
+          logger.error(
+            { err, reason, workspaceId: config.workspaceId },
+            "Failed to deliver signed LiveKit webhook"
+          );
+        }
+      })();
+      return finalizePromise;
     };
 
     const session = new voice.AgentSession({
@@ -393,10 +393,86 @@ export default defineAgent({
         ...(deepgramApiKey ? { apiKey: deepgramApiKey } : {}),
       }),
     });
+    sessionRef = session;
 
     const interviewer = new voice.Agent({
       instructions: buildInterviewInstructions(config),
+      ...(config.mode === "daily_phone_call"
+        ? {
+            tools: createDailyCallAgentTools(runtime, {
+              includeEndCall: isSipMode,
+            }),
+          }
+        : {}),
     });
+
+    const handleTerminationTurn = (turn: {
+      terminated: boolean;
+      optedOut: boolean;
+      reason?: string;
+      nextAiPrompt: string | null;
+    }) => {
+      if (turn.optedOut) {
+        void (async () => {
+          try {
+            await session.interrupt({ force: true });
+          } catch {
+            // ignore if nothing playing
+          }
+          const optOutMsg =
+            turn.nextAiPrompt ??
+            "Understood. I've stopped this call and removed your number from future calls. Goodbye.";
+          await session
+            .say(optOutMsg, { allowInterruptions: false })
+            .waitForPlayout()
+            .catch(() => undefined);
+          await finalizeAndPostWebhook("spoken_opt_out");
+          await session.close().catch(() => undefined);
+          await hangupRoom(ctx);
+          ctx.shutdown("spoken_opt_out");
+        })();
+        return;
+      }
+
+      if (turn.terminated && turn.reason === "MAX_CALL_DURATION_REACHED") {
+        void (async () => {
+          await session
+            .say(
+              "Got it, thanks for sharing. I'm wrapping up your LinkedIn draft now. Goodbye.",
+              { allowInterruptions: false }
+            )
+            .waitForPlayout()
+            .catch(() => undefined);
+          await finalizeAndPostWebhook("max_call_duration");
+          await session.close().catch(() => undefined);
+          await hangupRoom(ctx);
+          ctx.shutdown("max_call_duration");
+        })();
+      }
+    };
+
+    session.on(
+      voice.AgentSessionEventTypes.ConversationItemAdded,
+      (ev: voice.ConversationItemAddedEvent) => {
+        if (ev.item.type !== "message") return;
+        const text = ev.item.textContent?.trim();
+        if (!text) return;
+
+        const elapsedSeconds = Math.round((Date.now() - startedAtMs) / 1000);
+        if (ev.item.role === "user") {
+          const turn = runtime.recordCommittedUserTurn({
+            text,
+            elapsedSeconds,
+          });
+          handleTerminationTurn(turn);
+        } else if (ev.item.role === "assistant") {
+          runtime.recordAssistantTurn({
+            text,
+            elapsedSeconds,
+          });
+        }
+      }
+    );
 
     session.on(
       voice.AgentSessionEventTypes.UserInputTranscribed,
@@ -406,50 +482,17 @@ export default defineAgent({
         if (!utterance) return;
 
         const elapsedSeconds = Math.round((Date.now() - startedAtMs) / 1000);
-        const turn = runtime.ingestUserUtterance({
+        const turn = runtime.bufferFinalSttSegment({
           utterance,
           elapsedSeconds,
         });
-
-        if (turn.optedOut) {
-          void (async () => {
-            try {
-              await session.interrupt({ force: true });
-            } catch {
-              // ignore if nothing playing
-            }
-            const optOutMsg =
-              turn.nextAiPrompt ??
-              "Understood. I have stopped this call and removed your number from future automated calls. Goodbye.";
-            await session
-              .say(optOutMsg, { allowInterruptions: false })
-              .waitForPlayout()
-              .catch(() => undefined);
-            await finalizeAndPostWebhook("spoken_opt_out");
-            await session.close().catch(() => undefined);
-            await hangupRoom(ctx);
-            ctx.shutdown("spoken_opt_out");
-          })();
-          return;
-        }
-
-        if (turn.terminated && turn.reason === "MAX_CALL_DURATION_REACHED") {
-          void (async () => {
-            await session
-              .say(
-                "Got it, thank you. Turning your words into clean LinkedIn drafts now. Goodbye.",
-                { allowInterruptions: false }
-              )
-              .waitForPlayout()
-              .catch(() => undefined);
-            await finalizeAndPostWebhook("max_call_duration");
-            await session.close().catch(() => undefined);
-            await hangupRoom(ctx);
-            ctx.shutdown("max_call_duration");
-          })();
-        }
+        handleTerminationTurn(turn);
       }
     );
+
+    session.on(voice.AgentSessionEventTypes.Close, () => {
+      void finalizeAndPostWebhook("session_closed");
+    });
 
     maxCapTimer = setTimeout(() => {
       void (async () => {

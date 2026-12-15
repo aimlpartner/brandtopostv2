@@ -1314,13 +1314,27 @@ export function VoiceStudio({
                           extracted
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={resetInterview}
-                        className="px-3.5 py-1.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-medium text-ink cursor-pointer"
-                      >
-                        + Record another
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        {activeRecording.previewCancelUrl && (
+                          <Link
+                            href={activeRecording.previewCancelUrl.replace(
+                              /^https?:\/\/[^/]+/i,
+                              ""
+                            )}
+                            target="_blank"
+                            className="px-3.5 py-1.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-medium text-cobalt transition-colors"
+                          >
+                            Preview / edit post link ↗
+                          </Link>
+                        )}
+                        <button
+                          type="button"
+                          onClick={resetInterview}
+                          className="px-3.5 py-1.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-medium text-ink cursor-pointer"
+                        >
+                          + Record another
+                        </button>
+                      </div>
                     </div>
 
                     {/* 3 Extracted Post Angles */}
@@ -1394,7 +1408,7 @@ export function VoiceStudio({
                         </div>
                       </div>
                       <textarea
-                        rows={5}
+                        rows={8}
                         value={editableTranscript}
                         onChange={(e) => setEditableTranscript(e.target.value)}
                         className="w-full border-l-2 border-rule pl-4 py-1 bg-transparent text-[13px] text-ink-soft leading-relaxed focus:outline-none focus:border-ink resize-y"

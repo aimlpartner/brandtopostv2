@@ -1,6 +1,9 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { GEMINI_MODELS, getEnv } from "@brandtopost/config";
-import { getUsPhoneValidationError } from "@brandtopost/contracts";
+import {
+  getUsPhoneValidationError,
+  type PreparedDailyPostContext,
+} from "@brandtopost/contracts";
 import { classifyHttpStatus, ProviderError, withTimeoutAndRetry } from "./errors";
 import type {
   AsyncTranscriberPort,
@@ -535,6 +538,7 @@ export class LiveKitVoiceAgentAdapter implements VoiceAgentPort {
       founderName?: string;
       mode?: "daily_phone_call" | "phone_verification";
       verificationCode?: string;
+      preparedPost?: PreparedDailyPostContext;
     },
     idempotencyKey: string
   ) {
@@ -573,6 +577,7 @@ export class LiveKitVoiceAgentAdapter implements VoiceAgentPort {
       ...(input.verificationCode
         ? { verificationCode: input.verificationCode }
         : {}),
+      ...(input.preparedPost ? { preparedPost: input.preparedPost } : {}),
       model: GEMINI_MODELS.liveVoice,
       contextSummary: input.contextSummary,
       webhookUrl: `${creds.appUrl.replace(/\/$/, "")}/api/webhooks/livekit`,

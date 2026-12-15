@@ -4,8 +4,10 @@ import { getEnv, PLAN_QUOTAS, R2_KEYS } from "@brandtopost/config";
 import {
   getUsPhoneValidationError,
   TASK_IDS,
+  type DailyCallOutcome,
   type DailyCallPublishMode,
   type LiveKitWebhookPayload,
+  type PreparedDailyPostContext,
   type PublicCallPreviewAction,
   type VisualFormat,
 } from "@brandtopost/contracts";
@@ -15,6 +17,7 @@ import {
   getOrCreateVoiceAndTeamState,
   getOrCreateWorkspaceCoreState,
   getOrCreateWorkspacePosts,
+  getWorkspaceOwnerEmail,
   hashSecretToken,
   hasProcessedWebhookEvent,
   listAllVoiceAndTeamStatesAcrossStore,
@@ -41,7 +44,10 @@ import {
 } from "@brandtopost/providers";
 import { evaluateCallMinutesQuotaForWorkspace } from "../billing/workflows";
 import { evaluateUsCallDispatchPolicy } from "../policies/call-policy";
-import { runVisualGenerateWorkflow } from "../posts/workflows";
+import {
+  buildGroundedFallbackIdeas,
+  runVisualGenerateWorkflow,
+} from "../posts/workflows";
 import {
   buildScheduledUtcIso,
   format24hTo12hLabel,
@@ -515,6 +521,189 @@ export function saveDailyCallScheduleWorkflow(input: {
   return { ok: true, state: updated };
 }
 
+function isBrokenCallFragmentPost(post: WorkspacePostRecord): boolean {
+  const body = post.bodyText.trim();
+  if (body.length < 45) return true;
+  if (
+    /^(can you|you're calling|what|huh|hello)\b/i.test(post.topic.trim()) &&
+    body.length < 90
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function buildSpokenPostSummary(topic: string, bodyText: string): string {
+  const cleaned = bodyText
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) {
+    return topic.slice(0, 480);
+  }
+  const sentences = cleaned
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  const summary = sentences.slice(0, 2).join(" ") || cleaned;
+  return summary.slice(0, 480);
+}
+
+function looksLikeOnlyClarifyingQuestions(text: string): boolean {
+  const cleaned = text.trim();
+  if (!cleaned) return true;
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length < 8) return true;
+  const sentences = cleaned
+    .split(/\n+|(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (
+    words.length < 22 &&
+    sentences.length > 0 &&
+    sentences.every((s) => s.endsWith("?"))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export async function prepareDailyCallPostContextWorkflow(input: {
+  workspaceId: string;
+  nowUtc?: Date;
+}): Promise<PreparedDailyPostContext> {
+  const nowUtc = input.nowUtc ?? new Date();
+  const providers = getProviders();
+  const core = getOrCreateWorkspaceCoreState({
+    workspaceId: input.workspaceId,
+    ownerUserId: input.workspaceId,
+    fullName: "Founder",
+  });
+  const state = getOrCreateVoiceAndTeamState(input.workspaceId);
+  const sched = state.callSchedule;
+  const localInfo = getLocalDateAndWeekdayInZone(nowUtc, core.timezone);
+  const pub12 = format24hTo12hLabel(sched.localPublishTime);
+
+  const posts = getOrCreateWorkspacePosts(input.workspaceId).filter(
+    (p) => p.status !== "published" && !isBrokenCallFragmentPost(p)
+  );
+
+  const scheduledPosts = posts
+    .filter((p) => p.status === "scheduled")
+    .sort((a, b) => {
+      const aToday = a.calendarDateIso === localInfo.dateIso ? 0 : 1;
+      const bToday = b.calendarDateIso === localInfo.dateIso ? 0 : 1;
+      if (aToday !== bToday) return aToday - bToday;
+      return (a.scheduledForIso ?? a.createdAtIso).localeCompare(
+        b.scheduledForIso ?? b.createdAtIso
+      );
+    });
+
+  let chosen =
+    scheduledPosts[0] ??
+    posts.find((p) => p.status === "draft" || p.status === "planned");
+
+  if (!chosen) {
+    const activeStyle =
+      core.styles.find((s) => s.id === core.activeStyleId) ?? core.styles[0];
+    const fallbackIdea =
+      core.suggestedIdeas?.items[0] ??
+      buildGroundedFallbackIdeas({
+        core,
+        voiceName: activeStyle?.name ?? "My own voice",
+        brandBlend: core.brand.companyBrandEnabled,
+      })[0];
+
+    const topic =
+      fallbackIdea?.topic?.trim() || "One practical lesson from this week's work";
+    const proof =
+      fallbackIdea?.proof?.trim() ||
+      core.brand.categoryOneLiner.trim() ||
+      "Grounded perspective from recent customer work";
+
+    let bodyText = `${topic}.\n\n${proof}.\n\nSpecific details from real work beat generic templates every time.`;
+    let firstCommentText = "";
+
+    try {
+      const assembled = await Promise.race([
+        assembleSixLayerCaption({
+          gateway: providers.llmGateway,
+          workspaceId: input.workspaceId,
+          postType: fallbackIdea?.type ?? "story",
+          topic,
+          proof,
+          authorDisplayName: core.brain.displayName,
+          authorBio: core.brain.bio,
+          activeGoals: core.brain.activeGoals,
+          voiceStyleName: activeStyle?.name ?? "My own voice",
+          voiceHooks: activeStyle?.hooks ?? [],
+          voiceRhythm: activeStyle?.rhythm ?? [],
+          brandBlend: core.brand.companyBrandEnabled,
+          brandName: core.brand.brandName,
+          brandOneLiner: core.brand.categoryOneLiner,
+          brandWebsiteUrl: core.brand.websiteUrl,
+          brandFirstCommentCta: core.brand.firstCommentCtas,
+          bannedPhrases: core.brain.bannedPhrases,
+        }),
+        new Promise<null>((resolveTimeout) =>
+          setTimeout(() => resolveTimeout(null), 4000)
+        ),
+      ]);
+      if (assembled) {
+        bodyText = assembled.draft.fullBodyText;
+        firstCommentText = assembled.draft.suggestedFirstComment ?? "";
+      }
+    } catch {
+      // Keep deterministic fallback bodyText so dialing is never delayed or blocked
+    }
+
+    const postId = randomUUID();
+    chosen = {
+      id: postId,
+      workspaceId: input.workspaceId,
+      status: "draft",
+      statusLabel: "Draft · Prepared for today's AI call",
+      sourceKind: "daily_call",
+      postType: fallbackIdea?.type ?? "story",
+      topic,
+      proof,
+      voiceStyleId: activeStyle?.id ?? "own",
+      voiceName: activeStyle?.name ?? "My own voice",
+      brandBlendUsed: core.brand.companyBrandEnabled,
+      bodyText,
+      firstCommentText,
+      autoFirstComment: Boolean(firstCommentText),
+      scheduledForIso: null,
+      visualFormat: "none",
+      visualStatus: "none",
+      visualSpec: null,
+      visualConceptLabel: "Text-only post",
+      customArtDirection: "",
+      uploadedMediaDataUrl: null,
+      finalAssetR2Key: null,
+      qcScore: null,
+      version: 1,
+      createdAtIso: nowUtc.toISOString(),
+      updatedAtIso: nowUtc.toISOString(),
+    };
+    prependWorkspacePost(input.workspaceId, chosen);
+  }
+
+  return {
+    postId: chosen.id,
+    topic: chosen.topic.slice(0, 240),
+    spokenSummary: buildSpokenPostSummary(chosen.topic, chosen.bodyText),
+    status:
+      chosen.status === "scheduled" || chosen.status === "planned"
+        ? chosen.status
+        : "draft",
+    publishTimeLabel: pub12,
+    ...(core.brand.companyBrandEnabled && core.brand.brandName.trim()
+      ? { brandName: core.brand.brandName.trim().slice(0, 120) }
+      : {}),
+  };
+}
+
 export async function runVoiceDispatchCallWorkflow(input: {
   workspaceId: string;
   callAttemptId: string;
@@ -580,12 +769,19 @@ export async function runVoiceDispatchCallWorkflow(input: {
     actor: "system:voice_dispatcher",
   });
 
+  const preparedPost = await prepareDailyCallPostContextWorkflow({
+    workspaceId: input.workspaceId,
+    nowUtc,
+  });
+
   updateVoiceAndTeamState(input.workspaceId, (draft) => {
     draft.callSchedule.callAttemptsToday += 1;
     const target = draft.recordings.find((r) => r.id === input.callAttemptId);
     if (target) {
       target.status = "in_progress";
       target.dailyCallStatus = transitioned.nextStatus;
+      target.linkedPostId = preparedPost.postId;
+      target.title = `Daily AI Call · ${preparedPost.topic.slice(0, 44)}`;
     }
   });
 
@@ -597,7 +793,8 @@ export async function runVoiceDispatchCallWorkflow(input: {
       workspaceId: input.workspaceId,
       founderName: core.brain.displayName,
       mode: "daily_phone_call",
-      contextSummary: `2-minute founder LinkedIn interview for ${core.brain.displayName}`,
+      contextSummary: `Daily LinkedIn check-in for ${core.brain.displayName} about: ${preparedPost.topic}`,
+      preparedPost,
     },
     input.idempotencyKey
   );
@@ -668,6 +865,10 @@ export async function startLiveTestCallWorkflow(input: {
   const sessionId = randomUUID();
   const formattedPhone = formatUsPhoneNational(phoneCheck.phoneE164);
   const speaker = core.brain.displayName.split(" ")[0] || "Founder";
+  const preparedPost = await prepareDailyCallPostContextWorkflow({
+    workspaceId: input.workspaceId,
+    nowUtc,
+  });
 
   updateVoiceAndTeamState(input.workspaceId, (draft) => {
     draft.recordings.unshift({
@@ -686,7 +887,7 @@ export async function startLiveTestCallWorkflow(input: {
       audioR2Key: null,
       transcript: "",
       angles: [],
-      linkedPostId: null,
+      linkedPostId: preparedPost.postId,
       previewCancelUrl: null,
       createdAtIso: nowUtc.toISOString(),
     });
@@ -702,14 +903,15 @@ export async function startLiveTestCallWorkflow(input: {
         workspaceId: input.workspaceId,
         founderName: core.brain.displayName,
         mode: "daily_phone_call",
-        contextSummary: `2-minute founder LinkedIn test interview for ${core.brain.displayName}`,
+        contextSummary: `Daily LinkedIn check-in for ${core.brain.displayName} about: ${preparedPost.topic}`,
+        preparedPost,
       },
       `test-call:${input.workspaceId}:${sessionId}`
     );
 
     updateVoiceAndTeamState(input.workspaceId, (draft) => {
       draft.callSchedule.callAttemptsToday += 1;
-      draft.callSchedule.lastCallBanner = `Connected to ${formattedPhone} via LiveKit SIP (call ${res.livekitCallId.slice(0, 14)}) — speak with your AI Ghostwriter to draft today's post.`;
+      draft.callSchedule.lastCallBanner = `Connected to ${formattedPhone} via LiveKit SIP (call ${res.livekitCallId.slice(0, 14)}) — checking in about today's post.`;
       draft.callSchedule.updatedAtIso = new Date().toISOString();
     });
 
@@ -1103,6 +1305,7 @@ export async function completeDailyCallAndAutopostWorkflow(input: {
   durationSec?: number;
   recipientEmail?: string;
   nowUtc?: Date;
+  callOutcome?: DailyCallOutcome;
 }): Promise<{
   post: WorkspacePostRecord;
   recording: VoiceRecordingSessionRecord;
@@ -1162,55 +1365,12 @@ export async function completeDailyCallAndAutopostWorkflow(input: {
     actor: "system:voice_agent",
   });
 
-  const hasCustomTranscript = Boolean(input.transcriptText?.trim());
-  const rawTranscript =
-    input.transcriptText?.trim() ||
-    "A prospect asked today why our onboarding feels so fast.\n\nThe honest answer: we deleted 6 pointless setup questions and let people talk for 2 minutes instead.\n\nMost friction in B2B software is not technical. It is asking users to fill forms they never wanted to type.";
-  const durationSec = input.durationSec ?? 96;
-
-  const cleanedForSummary = rawTranscript
-    .replace(/\b(um+|uh+|erm+|you know,)\b/gi, "")
-    .replace(/[ \t]{2,}/g, " ")
-    .trim();
-  const sentences = cleanedForSummary
-    .split(/\n+|\.\s+/)
-    .map((s) => s.trim().replace(/\.$/, ""))
-    .filter((s) => s.length > 4);
-
-  const derivedTopic = hasCustomTranscript
-    ? (sentences[0]?.slice(0, 96) ?? "2-minute founder phone interview")
-    : "Why deleting 6 setup questions made onboarding feel 3x faster";
-  const derivedProof = hasCustomTranscript
-    ? (sentences[1] ??
-      sentences[sentences.length - 1] ??
-      "Captured via 2-min Daily AI Phone Call")
-    : (rawTranscript.split("\n")[0] ??
-      "Replaced forms with a 2-minute spoken capture");
-  const derivedTitle = hasCustomTranscript
-    ? `Daily AI Call · ${derivedTopic.slice(0, 44)}`
-    : "Daily AI Call · Onboarding friction";
-
   const activeStyle =
     core.styles.find((s) => s.id === core.activeStyleId) ?? core.styles[0];
-  const assembled = await assembleSixLayerCaption({
-    gateway: providers.llmGateway,
-    workspaceId: input.workspaceId,
-    postType: "story",
-    topic: derivedTopic,
-    proof: derivedProof,
-    authorDisplayName: core.brain.displayName,
-    authorBio: core.brain.bio,
-    activeGoals: core.brain.activeGoals,
-    voiceStyleName: activeStyle?.name ?? "My own voice",
-    voiceHooks: activeStyle?.hooks ?? [],
-    voiceRhythm: activeStyle?.rhythm ?? [],
-    brandBlend: core.brand.companyBrandEnabled,
-    brandName: core.brand.brandName,
-    brandOneLiner: core.brand.categoryOneLiner,
-    brandWebsiteUrl: core.brand.websiteUrl,
-    brandFirstCommentCta: core.brand.firstCommentCtas,
-    bannedPhrases: core.brain.bannedPhrases,
-  });
+  const durationSec = input.durationSec ?? 96;
+  const rawStoredTranscript =
+    input.transcriptText?.trim() ||
+    "A prospect asked today why our onboarding feels so fast.\n\nThe honest answer: we deleted 6 pointless setup questions and let people talk for 2 minutes instead.\n\nMost friction in B2B software is not technical. It is asking users to fill forms they never wanted to type.";
 
   const localInfo = getLocalDateAndWeekdayInZone(nowUtc, core.timezone);
   const candidatePubIso = buildScheduledUtcIso(
@@ -1227,62 +1387,423 @@ export async function completeDailyCallAndAutopostWorkflow(input: {
   const scheduledForIso = new Date(scheduledForMs).toISOString();
   const pub12 = format24hTo12hLabel(sched.localPublishTime);
   const pubHour = Number.parseInt(sched.localPublishTime.split(":")[0] ?? "9", 10);
+  const scheduledStatusLabel =
+    sched.publishMode === "email_preview_15m"
+      ? `15m Preview Window · ${pub12}`
+      : `Auto-Scheduled · ${pub12}`;
 
-  const postId = randomUUID();
-  const initialPost: WorkspacePostRecord = {
-    id: postId,
-    workspaceId: input.workspaceId,
-    status: "scheduled",
-    statusLabel:
-      sched.publishMode === "email_preview_15m"
-        ? `15m Preview Window · ${pub12}`
-        : `Auto-Scheduled · ${pub12}`,
-    sourceKind: "daily_call",
-    postType: "story",
-    topic: derivedTopic,
-    proof: "Captured via 2-min Daily AI Phone Call",
-    voiceStyleId: activeStyle?.id ?? "own",
-    voiceName: activeStyle?.name ?? "My own voice",
-    brandBlendUsed: core.brand.companyBrandEnabled,
-    bodyText: assembled.draft.fullBodyText,
-    firstCommentText: assembled.draft.suggestedFirstComment ?? "",
-    autoFirstComment: Boolean(assembled.draft.suggestedFirstComment),
-    scheduledForIso,
-    calendarDateIso: localInfo.dateIso,
-    calendarTimeLabel: pub12,
-    calendarHour: pubHour,
-    visualFormat: sched.autoVisual ? "single" : "none",
-    visualStatus: sched.autoVisual ? "queued" : "none",
-    visualSpec: null,
-    visualConceptLabel: sched.autoVisual
-      ? "Generating autonomous 4:5 plate…"
-      : "Text-only post",
-    customArtDirection: "",
-    uploadedMediaDataUrl: null,
-    finalAssetR2Key: null,
-    qcScore: null,
-    version: 1,
-    createdAtIso: nowUtc.toISOString(),
-    updatedAtIso: nowUtc.toISOString(),
-  };
-
-  prependWorkspacePost(input.workspaceId, initialPost);
-
-  let finalPost = initialPost;
-  if (sched.autoVisual) {
-    const withVisual = await runVisualGenerateWorkflow({
+  const assembleCaptionForTopic = (params: {
+    postType: "story" | "contrarian" | "howto" | "win" | "bts";
+    topic: string;
+    proof: string;
+  }) =>
+    assembleSixLayerCaption({
+      gateway: providers.llmGateway,
       workspaceId: input.workspaceId,
-      postId,
-      requestedFormat: "auto",
+      postType: params.postType,
+      topic: params.topic,
+      proof: params.proof,
+      authorDisplayName: core.brain.displayName,
+      authorBio: core.brain.bio,
+      activeGoals: core.brain.activeGoals,
+      voiceStyleName: activeStyle?.name ?? "My own voice",
+      voiceHooks: activeStyle?.hooks ?? [],
+      voiceRhythm: activeStyle?.rhythm ?? [],
+      brandBlend: core.brand.companyBrandEnabled,
+      brandName: core.brand.brandName,
+      brandOneLiner: core.brand.categoryOneLiner,
+      brandWebsiteUrl: core.brand.websiteUrl,
+      brandFirstCommentCta: core.brand.firstCommentCtas,
+      bannedPhrases: core.brain.bannedPhrases,
     });
-    if (withVisual) {
-      finalPost = withVisual;
+
+  // Step 1: Persist any captured customer problems into My Brain and draft "later" posts
+  const customerProblems = input.callOutcome?.customerProblems ?? [];
+  const savedForLaterAngles: VoiceAngleDraft[] = [];
+
+  if (customerProblems.length > 0) {
+    updateWorkspaceCoreState(input.workspaceId, (draft) => {
+      for (const prob of customerProblems) {
+        const cleanTitle = prob.problemSummary.trim().slice(0, 140);
+        if (!cleanTitle) continue;
+        const alreadyExists = draft.brain.stories.some(
+          (s) => s.title.trim().toLowerCase() === cleanTitle.toLowerCase()
+        );
+        if (!alreadyExists) {
+          draft.brain.stories.unshift({
+            id: randomUUID(),
+            category: "Call Story",
+            title: cleanTitle,
+            detail:
+              prob.customerContext?.trim() ||
+              "Captured on Daily AI Phone Call",
+            lesson: "Customer pain point captured for LinkedIn content",
+          });
+        }
+      }
+    });
+
+    for (const prob of customerProblems) {
+      if (prob.postTiming === "today") continue;
+      const probTopic = prob.problemSummary.trim().slice(0, 180);
+      const probProof =
+        prob.customerContext?.trim() ||
+        "Customer problem captured on Daily AI Phone Call";
+      const probAssembled = await assembleCaptionForTopic({
+        postType: "story",
+        topic: probTopic,
+        proof: probProof,
+      });
+      const laterPostId = randomUUID();
+      const laterPost: WorkspacePostRecord = {
+        id: laterPostId,
+        workspaceId: input.workspaceId,
+        status: "planned",
+        statusLabel: "Planned · Customer problem (saved for later)",
+        sourceKind: "daily_call",
+        postType: "story",
+        topic: probTopic,
+        proof: probProof,
+        voiceStyleId: activeStyle?.id ?? "own",
+        voiceName: activeStyle?.name ?? "My own voice",
+        brandBlendUsed: core.brand.companyBrandEnabled,
+        bodyText: probAssembled.draft.fullBodyText,
+        firstCommentText: probAssembled.draft.suggestedFirstComment ?? "",
+        autoFirstComment: Boolean(probAssembled.draft.suggestedFirstComment),
+        scheduledForIso: null,
+        visualFormat: "none",
+        visualStatus: "none",
+        visualSpec: null,
+        visualConceptLabel: "Text-only post",
+        customArtDirection: "",
+        uploadedMediaDataUrl: null,
+        finalAssetR2Key: null,
+        qcScore: null,
+        version: 1,
+        createdAtIso: nowUtc.toISOString(),
+        updatedAtIso: nowUtc.toISOString(),
+      };
+      prependWorkspacePost(input.workspaceId, laterPost);
+      savedForLaterAngles.push({
+        id: randomUUID(),
+        label: "SAVED FOR LATER · CUSTOMER PROBLEM",
+        postType: "story",
+        hook: probAssembled.draft.hook,
+        body: laterPost.bodyText,
+        suggestedVisualFormat: "single",
+      });
     }
   }
 
-  let previewCancelUrl: string | null = null;
-  let finalCallStatus: DailyCallStatus;
+  // Step 2: Resolve today's post (customer problem for today, prepared post + additions, prepared post as-is, or transcript fallback)
+  const preparedPostId =
+    input.callOutcome?.preparedPostId ?? existingRec?.linkedPostId ?? null;
+  const preparedPost = preparedPostId
+    ? getOrCreateWorkspacePosts(input.workspaceId).find(
+        (p) => p.id === preparedPostId
+      )
+    : undefined;
+  const todayProblem = customerProblems.find((p) => p.postTiming === "today");
+  const additionNotes = (input.callOutcome?.additionNotes ?? [])
+    .map((n) => n.trim())
+    .filter(Boolean);
 
+  let finalPost: WorkspacePostRecord;
+  let primaryHook = "";
+  let bannerSummaryKind:
+    | "today_problem"
+    | "prepared_updated"
+    | "prepared_kept"
+    | "transcript_draft";
+
+  if (todayProblem) {
+    bannerSummaryKind = "today_problem";
+    const problemTopic = todayProblem.problemSummary.trim().slice(0, 140);
+    const problemProof =
+      [todayProblem.customerContext?.trim(), ...additionNotes]
+        .filter(Boolean)
+        .join(" — ") ||
+      "Captured from a real customer problem on today's call";
+    const assembled = await assembleCaptionForTopic({
+      postType: "story",
+      topic: problemTopic,
+      proof: problemProof,
+    });
+    primaryHook = assembled.draft.hook;
+
+    const postId = randomUUID();
+    const initialPost: WorkspacePostRecord = {
+      id: postId,
+      workspaceId: input.workspaceId,
+      status: "scheduled",
+      statusLabel: scheduledStatusLabel,
+      sourceKind: "daily_call",
+      postType: "story",
+      topic: problemTopic,
+      proof: problemProof,
+      voiceStyleId: activeStyle?.id ?? "own",
+      voiceName: activeStyle?.name ?? "My own voice",
+      brandBlendUsed: core.brand.companyBrandEnabled,
+      bodyText: assembled.draft.fullBodyText,
+      firstCommentText: assembled.draft.suggestedFirstComment ?? "",
+      autoFirstComment: Boolean(assembled.draft.suggestedFirstComment),
+      scheduledForIso,
+      calendarDateIso: localInfo.dateIso,
+      calendarTimeLabel: pub12,
+      calendarHour: pubHour,
+      visualFormat: sched.autoVisual ? "single" : "none",
+      visualStatus: sched.autoVisual ? "queued" : "none",
+      visualSpec: null,
+      visualConceptLabel: sched.autoVisual
+        ? "Generating autonomous 4:5 plate…"
+        : "Text-only post",
+      customArtDirection: "",
+      uploadedMediaDataUrl: null,
+      finalAssetR2Key: null,
+      qcScore: null,
+      version: 1,
+      createdAtIso: nowUtc.toISOString(),
+      updatedAtIso: nowUtc.toISOString(),
+    };
+    prependWorkspacePost(input.workspaceId, initialPost);
+
+    finalPost = initialPost;
+    if (sched.autoVisual) {
+      const withVisual = await runVisualGenerateWorkflow({
+        workspaceId: input.workspaceId,
+        postId,
+        requestedFormat: "auto",
+      });
+      if (withVisual) {
+        finalPost = withVisual;
+      }
+    }
+
+    // Move previously prepared scheduled post for today to Planned so we don't double-publish today
+    if (
+      preparedPost &&
+      preparedPost.status === "scheduled" &&
+      preparedPost.calendarDateIso === localInfo.dateIso
+    ) {
+      updateWorkspacePostById(input.workspaceId, preparedPost.id, (draft) => {
+        draft.status = "planned";
+        draft.statusLabel =
+          "Planned · Bumped to later for today's customer problem";
+        draft.scheduledForIso = null;
+        draft.calendarDateIso = null;
+        draft.version += 1;
+      });
+    }
+  } else if (preparedPost && additionNotes.length > 0) {
+    bannerSummaryKind = "prepared_updated";
+    const additionSummary = additionNotes.join(" ");
+    const assembled = await assembleCaptionForTopic({
+      postType: preparedPost.postType,
+      topic: preparedPost.topic,
+      proof: additionSummary,
+    });
+    primaryHook = assembled.draft.hook;
+
+    const updated = updateWorkspacePostById(
+      input.workspaceId,
+      preparedPost.id,
+      (draft) => {
+        draft.status = "scheduled";
+        draft.statusLabel = scheduledStatusLabel;
+        draft.proof = additionSummary.slice(0, 220);
+        draft.bodyText = assembled.draft.fullBodyText;
+        draft.firstCommentText = assembled.draft.suggestedFirstComment ?? "";
+        draft.autoFirstComment = Boolean(assembled.draft.suggestedFirstComment);
+        draft.scheduledForIso = scheduledForIso;
+        draft.calendarDateIso = localInfo.dateIso;
+        draft.calendarTimeLabel = pub12;
+        draft.calendarHour = pubHour;
+        draft.visualFormat = sched.autoVisual
+          ? preparedPost.visualFormat === "none"
+            ? "single"
+            : preparedPost.visualFormat
+          : preparedPost.visualFormat;
+        draft.visualStatus = sched.autoVisual
+          ? "queued"
+          : preparedPost.visualStatus;
+        draft.version += 1;
+      }
+    );
+
+    finalPost = updated ?? preparedPost;
+    if (sched.autoVisual) {
+      const withVisual = await runVisualGenerateWorkflow({
+        workspaceId: input.workspaceId,
+        postId: finalPost.id,
+        requestedFormat: "auto",
+      });
+      if (withVisual) {
+        finalPost = withVisual;
+      }
+    }
+  } else if (preparedPost) {
+    bannerSummaryKind = "prepared_kept";
+    primaryHook =
+      preparedPost.bodyText.split(/\n\s*\n/)[0]?.slice(0, 180) ??
+      preparedPost.topic;
+
+    const updated = updateWorkspacePostById(
+      input.workspaceId,
+      preparedPost.id,
+      (draft) => {
+        draft.status = "scheduled";
+        draft.statusLabel = scheduledStatusLabel;
+        draft.scheduledForIso = scheduledForIso;
+        draft.calendarDateIso = localInfo.dateIso;
+        draft.calendarTimeLabel = pub12;
+        draft.calendarHour = pubHour;
+        if (sched.autoVisual && draft.visualFormat === "none") {
+          draft.visualFormat = "single";
+          draft.visualStatus = "queued";
+          draft.visualConceptLabel = "Generating autonomous 4:5 plate…";
+        }
+        draft.version += 1;
+      }
+    );
+
+    finalPost = updated ?? preparedPost;
+    if (
+      sched.autoVisual &&
+      (preparedPost.visualFormat === "none" ||
+        preparedPost.visualStatus === "none")
+    ) {
+      const withVisual = await runVisualGenerateWorkflow({
+        workspaceId: input.workspaceId,
+        postId: finalPost.id,
+        requestedFormat: "auto",
+      });
+      if (withVisual) {
+        finalPost = withVisual;
+      }
+    }
+  } else {
+    bannerSummaryKind = "transcript_draft";
+    const candidateTranscript =
+      input.callOutcome?.userTranscriptText?.trim() ||
+      input.transcriptText?.trim() ||
+      "";
+    const useGroundedFallback =
+      Boolean(input.callOutcome) &&
+      (!candidateTranscript ||
+        looksLikeOnlyClarifyingQuestions(candidateTranscript));
+
+    let derivedTopic: string;
+    let derivedProof: string;
+
+    if (useGroundedFallback) {
+      const fallbackIdea =
+        core.suggestedIdeas?.items[0] ??
+        buildGroundedFallbackIdeas({
+          core,
+          voiceName: activeStyle?.name ?? "My own voice",
+          brandBlend: core.brand.companyBrandEnabled,
+        })[0];
+      derivedTopic =
+        fallbackIdea?.topic ??
+        "Why deleting 6 setup questions made onboarding feel 3x faster";
+      derivedProof =
+        fallbackIdea?.proof ||
+        core.brand.categoryOneLiner ||
+        "Captured via Daily AI Phone Call";
+    } else {
+      const hasCustomTranscript = Boolean(candidateTranscript);
+      const effectiveRaw =
+        candidateTranscript || rawStoredTranscript;
+      const cleanedForSummary = effectiveRaw
+        .replace(/\b(um+|uh+|erm+|you know,)\b/gi, "")
+        .replace(/[ \t]{2,}/g, " ")
+        .trim();
+      const sentences = cleanedForSummary
+        .split(/\n+|\.\s+/)
+        .map((s) => s.trim().replace(/\.$/, ""))
+        .filter((s) => s.length > 4);
+
+      derivedTopic = hasCustomTranscript
+        ? (sentences[0]?.slice(0, 96) ?? "2-minute founder phone interview")
+        : "Why deleting 6 setup questions made onboarding feel 3x faster";
+      derivedProof = hasCustomTranscript
+        ? (sentences[1] ??
+          sentences[sentences.length - 1] ??
+          "Captured via 2-min Daily AI Phone Call")
+        : (effectiveRaw.split("\n")[0] ??
+          "Replaced forms with a 2-minute spoken capture");
+    }
+
+    const assembled = await assembleCaptionForTopic({
+      postType: "story",
+      topic: derivedTopic,
+      proof: derivedProof,
+    });
+    primaryHook = assembled.draft.hook;
+
+    const postId = randomUUID();
+    const initialPost: WorkspacePostRecord = {
+      id: postId,
+      workspaceId: input.workspaceId,
+      status: "scheduled",
+      statusLabel: scheduledStatusLabel,
+      sourceKind: "daily_call",
+      postType: "story",
+      topic: derivedTopic,
+      proof: "Captured via 2-min Daily AI Phone Call",
+      voiceStyleId: activeStyle?.id ?? "own",
+      voiceName: activeStyle?.name ?? "My own voice",
+      brandBlendUsed: core.brand.companyBrandEnabled,
+      bodyText: assembled.draft.fullBodyText,
+      firstCommentText: assembled.draft.suggestedFirstComment ?? "",
+      autoFirstComment: Boolean(assembled.draft.suggestedFirstComment),
+      scheduledForIso,
+      calendarDateIso: localInfo.dateIso,
+      calendarTimeLabel: pub12,
+      calendarHour: pubHour,
+      visualFormat: sched.autoVisual ? "single" : "none",
+      visualStatus: sched.autoVisual ? "queued" : "none",
+      visualSpec: null,
+      visualConceptLabel: sched.autoVisual
+        ? "Generating autonomous 4:5 plate…"
+        : "Text-only post",
+      customArtDirection: "",
+      uploadedMediaDataUrl: null,
+      finalAssetR2Key: null,
+      qcScore: null,
+      version: 1,
+      createdAtIso: nowUtc.toISOString(),
+      updatedAtIso: nowUtc.toISOString(),
+    };
+
+    prependWorkspacePost(input.workspaceId, initialPost);
+
+    finalPost = initialPost;
+    if (sched.autoVisual) {
+      const withVisual = await runVisualGenerateWorkflow({
+        workspaceId: input.workspaceId,
+        postId,
+        requestedFormat: "auto",
+      });
+      if (withVisual) {
+        finalPost = withVisual;
+      }
+    }
+  }
+
+  const postId = finalPost.id;
+  const minted = registerPublicMagicLink({
+    workspaceId: input.workspaceId,
+    kind: "call_preview_cancel",
+    targetId: postId,
+    recipientName: core.brain.displayName,
+    senderName: "BrandToPost AI Assistant",
+    ttlHours: 24,
+  });
+  const baseAppUrl = env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
+  const previewCancelUrl = `${baseAppUrl}/p/${minted.rawToken}`;
+
+  let finalCallStatus: DailyCallStatus;
   if (sched.publishMode === "email_preview_15m") {
     finalCallStatus = transitionDailyCallStatus({
       sessionId,
@@ -1292,25 +1813,6 @@ export async function completeDailyCallAndAutopostWorkflow(input: {
       attemptNum: 1,
       actor: "system:voice_agent",
     }).nextStatus;
-
-    const minted = registerPublicMagicLink({
-      workspaceId: input.workspaceId,
-      kind: "call_preview_cancel",
-      targetId: postId,
-      recipientName: core.brain.displayName,
-      senderName: "BrandToPost AI Ghostwriter",
-      ttlHours: 24,
-    });
-    previewCancelUrl = `${env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "")}/p/${minted.rawToken}`;
-
-    await providers.email.sendTransactionalEmail(
-      {
-        to: input.recipientEmail ?? "arjun@brandtopost.com",
-        subject: `15-Min Preview: Your LinkedIn post for ${pub12}`,
-        htmlBody: `<p>Your morning AI phone interview is ready to publish at <strong>${pub12}</strong>.</p><pre>${finalPost.bodyText}</pre><p><a href="${previewCancelUrl}">Preview, edit, or cancel within 15 minutes</a></p>`,
-      },
-      `email:call_preview:${postId}`
-    );
   } else {
     finalCallStatus = transitionDailyCallStatus({
       sessionId,
@@ -1320,6 +1822,45 @@ export async function completeDailyCallAndAutopostWorkflow(input: {
       attemptNum: 1,
       actor: "system:voice_agent",
     }).nextStatus;
+  }
+
+  const shouldSendLinkEmail =
+    sched.publishMode === "email_preview_15m" ||
+    Boolean(input.callOutcome?.sendPostLinkAfterCall);
+  const targetEmail =
+    input.recipientEmail ||
+    getWorkspaceOwnerEmail(input.workspaceId) ||
+    (providers.mode === "fake" ? "arjun@brandtopost.com" : null);
+
+  let emailedPostLink = false;
+  if (shouldSendLinkEmail && targetEmail) {
+    const emailSubject =
+      sched.publishMode === "email_preview_15m"
+        ? `15-Min Preview: Your LinkedIn post for ${pub12}`
+        : `Your LinkedIn post link for ${pub12}`;
+    const workspacePostsUrl = `${baseAppUrl}/posts`;
+    const escapedBody = finalPost.bodyText
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+    const emailHtml = `<p>Here's your LinkedIn post lined up for <strong>${pub12}</strong>.</p><pre style="white-space:pre-wrap;font-family:inherit;background:#f7f6f2;padding:12px;border-radius:8px;">${escapedBody}</pre><p><a href="${previewCancelUrl}">Preview, edit, or cancel this post</a> · <a href="${workspacePostsUrl}">Open in BrandToPost</a></p>`;
+
+    try {
+      await providers.email.sendTransactionalEmail(
+        {
+          to: targetEmail,
+          subject: emailSubject,
+          htmlBody: emailHtml,
+        },
+        `email:call_preview:${postId}`
+      );
+      emailedPostLink = true;
+    } catch (err) {
+      logger.warn(
+        { err, workspaceId: input.workspaceId, postId },
+        "Failed to send post-call preview link email"
+      );
+    }
   }
 
   const publishIdempotencyKey = `publish:${postId}:v${finalPost.version}`;
@@ -1340,12 +1881,13 @@ export async function completeDailyCallAndAutopostWorkflow(input: {
 
   recomputeWorkspaceScheduledCount(input.workspaceId);
 
+  const derivedTitle = `Daily AI Call · ${finalPost.topic.slice(0, 44)}`;
   const recordingRecord: VoiceRecordingSessionRecord = {
     id: sessionId,
     workspaceId: input.workspaceId,
     mode: "daily_phone_call",
     title: derivedTitle,
-    speaker: `${core.brain.displayName.split(" ")[0] ?? "Arjun"} (Phone)`,
+    speaker: `${core.brain.displayName.split(" ")[0] ?? "Founder"} (Phone)`,
     source: `AI Phone Call · Auto-post ${pub12}`,
     prompts: [...(VOICE_INTERVIEW_PROMPTS[0]?.questions ?? [])],
     durationSec,
@@ -1354,19 +1896,20 @@ export async function completeDailyCallAndAutopostWorkflow(input: {
     dailyCallStatus: finalCallStatus,
     callAttemptNum: existingRec?.callAttemptNum ?? 1,
     audioR2Key: null,
-    transcript: rawTranscript,
+    transcript: rawStoredTranscript,
     angles: [
       {
         id: randomUUID(),
         label: "AUTO-SCHEDULED POST",
-        postType: "story",
-        hook: assembled.draft.hook,
+        postType: finalPost.postType,
+        hook: primaryHook || finalPost.topic,
         body: finalPost.bodyText,
         suggestedVisualFormat:
           finalPost.visualFormat === "custom_upload"
             ? "single"
             : finalPost.visualFormat,
       },
+      ...savedForLaterAngles,
     ],
     linkedPostId: postId,
     previewCancelUrl,
@@ -1381,15 +1924,34 @@ export async function completeDailyCallAndAutopostWorkflow(input: {
     nowUtc,
   });
 
+  const laterProblemCount = customerProblems.filter(
+    (p) => p.postTiming !== "today"
+  ).length;
+  const laterSuffix =
+    laterProblemCount > 0
+      ? ` Saved ${laterProblemCount} customer problem ${laterProblemCount === 1 ? "post" : "posts"} for later.`
+      : "";
+  const linkSuffix = emailedPostLink
+    ? " Sent post link by email."
+    : "";
+
+  const baseBanner =
+    bannerSummaryKind === "today_problem"
+      ? `Done — drafted today's post from your customer problem for ${pub12}.`
+      : bannerSummaryKind === "prepared_updated"
+        ? `Done — updated today's prepared post with your notes for ${pub12}.`
+        : bannerSummaryKind === "prepared_kept"
+          ? `Done — kept today's prepared post scheduled for ${pub12}.`
+          : sched.publishMode === "email_preview_15m"
+            ? `Done — post drafted & 15m preview email sent (publishes ${pub12} unless cancelled).`
+            : `Done — call transcribed and post auto-scheduled to LinkedIn for ${pub12} (added to Posts & Calendar).`;
+
   updateVoiceAndTeamState(input.workspaceId, (draft) => {
     draft.callSchedule.callMinutesUsedThisMonth += Math.max(
       1,
       Math.ceil(durationSec / 60)
     );
-    draft.callSchedule.lastCallBanner =
-      sched.publishMode === "email_preview_15m"
-        ? `Done — post drafted & 15m preview email sent (publishes ${pub12} unless cancelled).`
-        : `Done — call transcribed and post auto-scheduled to LinkedIn for ${pub12} (added to Posts & Calendar).`;
+    draft.callSchedule.lastCallBanner = `${baseBanner}${laterSuffix}${linkSuffix}`;
     const idx = draft.recordings.findIndex((r) => r.id === sessionId);
     if (idx >= 0) {
       draft.recordings[idx] = recordingRecord;
@@ -1934,6 +2496,7 @@ export async function reconcileLiveKitWebhookEvent(
         sessionId: payload.sessionId,
         transcriptText: payload.transcriptText,
         durationSec: payload.durationSec,
+        callOutcome: payload.callOutcome,
       });
       break;
     case "room.transcript_ready":
