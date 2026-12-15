@@ -116,9 +116,17 @@ export interface LiveKitSipConfigStatus {
     | "CREDENTIALS_MISSING"
     | "TRUNK_MISSING"
     | "TRUNK_PLACEHOLDER"
-    | "TRUNK_INVALID_FORMAT";
+    | "TRUNK_INVALID_FORMAT"
+    | "TRUNK_NOT_FOUND"
+    | "TRUNK_AUTH_MISSING"
+    | "TRUNK_NUMBERS_MISSING"
+    | "TRUNK_CHECK_FAILED";
   message?: string;
   agentNameConfigured: boolean;
+  trunkName?: string;
+  trunkAddress?: string;
+  callerIdNumbers?: string[];
+  authConfigured?: boolean;
 }
 
 export function getLiveKitSipConfigStatus(): LiveKitSipConfigStatus {
@@ -173,6 +181,134 @@ export function getLiveKitSipConfigStatus(): LiveKitSipConfigStatus {
     configured: true,
     agentNameConfigured,
   };
+}
+
+interface LiveKitOutboundTrunkItem {
+  sip_trunk_id?: string;
+  name?: string;
+  address?: string;
+  numbers?: string[];
+  auth_username?: string;
+  auth_password?: string;
+}
+
+export async function inspectLiveKitSipTrunkHealth(): Promise<LiveKitSipConfigStatus> {
+  const base = getLiveKitSipConfigStatus();
+  if (!base.configured) {
+    return base;
+  }
+
+  const env = getEnv();
+  const wsUrl = (env.LIVEKIT_URL ?? "").trim();
+  const apiKey = (env.LIVEKIT_API_KEY ?? "").trim();
+  const apiSecret = (env.LIVEKIT_API_SECRET ?? "").trim();
+  const trunkId = (env.LIVEKIT_US_SIP_TRUNK_ID ?? "").trim();
+  const host = toHttpLiveKitHost(wsUrl);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+
+  try {
+    const jwt = signLiveKitServerToken({
+      apiKey,
+      apiSecret,
+      identity: "btp_sip_inspector",
+      ttlSec: 60,
+      sip: { admin: true },
+    });
+
+    const res = await fetch(`${host}/twirp/livekit.SIP/ListSIPOutboundTrunk`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${jwt}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ trunk_ids: [trunkId] }),
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        return {
+          configured: false,
+          issueCode: "CREDENTIALS_MISSING",
+          message:
+            "LiveKit API credentials were rejected while checking SIP trunk health.",
+          agentNameConfigured: base.agentNameConfigured,
+        };
+      }
+      return {
+        ...base,
+        issueCode: "TRUNK_CHECK_FAILED",
+      };
+    }
+
+    const json = (await res.json()) as {
+      items?: LiveKitOutboundTrunkItem[];
+    };
+    const items = Array.isArray(json.items) ? json.items : [];
+    const item = items.find((t) => t.sip_trunk_id === trunkId) ?? items[0];
+
+    if (!item) {
+      return {
+        configured: false,
+        issueCode: "TRUNK_NOT_FOUND",
+        message: `LiveKit outbound SIP trunk ${trunkId} was not found on your LiveKit Cloud project. Verify LIVEKIT_US_SIP_TRUNK_ID.`,
+        agentNameConfigured: base.agentNameConfigured,
+      };
+    }
+
+    const trunkName = item.name?.trim() || undefined;
+    const trunkAddress = item.address?.trim() || undefined;
+    const numbers = Array.isArray(item.numbers)
+      ? item.numbers.map((n) => n.trim()).filter(Boolean)
+      : [];
+    const hasAuthUsername = Boolean(item.auth_username?.trim());
+    const hasAuthPassword = Boolean(item.auth_password?.trim());
+    const authConfigured = hasAuthUsername && hasAuthPassword;
+
+    if (numbers.length === 0) {
+      return {
+        configured: false,
+        issueCode: "TRUNK_NUMBERS_MISSING",
+        trunkName,
+        trunkAddress,
+        callerIdNumbers: [],
+        authConfigured,
+        message: `Outbound SIP trunk ${trunkId} (${trunkName || "unnamed"}) has no US (+1) caller ID phone number in its numbers list.`,
+        agentNameConfigured: base.agentNameConfigured,
+      };
+    }
+
+    if (!authConfigured) {
+      return {
+        configured: false,
+        issueCode: "TRUNK_AUTH_MISSING",
+        trunkName,
+        trunkAddress,
+        callerIdNumbers: numbers,
+        authConfigured: false,
+        message: `Outbound SIP trunk ${trunkId} (${trunkName || "SIP trunk"} -> ${trunkAddress || "carrier"}) has no SIP auth_username / auth_password configured. LiveKit Cloud uses dynamic outbound IPs, so Plivo Zentrunk and most carriers reject unauthenticated calls (SIP 403/407). Add your carrier SIP Credential List username and password to this trunk in LiveKit Cloud or run pnpm --filter @brandtopost/voice-agent sip:configure.`,
+        agentNameConfigured: base.agentNameConfigured,
+      };
+    }
+
+    return {
+      configured: true,
+      trunkName,
+      trunkAddress,
+      callerIdNumbers: numbers,
+      authConfigured: true,
+      agentNameConfigured: base.agentNameConfigured,
+    };
+  } catch {
+    return {
+      ...base,
+      issueCode: "TRUNK_CHECK_FAILED",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function parseLiveKitTwirpError(status: number, rawBody: string): ProviderError {
@@ -249,6 +385,58 @@ function parseLiveKitTwirpError(status: number, rawBody: string): ProviderError 
       message: `LiveKit SIP rate limit exceeded: ${combinedDetail}`,
       retryable: true,
       retryAfterMs: 2000,
+    });
+  }
+
+  const sipCodeNum =
+    sipStatusCode !== undefined ? Number(sipStatusCode) : Number.NaN;
+
+  if (sipCodeNum === 403 || sipCodeNum === 407) {
+    return new ProviderError({
+      category: "USER_ACTION_REQUIRED",
+      code: "LIVEKIT_SIP_CARRIER_AUTH_FAILED",
+      message: `SIP carrier rejected call authentication (${combinedDetail}). Verify Plivo Zentrunk Credential List (auth_username / auth_password) on your LiveKit outbound SIP trunk and check US Geo-Permissions & Caller ID.`,
+      retryable: false,
+    });
+  }
+
+  if (sipCodeNum === 486 || sipCodeNum === 600) {
+    return new ProviderError({
+      category: "USER_ACTION_REQUIRED",
+      code: "LIVEKIT_SIP_BUSY",
+      message: `Recipient line is busy (${combinedDetail}). Try again in a moment.`,
+      retryable: false,
+    });
+  }
+
+  if (sipCodeNum === 603) {
+    return new ProviderError({
+      category: "USER_ACTION_REQUIRED",
+      code: "LIVEKIT_SIP_DECLINED",
+      message: `Call was declined on the recipient's phone (${combinedDetail}).`,
+      retryable: false,
+    });
+  }
+
+  if (
+    sipCodeNum === 480 ||
+    sipCodeNum === 408 ||
+    twirpCode === "deadline_exceeded"
+  ) {
+    return new ProviderError({
+      category: "USER_ACTION_REQUIRED",
+      code: "LIVEKIT_SIP_NO_ANSWER",
+      message: `Call rang or timed out without being answered (${combinedDetail}). Make sure the recipient can pick up.`,
+      retryable: false,
+    });
+  }
+
+  if (sipCodeNum === 484) {
+    return new ProviderError({
+      category: "USER_ACTION_REQUIRED",
+      code: "LIVEKIT_SIP_INVALID_NUMBER",
+      message: `SIP carrier rejected the destination phone format (${combinedDetail}).`,
+      retryable: false,
     });
   }
 
@@ -479,8 +667,12 @@ export class LiveKitVoiceAgentAdapter implements VoiceAgentPort {
               participant_identity: `phone_${input.callAttemptId.slice(0, 8)}`,
               participant_name: "Founder US Phone",
               participant_metadata: roomMetadata,
+              wait_until_answered: true,
+              ringing_timeout: "30s",
+              max_call_duration:
+                input.mode === "phone_verification" ? "60s" : "180s",
               play_dialtone: false,
-              krisp_enabled: true,
+              krisp_enabled: false,
             }),
             signal,
           }
@@ -508,8 +700,8 @@ export class LiveKitVoiceAgentAdapter implements VoiceAgentPort {
       },
       {
         operationName: "livekit_dispatch_us_sip_call",
-        timeoutMs: 15_000,
-        maxRetries: 1,
+        timeoutMs: 45_000,
+        maxRetries: 0,
       }
     );
   }

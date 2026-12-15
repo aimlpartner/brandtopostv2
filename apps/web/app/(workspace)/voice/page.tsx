@@ -3,7 +3,7 @@ import {
   getOrCreateVoiceAndTeamState,
   getOrCreateWorkspaceCoreState,
 } from "@brandtopost/db";
-import { getLiveKitSipConfigStatus } from "@brandtopost/providers";
+import { inspectLiveKitSipTrunkHealth } from "@brandtopost/providers";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentSessionUser } from "@/lib/session";
@@ -23,7 +23,7 @@ async function VoiceWorkspaceContent() {
   const voiceTeam = getOrCreateVoiceAndTeamState(user.workspaceId);
   const isLiveMode = getEnv().PROVIDERS_MODE === "live";
   const sipStatus = isLiveMode
-    ? getLiveKitSipConfigStatus()
+    ? await inspectLiveKitSipTrunkHealth()
     : { configured: true, agentNameConfigured: true };
 
   return (

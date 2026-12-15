@@ -24,6 +24,7 @@ export interface VoiceInterviewConfig {
   phoneE164?: string;
   verificationCode?: string;
   questions?: string[];
+  webhookUrl?: string;
 }
 
 const VALID_VOICE_MODES: ReadonlySet<VoiceAgentSessionMode> = new Set([
@@ -87,6 +88,10 @@ export function parseLiveKitVoiceRoomMetadata(
         (q): q is string => typeof q === "string" && q.trim().length > 0
       )
     : undefined;
+  const webhookUrl =
+    typeof record.webhookUrl === "string" && record.webhookUrl.trim().length > 0
+      ? record.webhookUrl.trim()
+      : undefined;
 
   return {
     workspaceId,
@@ -97,6 +102,7 @@ export function parseLiveKitVoiceRoomMetadata(
     ...(phoneE164 ? { phoneE164 } : {}),
     ...(verificationCode ? { verificationCode } : {}),
     ...(questions && questions.length > 0 ? { questions } : {}),
+    ...(webhookUrl ? { webhookUrl } : {}),
   };
 }
 
@@ -219,6 +225,47 @@ export function signLiveKitWebhookPayload(
     .update(rawBody)
     .digest("hex");
   return `sha256=${digest}`;
+}
+
+export function buildVerificationSpokenDigits(code: string): string {
+  const clean = code.replace(/\D/g, "") || "0000";
+  return clean.split("").join(", ");
+}
+
+export function buildVerificationCallScript(
+  config: VoiceInterviewConfig
+): string {
+  const digits = buildVerificationSpokenDigits(config.verificationCode ?? "0000");
+  return `Hello ${config.founderName}, this is the automated BrandToPost verification assistant. Your 4-digit US phone verification code is ${digits}. I repeat, ${digits}. Please enter those 4 digits in BrandToPost to finish verifying this number. Thank you and goodbye.`;
+}
+
+export async function postSignedLiveKitWebhook(input: {
+  webhookUrl: string;
+  webhookSecret: string;
+  payload: LiveKitWebhookPayload;
+  fetchImpl?: typeof fetch;
+}): Promise<{ ok: boolean; status: number; bodyText?: string }> {
+  const rawBody = JSON.stringify(input.payload);
+  const signature = input.webhookSecret
+    ? signLiveKitWebhookPayload(rawBody, input.webhookSecret)
+    : "";
+  const fetchFn = input.fetchImpl ?? globalThis.fetch;
+
+  const res = await fetchFn(input.webhookUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(signature ? { "x-livekit-signature": signature } : {}),
+    },
+    body: rawBody,
+  });
+
+  const bodyText = await res.text().catch(() => "");
+  return {
+    ok: res.ok,
+    status: res.status,
+    ...(bodyText ? { bodyText } : {}),
+  };
 }
 
 export class VoiceInterviewSessionRuntime {

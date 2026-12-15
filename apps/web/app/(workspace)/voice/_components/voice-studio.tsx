@@ -128,6 +128,10 @@ export interface VoiceStudioSipStatus {
   issueCode?: string;
   message?: string;
   agentNameConfigured: boolean;
+  trunkName?: string;
+  trunkAddress?: string;
+  callerIdNumbers?: string[];
+  authConfigured?: boolean;
 }
 
 export function VoiceStudio({
@@ -589,7 +593,9 @@ export function VoiceStudio({
           setOtpInput(res.devPreviewCode);
         }
         showToast(
-          "Placed 10-second US verification call — enter the 4-digit code"
+          isLiveMode
+            ? "Call answered! Ask them for the 4-digit spoken code and enter it below."
+            : "Placed 10-second US verification call — enter the 4-digit code"
         );
       } catch (err) {
         const msg =
@@ -1636,17 +1642,34 @@ export function VoiceStudio({
                       {sipStatus.message}
                     </p>
                     <ul className="text-[11px] text-amber-900 list-disc pl-4 space-y-0.5">
-                      <li>
-                        Create a US (+1) outbound SIP trunk in LiveKit Cloud
-                        (Twilio, Telnyx, or Plivo) and set{" "}
-                        <code className="font-mono">
-                          LIVEKIT_US_SIP_TRUNK_ID=ST_...
-                        </code>
-                        .
-                      </li>
+                      {sipStatus.issueCode === "TRUNK_AUTH_MISSING" ? (
+                        <li>
+                          Add your carrier&apos;s SIP Credential List (
+                          <code className="font-mono">auth_username</code> /{" "}
+                          <code className="font-mono">auth_password</code>) in
+                          LiveKit Cloud → Telephony → Trunks, or run{" "}
+                          <code className="font-mono">
+                            pnpm --filter @brandtopost/voice-agent sip:configure -- --auth-user &lt;USER&gt; --auth-pass &lt;PASS&gt;
+                          </code>
+                          .
+                        </li>
+                      ) : (
+                        <li>
+                          Create a US (+1) outbound SIP trunk in LiveKit Cloud
+                          (Twilio, Telnyx, or Plivo) and set{" "}
+                          <code className="font-mono">
+                            LIVEKIT_US_SIP_TRUNK_ID=ST_...
+                          </code>
+                          .
+                        </li>
+                      )}
                       <li>
                         Keep a persistent LiveKit voice agent worker connected
-                        to speak the 4-digit OTP and conduct the 2-minute
+                        (e.g.{" "}
+                        <code className="font-mono">
+                          pnpm --filter @brandtopost/voice-agent start
+                        </code>
+                        ) to speak the 4-digit OTP and conduct the 2-minute
                         interview.
                       </li>
                     </ul>
@@ -1710,6 +1733,12 @@ export function VoiceStudio({
                         </button>
                       </div>
                     </div>
+
+                    {isLiveMode && callAction === "verify" && (
+                      <div className="sm:ml-[33.333%] text-[11px] text-cobalt bg-cobalt/5 border border-cobalt/20 rounded-lg px-3 py-2">
+                        Dialing +1 {formatNationalUsInput(phoneInput)} via LiveKit SIP — waiting up to 30s for them to pick up…
+                      </div>
+                    )}
 
                     {verifyError && (
                       <div className="sm:ml-[33.333%] text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">

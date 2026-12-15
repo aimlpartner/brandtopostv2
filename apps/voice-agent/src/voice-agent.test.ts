@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   analyzeStoryCoverage,
   buildMandatoryAiDisclosureGreeting,
+  buildVerificationCallScript,
+  buildVerificationSpokenDigits,
   cleanSpokenTranscript,
   parseLiveKitVoiceRoomMetadata,
+  postSignedLiveKitWebhook,
   processSpokenTurn,
   signLiveKitWebhookPayload,
   VOICE_AGENT_RUNTIME_MODEL,
@@ -155,5 +158,57 @@ describe("@brandtopost/voice-agent", () => {
     expect(dailyCfg?.sessionId).toBe("sess-2");
     expect(parseLiveKitVoiceRoomMetadata("{bad-json")).toBeNull();
     expect(parseLiveKitVoiceRoomMetadata(undefined)).toBeNull();
+
+    const withWebhook = parseLiveKitVoiceRoomMetadata(
+      JSON.stringify({
+        mode: "phone_verification",
+        workspaceId: "ws-3",
+        founderName: "Garvit",
+        verificationCode: "7319",
+        webhookUrl: "https://brandtopostv2-cxwj.vercel.app/api/webhooks/livekit",
+      })
+    );
+    expect(withWebhook?.webhookUrl).toBe(
+      "https://brandtopostv2-cxwj.vercel.app/api/webhooks/livekit"
+    );
+  });
+
+  it("formats verification spoken digits, builds OTP script, and signs webhook posts", async () => {
+    expect(buildVerificationSpokenDigits("4829")).toBe("4, 8, 2, 9");
+    const script = buildVerificationCallScript({
+      workspaceId: "ws-1",
+      founderName: "Garvit",
+      mode: "phone_verification",
+      verificationCode: "4829",
+    });
+    expect(script).toContain("BrandToPost verification assistant");
+    expect(script.match(/4, 8, 2, 9/g)?.length).toBe(2);
+
+    const payload = {
+      eventId: "lk_evt_test_1",
+      event: "call.completed" as const,
+      workspaceId: "00000000-0000-4000-a000-000000000001",
+      transcriptText: "We shipped voice calling today.",
+      durationSec: 45,
+      occurredAtIso: new Date().toISOString(),
+    };
+    const captured: { url?: string; sig?: string; body?: string } = {};
+    const res = await postSignedLiveKitWebhook({
+      webhookUrl: "https://example.com/api/webhooks/livekit",
+      webhookSecret: "whsec_test_123",
+      payload,
+      fetchImpl: (async (url, init) => {
+        captured.url = String(url);
+        const h = new Headers(init?.headers);
+        captured.sig = h.get("x-livekit-signature") ?? "";
+        captured.body = String(init?.body ?? "");
+        return new Response(JSON.stringify({ received: true }), { status: 200 });
+      }) as typeof fetch,
+    });
+    expect(res.ok).toBe(true);
+    expect(captured.url).toBe("https://example.com/api/webhooks/livekit");
+    expect(captured.sig).toBe(
+      signLiveKitWebhookPayload(captured.body!, "whsec_test_123")
+    );
   });
 });

@@ -172,6 +172,8 @@ describe("@brandtopost/core Phase 5 Voice, Daily Call, Magic Links & Team workfl
     });
     expect(completed.previewCancelUrl).toContain("/p/");
     expect(completed.post.status).toBe("scheduled");
+    expect(completed.post.topic).toContain("We cut 6 setup questions");
+    expect(completed.recording.title).toContain("We cut 6 setup questions");
 
     const previewToken = completed.previewCancelUrl!.split("/p/")[1]!;
     const previewView = getPublicCallPreviewByToken(previewToken);

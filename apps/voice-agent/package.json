@@ -6,7 +6,11 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "scripts": {
-    "build": "tsup src/index.ts --format esm --dts --clean",
+    "build": "tsup src/index.ts src/worker.ts --format esm --dts --clean --external @livekit/agents --external @livekit/agents-plugin-deepgram --external @livekit/agents-plugin-google --external dotenv",
+    "dev": "tsx src/worker.ts dev",
+    "start": "node dist/worker.js start",
+    "sip:status": "node scripts/sip-trunk.mjs status",
+    "sip:configure": "node scripts/sip-trunk.mjs configure",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "lint": "eslint src"
@@ -16,11 +20,16 @@
     "@brandtopost/contracts": "workspace:*",
     "@brandtopost/core": "workspace:*",
     "@brandtopost/observability": "workspace:*",
-    "@brandtopost/providers": "workspace:*"
+    "@brandtopost/providers": "workspace:*",
+    "@livekit/agents": "^1.12.0",
+    "@livekit/agents-plugin-deepgram": "^1.12.0",
+    "@livekit/agents-plugin-google": "^1.12.0",
+    "dotenv": "^16.4.7"
   },
   "devDependencies": {
     "@types/node": "^22.13.5",
     "tsup": "^8.4.0",
+    "tsx": "^4.19.2",
     "typescript": "^5.8.2",
     "vitest": "^3.0.7"
   }

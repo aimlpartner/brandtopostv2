@@ -709,7 +709,7 @@ export async function startLiveTestCallWorkflow(input: {
 
     updateVoiceAndTeamState(input.workspaceId, (draft) => {
       draft.callSchedule.callAttemptsToday += 1;
-      draft.callSchedule.lastCallBanner = `Dialing ${formattedPhone} via LiveKit SIP (call ${res.livekitCallId.slice(0, 14)}) — answer your phone to start the 2-minute interview.`;
+      draft.callSchedule.lastCallBanner = `Connected to ${formattedPhone} via LiveKit SIP (call ${res.livekitCallId.slice(0, 14)}) — speak with your AI Ghostwriter to draft today's post.`;
       draft.callSchedule.updatedAtIso = new Date().toISOString();
     });
 
@@ -1162,10 +1162,33 @@ export async function completeDailyCallAndAutopostWorkflow(input: {
     actor: "system:voice_agent",
   });
 
+  const hasCustomTranscript = Boolean(input.transcriptText?.trim());
   const rawTranscript =
     input.transcriptText?.trim() ||
     "A prospect asked today why our onboarding feels so fast.\n\nThe honest answer: we deleted 6 pointless setup questions and let people talk for 2 minutes instead.\n\nMost friction in B2B software is not technical. It is asking users to fill forms they never wanted to type.";
   const durationSec = input.durationSec ?? 96;
+
+  const cleanedForSummary = rawTranscript
+    .replace(/\b(um+|uh+|erm+|you know,)\b/gi, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+  const sentences = cleanedForSummary
+    .split(/\n+|\.\s+/)
+    .map((s) => s.trim().replace(/\.$/, ""))
+    .filter((s) => s.length > 4);
+
+  const derivedTopic = hasCustomTranscript
+    ? (sentences[0]?.slice(0, 96) ?? "2-minute founder phone interview")
+    : "Why deleting 6 setup questions made onboarding feel 3x faster";
+  const derivedProof = hasCustomTranscript
+    ? (sentences[1] ??
+      sentences[sentences.length - 1] ??
+      "Captured via 2-min Daily AI Phone Call")
+    : (rawTranscript.split("\n")[0] ??
+      "Replaced forms with a 2-minute spoken capture");
+  const derivedTitle = hasCustomTranscript
+    ? `Daily AI Call · ${derivedTopic.slice(0, 44)}`
+    : "Daily AI Call · Onboarding friction";
 
   const activeStyle =
     core.styles.find((s) => s.id === core.activeStyleId) ?? core.styles[0];
@@ -1173,8 +1196,8 @@ export async function completeDailyCallAndAutopostWorkflow(input: {
     gateway: providers.llmGateway,
     workspaceId: input.workspaceId,
     postType: "story",
-    topic: "Why deleting 6 setup questions made onboarding feel 3x faster",
-    proof: rawTranscript.split("\n")[0] ?? "Replaced forms with a 2-minute spoken capture",
+    topic: derivedTopic,
+    proof: derivedProof,
     authorDisplayName: core.brain.displayName,
     authorBio: core.brain.bio,
     activeGoals: core.brain.activeGoals,
@@ -1216,7 +1239,7 @@ export async function completeDailyCallAndAutopostWorkflow(input: {
         : `Auto-Scheduled · ${pub12}`,
     sourceKind: "daily_call",
     postType: "story",
-    topic: "Deleting 6 setup questions made onboarding 3x faster",
+    topic: derivedTopic,
     proof: "Captured via 2-min Daily AI Phone Call",
     voiceStyleId: activeStyle?.id ?? "own",
     voiceName: activeStyle?.name ?? "My own voice",
@@ -1321,7 +1344,7 @@ export async function completeDailyCallAndAutopostWorkflow(input: {
     id: sessionId,
     workspaceId: input.workspaceId,
     mode: "daily_phone_call",
-    title: "Daily AI Call · Onboarding friction",
+    title: derivedTitle,
     speaker: `${core.brain.displayName.split(" ")[0] ?? "Arjun"} (Phone)`,
     source: `AI Phone Call · Auto-post ${pub12}`,
     prompts: [...(VOICE_INTERVIEW_PROMPTS[0]?.questions ?? [])],

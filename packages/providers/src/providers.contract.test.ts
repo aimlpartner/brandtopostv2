@@ -13,6 +13,7 @@ import {
   FakeBillingAdapter,
   FakeSocialPublisherAdapter,
   InngestLiveJobQueueAdapter,
+  inspectLiveKitSipTrunkHealth,
   isPlaceholderLiveKitSipTrunkId,
   LiveKitVoiceAgentAdapter,
   ProviderError,
@@ -477,6 +478,169 @@ describe("@brandtopost/providers contract suite (PROVIDERS_MODE=fake)", () => {
         Buffer.from(sipJwt.split(".")[1]!, "base64url").toString("utf8")
       ) as { sip?: { call?: boolean } };
       expect(sipClaims.sip?.call).toBe(true);
+
+      // Verify CreateSIPParticipant payload uses wait_until_answered, Proto3 duration strings, and krisp_enabled=false
+      const capturedBodies: Array<Record<string, unknown>> = [];
+      globalThis.fetch = (async (input, init) => {
+        const url = String(input);
+        if (url.includes("CreateSIPParticipant")) {
+          capturedBodies.push(
+            JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+          );
+          return new Response(
+            JSON.stringify({ sip_call_id: "SCL_verified_123" }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({ name: "btp_sip_room" }), {
+          status: 200,
+        });
+      }) as typeof fetch;
+
+      const okRes = await adapter.dispatchOutboundUsCall(
+        {
+          phoneE164: "+14158904321",
+          callAttemptId: "00000000-0000-4000-a000-000000000003",
+          contextSummary: "Verify SIP fields",
+          mode: "phone_verification",
+          verificationCode: "4829",
+        },
+        "idem_verify_payload_check"
+      );
+      expect(okRes.livekitCallId).toBe("SCL_verified_123");
+      expect(capturedBodies[0]).toMatchObject({
+        wait_until_answered: true,
+        ringing_timeout: "30s",
+        max_call_duration: "60s",
+        krisp_enabled: false,
+      });
+
+      // Verify SIP carrier error code classifications (403, 407, 486, 480/deadline_exceeded)
+      const sipErrorCases: Array<{
+        status: number;
+        body: Record<string, unknown>;
+        expectedCode: string;
+      }> = [
+        {
+          status: 400,
+          body: {
+            code: "failed_precondition",
+            msg: "twirp error",
+            meta: { sip_status_code: 403, sip_status: "Forbidden" },
+          },
+          expectedCode: "LIVEKIT_SIP_CARRIER_AUTH_FAILED",
+        },
+        {
+          status: 400,
+          body: {
+            code: "failed_precondition",
+            msg: "proxy auth",
+            meta: {
+              sip_status_code: 407,
+              sip_status: "Proxy Authentication Required",
+            },
+          },
+          expectedCode: "LIVEKIT_SIP_CARRIER_AUTH_FAILED",
+        },
+        {
+          status: 400,
+          body: {
+            code: "failed_precondition",
+            msg: "busy",
+            meta: { sip_status_code: 486, sip_status: "Busy Here" },
+          },
+          expectedCode: "LIVEKIT_SIP_BUSY",
+        },
+        {
+          status: 408,
+          body: {
+            code: "deadline_exceeded",
+            msg: "ringing timed out",
+            meta: { sip_status_code: 480, sip_status: "Temporarily Unavailable" },
+          },
+          expectedCode: "LIVEKIT_SIP_NO_ANSWER",
+        },
+      ];
+
+      for (const [idx, tc] of sipErrorCases.entries()) {
+        globalThis.fetch = (async (input) => {
+          const url = String(input);
+          if (url.endsWith("/twirp/livekit.RoomService/CreateRoom")) {
+            return new Response(JSON.stringify({ name: "btp_sip_room" }), {
+              status: 200,
+            });
+          }
+          return new Response(JSON.stringify(tc.body), { status: tc.status });
+        }) as typeof fetch;
+
+        await expect(
+          adapter.dispatchOutboundUsCall(
+            {
+              phoneE164: "+14158904321",
+              callAttemptId: `00000000-0000-4000-a000-00000000010${idx}`,
+              contextSummary: "Error case check",
+            },
+            `idem_sip_err_${idx}`
+          )
+        ).rejects.toMatchObject({
+          code: tc.expectedCode,
+          category: "USER_ACTION_REQUIRED",
+        });
+      }
+
+      // Verify inspectLiveKitSipTrunkHealth() diagnostics
+      globalThis.fetch = (async () =>
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                sip_trunk_id: "ST_validTrunk999",
+                name: "Plivo US Outbound",
+                address: "example.zt.plivo.com",
+                numbers: ["+16463475227"],
+                auth_username: "",
+                auth_password: "",
+              },
+            ],
+          }),
+          { status: 200 }
+        )) as typeof fetch;
+
+      const missingAuth = await inspectLiveKitSipTrunkHealth();
+      expect(missingAuth.configured).toBe(false);
+      expect(missingAuth.issueCode).toBe("TRUNK_AUTH_MISSING");
+      expect(missingAuth.authConfigured).toBe(false);
+
+      globalThis.fetch = (async () =>
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                sip_trunk_id: "ST_validTrunk999",
+                name: "Plivo US Outbound",
+                address: "example.zt.plivo.com",
+                numbers: ["+16463475227"],
+                auth_username: "plivo_user",
+                auth_password: "********",
+              },
+            ],
+          }),
+          { status: 200 }
+        )) as typeof fetch;
+
+      const healthy = await inspectLiveKitSipTrunkHealth();
+      expect(healthy.configured).toBe(true);
+      expect(healthy.authConfigured).toBe(true);
+      expect(healthy.callerIdNumbers).toEqual(["+16463475227"]);
+
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+        })) as typeof fetch;
+
+      const notFound = await inspectLiveKitSipTrunkHealth();
+      expect(notFound.configured).toBe(false);
+      expect(notFound.issueCode).toBe("TRUNK_NOT_FOUND");
     } finally {
       globalThis.fetch = prevFetch;
       if (prevUrl === undefined) delete process.env.LIVEKIT_URL;
