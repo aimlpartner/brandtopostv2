@@ -11,6 +11,7 @@
     "start": "node dist/worker.js start",
     "sip:status": "node scripts/sip-trunk.mjs status",
     "sip:configure": "node scripts/sip-trunk.mjs configure",
+    "deploy:cloud": "node scripts/deploy-cloud.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "lint": "eslint src"
