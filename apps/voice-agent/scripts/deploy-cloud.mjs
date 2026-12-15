@@ -223,9 +223,13 @@ function main() {
     console.log(
       `Creating and deploying LiveKit Cloud agent on subdomain '${subdomain}'...`
     );
+    console.log(
+      'Note: If prompted "Select secrets file", pick [none] — your 5 secrets from .env.vercel.local are already passed via --secrets.'
+    );
     const created = runInherited(lkBin, [
       "agent",
       "create",
+      "--skip-sdk-check",
       "--subdomain",
       subdomain,
       ...secretArgs,
@@ -245,7 +249,11 @@ function main() {
     if (updated.status !== 0) {
       process.exit(updated.status ?? 1);
     }
-    const deployed = runInherited(lkBin, ["agent", "deploy"]);
+    const deployed = runInherited(lkBin, [
+      "agent",
+      "deploy",
+      "--skip-sdk-check",
+    ]);
     if (deployed.status !== 0) {
       process.exit(deployed.status ?? 1);
     }
