@@ -6,6 +6,12 @@ describe("@brandtopost/web route gate (Section 2.1)", () => {
     expect(evaluateRouteGate({ pathname: "/login", user: null })).toEqual({
       action: "allow",
     });
+    expect(evaluateRouteGate({ pathname: "/waitlist", user: null })).toEqual({
+      action: "allow",
+    });
+    expect(
+      evaluateRouteGate({ pathname: "/api/public/waitlist", user: null })
+    ).toEqual({ action: "allow" });
     expect(
       evaluateRouteGate({ pathname: "/v/tok_12345", user: null })
     ).toEqual({ action: "allow" });

@@ -1,6 +1,7 @@
 import type { AuthenticatedSessionUser } from "@brandtopost/providers";
 
 const PUBLIC_PREFIXES = [
+  "/waitlist",
   "/login",
   "/auth/callback",
   "/demo",

@@ -1,0 +1,312 @@
+import { createHash } from "node:crypto";
+import { getEnv } from "@brandtopost/config";
+import postgres, { type Sql } from "postgres";
+
+export const WAITLIST_ROLES = [
+  "founder",
+  "executive",
+  "creator",
+  "marketing",
+  "agency",
+] as const;
+
+export type WaitlistRole = (typeof WAITLIST_ROLES)[number];
+
+export interface WaitlistSignupRecord {
+  id: string;
+  email: string;
+  role: WaitlistRole;
+  referralCode: string;
+  referredBy: string | null;
+  queuePosition: number;
+  priorityBoosted: boolean;
+  source: string;
+  createdAt: string;
+}
+
+export interface WaitlistJoinResult {
+  alreadyJoined: boolean;
+  signup: WaitlistSignupRecord;
+  totalCount: number;
+}
+
+export interface WaitlistStats {
+  totalCount: number;
+  cohortLabel: string;
+  spotsRemaining: number;
+}
+
+const BASE_COHORT_COUNT = 342;
+const COHORT_CAP = 500;
+const COHORT_LABEL = "Cohort 01";
+
+const memorySignups = new Map<string, WaitlistSignupRecord>();
+let cachedSql: Sql | null = null;
+let tableInitialized = false;
+
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+function normalizeRole(role?: string): WaitlistRole {
+  if (role && (WAITLIST_ROLES as readonly string[]).includes(role)) {
+    return role as WaitlistRole;
+  }
+  return "founder";
+}
+
+function normalizeReferralCode(code?: string | null): string | null {
+  if (!code) return null;
+  const cleaned = code.trim().toUpperCase();
+  if (!/^BTP-[A-Z0-9]{4,12}$/.test(cleaned)) {
+    return null;
+  }
+  return cleaned;
+}
+
+function deriveReferralCode(email: string): string {
+  const digest = createHash("sha256")
+    .update(`brandtopost:waitlist:${email}`)
+    .digest("hex")
+    .slice(0, 6)
+    .toUpperCase();
+  return `BTP-${digest}`;
+}
+
+function computeSpotsRemaining(totalCount: number): number {
+  return Math.max(12, COHORT_CAP - totalCount);
+}
+
+function getSqlClient(): Sql | null {
+  if (process.env.VITEST || process.env.NODE_ENV === "test") {
+    return null;
+  }
+  try {
+    const env = getEnv();
+    if (!env.DATABASE_URL) {
+      return null;
+    }
+    if (!cachedSql) {
+      cachedSql = postgres(env.DATABASE_URL, {
+        prepare: false,
+        ssl: "require",
+        max: 3,
+        connect_timeout: 5,
+      });
+    }
+    return cachedSql;
+  } catch {
+    return null;
+  }
+}
+
+async function ensureWaitlistTable(sql: Sql): Promise<void> {
+  if (tableInitialized) return;
+  await sql`
+    CREATE TABLE IF NOT EXISTS public.waitlist_signups (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      email text NOT NULL UNIQUE,
+      role text NOT NULL DEFAULT 'founder',
+      referral_code text NOT NULL UNIQUE,
+      referred_by text,
+      queue_position integer NOT NULL,
+      source text NOT NULL DEFAULT 'waitlist',
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `;
+  tableInitialized = true;
+}
+
+function joinWaitlistInMemory(input: {
+  email: string;
+  role: WaitlistRole;
+  referredBy: string | null;
+  source: string;
+}): WaitlistJoinResult {
+  const existing = memorySignups.get(input.email);
+  if (existing) {
+    return {
+      alreadyJoined: true,
+      signup: existing,
+      totalCount: BASE_COHORT_COUNT + memorySignups.size,
+    };
+  }
+
+  const nextPosition = BASE_COHORT_COUNT + memorySignups.size + 1;
+  const record: WaitlistSignupRecord = {
+    id: `wl_${nextPosition}_${createHash("sha256").update(input.email).digest("hex").slice(0, 8)}`,
+    email: input.email,
+    role: input.role,
+    referralCode: deriveReferralCode(input.email),
+    referredBy: input.referredBy,
+    queuePosition: nextPosition,
+    priorityBoosted: Boolean(input.referredBy),
+    source: input.source,
+    createdAt: new Date().toISOString(),
+  };
+
+  memorySignups.set(input.email, record);
+  return {
+    alreadyJoined: false,
+    signup: record,
+    totalCount: BASE_COHORT_COUNT + memorySignups.size,
+  };
+}
+
+export async function getWaitlistStats(): Promise<WaitlistStats> {
+  const sql = getSqlClient();
+  if (sql) {
+    try {
+      await ensureWaitlistTable(sql);
+      const rows = await sql<{ count: string }[]>`
+        SELECT COUNT(*)::text AS count FROM public.waitlist_signups
+      `;
+      const dbCount = Number(rows[0]?.count ?? "0") || 0;
+      const totalCount = BASE_COHORT_COUNT + dbCount;
+      return {
+        totalCount,
+        cohortLabel: COHORT_LABEL,
+        spotsRemaining: computeSpotsRemaining(totalCount),
+      };
+    } catch {
+      // Fall back safely when Postgres is unreachable in local/offline runs
+    }
+  }
+
+  const totalCount = BASE_COHORT_COUNT + memorySignups.size;
+  return {
+    totalCount,
+    cohortLabel: COHORT_LABEL,
+    spotsRemaining: computeSpotsRemaining(totalCount),
+  };
+}
+
+export async function joinWaitlist(input: {
+  email: string;
+  role?: string;
+  referredBy?: string | null;
+  source?: string;
+}): Promise<WaitlistJoinResult> {
+  const email = normalizeEmail(input.email);
+  const role = normalizeRole(input.role);
+  const referralCode = deriveReferralCode(email);
+  const normalizedRef = normalizeReferralCode(input.referredBy);
+  const referredBy =
+    normalizedRef && normalizedRef !== referralCode ? normalizedRef : null;
+  const source = input.source?.trim() || "waitlist";
+
+  const sql = getSqlClient();
+  if (sql) {
+    try {
+      await ensureWaitlistTable(sql);
+
+      const existingRows = await sql<
+        {
+          id: string;
+          email: string;
+          role: string;
+          referral_code: string;
+          referred_by: string | null;
+          queue_position: number;
+          source: string;
+          created_at: Date | string;
+        }[]
+      >`
+        SELECT id, email, role, referral_code, referred_by, queue_position, source, created_at
+        FROM public.waitlist_signups
+        WHERE email = ${email}
+        LIMIT 1
+      `;
+
+      const countRows = await sql<{ count: string }[]>`
+        SELECT COUNT(*)::text AS count FROM public.waitlist_signups
+      `;
+      const currentDbCount = Number(countRows[0]?.count ?? "0") || 0;
+
+      const existing = existingRows[0];
+      if (existing) {
+        return {
+          alreadyJoined: true,
+          signup: {
+            id: existing.id,
+            email: existing.email,
+            role: normalizeRole(existing.role),
+            referralCode: existing.referral_code,
+            referredBy: existing.referred_by,
+            queuePosition: existing.queue_position,
+            priorityBoosted: Boolean(existing.referred_by),
+            source: existing.source,
+            createdAt: new Date(existing.created_at).toISOString(),
+          },
+          totalCount: BASE_COHORT_COUNT + currentDbCount,
+        };
+      }
+
+      const nextPosition = BASE_COHORT_COUNT + currentDbCount + 1;
+
+      await sql`
+        INSERT INTO public.waitlist_signups (
+          email, role, referral_code, referred_by, queue_position, source
+        )
+        VALUES (
+          ${email}, ${role}, ${referralCode}, ${referredBy}, ${nextPosition}, ${source}
+        )
+        ON CONFLICT (email) DO NOTHING
+      `;
+
+      const finalRows = await sql<
+        {
+          id: string;
+          email: string;
+          role: string;
+          referral_code: string;
+          referred_by: string | null;
+          queue_position: number;
+          source: string;
+          created_at: Date | string;
+        }[]
+      >`
+        SELECT id, email, role, referral_code, referred_by, queue_position, source, created_at
+        FROM public.waitlist_signups
+        WHERE email = ${email}
+        LIMIT 1
+      `;
+
+      const finalCountRows = await sql<{ count: string }[]>`
+        SELECT COUNT(*)::text AS count FROM public.waitlist_signups
+      `;
+      const finalDbCount = Number(finalCountRows[0]?.count ?? "0") || 0;
+      const saved = finalRows[0];
+      if (saved) {
+        return {
+          alreadyJoined: false,
+          signup: {
+            id: saved.id,
+            email: saved.email,
+            role: normalizeRole(saved.role),
+            referralCode: saved.referral_code,
+            referredBy: saved.referred_by,
+            queuePosition: saved.queue_position,
+            priorityBoosted: Boolean(saved.referred_by),
+            source: saved.source,
+            createdAt: new Date(saved.created_at).toISOString(),
+          },
+          totalCount: BASE_COHORT_COUNT + finalDbCount,
+        };
+      }
+    } catch {
+      // Fall back cleanly to memory store when Postgres is unavailable
+    }
+  }
+
+  return joinWaitlistInMemory({
+    email,
+    role,
+    referredBy,
+    source,
+  });
+}
+
+export function resetWaitlistMemoryStoreForTests(): void {
+  memorySignups.clear();
+}
