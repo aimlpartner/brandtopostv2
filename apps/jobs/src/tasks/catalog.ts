@@ -108,16 +108,12 @@ async function runDurableWorkspaceJob<TResult>(
 }
 
 async function runDurableCronJob<TResult>(
-  step: InngestStepTools,
-  stepId: string,
   handler: () => Promise<TResult>
-): Promise<unknown> {
-  return step.run(stepId, async () => {
-    await hydrateAllWorkspacesFromPostgres();
-    const result = await handler();
-    await flushPendingPostgresWrites();
-    return result;
-  });
+): Promise<TResult> {
+  await hydrateAllWorkspacesFromPostgres();
+  const result = await handler();
+  await flushPendingPostgresWrites();
+  return result;
 }
 
 export async function executePostGenerateHandler(rawPayload: unknown) {
@@ -741,25 +737,21 @@ export const publishFirstCommentTask = inngest.createFunction(
 export const cronDailyCallDispatcher = inngest.createFunction(
   {
     id: TASK_IDS.cronDailyCallDispatcher,
-    triggers: [{ cron: "* * * * *" }],
-    retries: 1,
+    triggers: [{ cron: "*/15 * * * *" }],
+    retries: 0,
   },
-  async ({ step }) =>
-    runDurableCronJob(step, "daily-call-dispatcher", () =>
-      executeDailyCallDispatcherCronHandler()
-    )
+  async () =>
+    runDurableCronJob(() => executeDailyCallDispatcherCronHandler())
 );
 
 export const cronPublishSweeper = inngest.createFunction(
   {
     id: TASK_IDS.cronPublishSweeper,
-    triggers: [{ cron: "*/5 * * * *" }],
-    retries: 1,
+    triggers: [{ cron: "0 * * * *" }],
+    retries: 0,
   },
-  async ({ step }) =>
-    runDurableCronJob(step, "publish-sweeper", () =>
-      executePublishSweeperHandler()
-    )
+  async () =>
+    runDurableCronJob(() => executePublishSweeperHandler())
 );
 
 export const cronDailyInspirationSync = inngest.createFunction(
@@ -768,8 +760,8 @@ export const cronDailyInspirationSync = inngest.createFunction(
     triggers: [{ cron: "0 6 * * *" }],
     retries: 2,
   },
-  async ({ step }) =>
-    runDurableCronJob(step, "daily-inspiration-sync", () =>
+  async () =>
+    runDurableCronJob(() =>
       withCorrelationContext(
         { actor: "system:cron:inspiration_sync" },
         async () => runDailyInspirationSyncCronWorkflow()
@@ -783,10 +775,8 @@ export const cronDailyAnalyticsSync = inngest.createFunction(
     triggers: [{ cron: "0 7 * * *" }],
     retries: 2,
   },
-  async ({ step }) =>
-    runDurableCronJob(step, "daily-analytics-sync", () =>
-      executeDailyAnalyticsSyncHandler()
-    )
+  async () =>
+    runDurableCronJob(() => executeDailyAnalyticsSyncHandler())
 );
 
 export const cronAudioRetentionPurge = inngest.createFunction(
@@ -795,10 +785,8 @@ export const cronAudioRetentionPurge = inngest.createFunction(
     triggers: [{ cron: "0 4 * * *" }],
     retries: 2,
   },
-  async ({ step }) =>
-    runDurableCronJob(step, "audio-retention-purge", () =>
-      executeAudioRetentionPurgeCronHandler()
-    )
+  async () =>
+    runDurableCronJob(() => executeAudioRetentionPurgeCronHandler())
 );
 
 export const REGISTERED_TASKS = [
