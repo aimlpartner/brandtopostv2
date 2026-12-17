@@ -1,36 +1,43 @@
 @import "tailwindcss";
 
 @theme inline {
-  --color-paper: #EBF4F6;
-  --color-sidebar: #DFECEF;
-  --color-surface: #D2E4E8;
-  --color-ink: #0F1B24;
-  --color-ink-soft: #374E5C;
-  --color-muted: #5F7785;
-  --color-rule: #C2D7DC;
-  --color-cobalt: #0D9488;
-  --color-linkedin: #0D9488;
+  --color-paper: #FFFFFF;
+  --color-sidebar: #F7F9FC;
+  --color-surface: #EEF4FF;
+  --color-ink: #0A0A0A;
+  --color-ink-soft: #334155;
+  --color-muted: #64748B;
+  --color-rule: #E2E8F0;
+  --color-cobalt: #0562EF;
+  --color-linkedin: #0562EF;
 
   --font-sans: var(--font-inter), -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-serif: var(--font-instrument-serif), Georgia, serif;
+  --font-serif: var(--font-display), var(--font-inter), sans-serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
 }
 
 :root {
-  --brand-primary: #0D9488;
+  --brand-primary: #0562EF;
 }
 
 body {
-  background-color: #EBF4F6;
-  color: #0F1B24;
+  background-color: #FFFFFF;
+  color: #0A0A0A;
   -webkit-font-smoothing: antialiased;
 }
 
 .serif-display,
 .serif-heading {
-  font-family: var(--font-instrument-serif), Georgia, serif;
+  font-family: var(--font-display), var(--font-inter), sans-serif;
+  font-weight: 600;
+  letter-spacing: -0.03em;
   font-variant-numeric: lining-nums;
   font-feature-settings: "lnum" 1;
+}
+
+.font-display {
+  font-family: var(--font-display), var(--font-inter), sans-serif;
+  letter-spacing: -0.03em;
 }
 
 .tap-card {
@@ -38,15 +45,15 @@ body {
   cursor: pointer;
 }
 .tap-card:hover {
-  border-color: #84A9B4;
+  border-color: #93B4F5;
 }
 .tap-card.selected {
-  background-color: #0F1B24;
-  color: #F6FBFB;
-  border-color: #0D9488;
+  background-color: #0A0A0A;
+  color: #FFFFFF;
+  border-color: #0562EF;
 }
 .tap-card.selected .sub {
-  color: #C4DAE0;
+  color: #CBD5E1;
 }
 
 .tap-pill {
@@ -54,33 +61,33 @@ body {
   cursor: pointer;
 }
 .tap-pill:hover {
-  border-color: #84A9B4;
+  border-color: #93B4F5;
 }
 .tap-pill.selected {
-  background-color: #0F1B24;
-  color: #F6FBFB;
-  border-color: #0D9488;
+  background-color: #0A0A0A;
+  color: #FFFFFF;
+  border-color: #0562EF;
 }
 
 .orb-ai {
-  background: radial-gradient(circle at 30% 28%, #F43F5E 0%, #F59E0B 38%, #0D9488 76%, #0B2535 100%);
-  box-shadow: 0 16px 38px -10px rgba(13, 148, 136, 0.44);
+  background: radial-gradient(circle at 30% 28%, #60A5FA 0%, #0562EF 48%, #0443A8 82%, #0A0A0A 100%);
+  box-shadow: 0 16px 38px -10px rgba(5, 98, 239, 0.44);
 }
 
 .orb-user {
-  background: radial-gradient(circle at 32% 30%, #38BDF8 0%, #0EA5E9 55%, #0369A1 100%);
-  box-shadow: 0 16px 38px -10px rgba(14, 165, 233, 0.42);
+  background: radial-gradient(circle at 32% 30%, #38BDF8 0%, #0562EF 55%, #033E99 100%);
+  box-shadow: 0 16px 38px -10px rgba(5, 98, 239, 0.38);
 }
 
 .clean-input {
-  background: #F6FBFB;
-  border: 1px solid #C2D7DC;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 .clean-input:focus {
   outline: none;
-  border-color: #0D9488;
-  box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.14);
+  border-color: #0562EF;
+  box-shadow: 0 0 0 3px rgba(5, 98, 239, 0.14);
 }
 
 @keyframes eqPulse {
@@ -115,11 +122,11 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #B6CFD5;
+  background: #CBD5E1;
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #8FB1BA;
+  background: #94A3B8;
 }
 
 .nav-item {
@@ -131,20 +138,20 @@ body {
   border-radius: 8px;
   font-size: 13px;
   font-weight: 500;
-  color: #374E5C;
+  color: #334155;
   transition: background-color 0.12s ease, color 0.12s ease;
   text-align: left;
   text-decoration: none;
 }
 .nav-item:hover {
-  background-color: #D2E4E8;
-  color: #0F1B24;
+  background-color: #EEF4FF;
+  color: #0A0A0A;
 }
 .nav-item.active {
-  background-color: #F6FBFB;
-  color: #0F1B24;
-  box-shadow: 0 1px 3px rgba(13, 148, 136, 0.08);
-  border: 1px solid #C2D7DC;
+  background-color: #FFFFFF;
+  color: #0A0A0A;
+  box-shadow: 0 1px 3px rgba(5, 98, 239, 0.08);
+  border: 1px solid #D9E4F7;
   padding: 6px 9px;
 }
 .nav-item svg {
@@ -155,7 +162,7 @@ body {
 }
 .nav-item.active svg {
   opacity: 1;
-  color: #0D9488;
+  color: #0562EF;
 }
 
 .seg-btn {
@@ -163,21 +170,21 @@ body {
   font-size: 12px;
   font-weight: 500;
   border-radius: 7px;
-  color: #374E5C;
+  color: #334155;
   transition: all 0.12s ease;
   cursor: pointer;
 }
 .seg-btn.active {
-  background: #F6FBFB;
-  color: #0F1B24;
-  box-shadow: 0 1px 2px rgba(15, 27, 36, 0.06);
+  background: #FFFFFF;
+  color: #0A0A0A;
+  box-shadow: 0 1px 2px rgba(10, 10, 10, 0.06);
 }
 
 .toggle-track {
   width: 32px;
   height: 18px;
   border-radius: 999px;
-  background: #C2D7DC;
+  background: #CBD5E1;
   position: relative;
   transition: background-color 0.16s ease;
   cursor: pointer;
@@ -185,13 +192,13 @@ body {
   padding: 0;
 }
 .toggle-track.on {
-  background: #0D9488;
+  background: #0562EF;
 }
 .toggle-thumb {
   width: 14px;
   height: 14px;
   border-radius: 999px;
-  background: #F6FBFB;
+  background: #FFFFFF;
   position: absolute;
   top: 2px;
   left: 2px;
@@ -260,7 +267,7 @@ body {
   select:focus-visible,
   input:focus-visible,
   textarea:focus-visible {
-    outline: 2px solid #0D9488;
+    outline: 2px solid #0562EF;
     outline-offset: 2px;
   }
 }
@@ -274,7 +281,9 @@ body {
   .landing-photo-drift,
   .landing-voice-float,
   .landing-story-fill,
-  .auto-sim-bar {
+  .auto-sim-bar,
+  .sim-cursor-ripple,
+  .sim-pop-in {
     animation: none !important;
   }
   .landing-ink-underline {
@@ -291,7 +300,7 @@ body {
 }
 
 .landing-warm-wash {
-  background: #EBF4F6;
+  background: #FFFFFF;
 }
 
 @keyframes landingWave {
@@ -438,4 +447,40 @@ body {
 
 .sim-pause-hover:hover .auto-sim-bar {
   animation-play-state: paused;
+}
+
+@keyframes simCursorRipple {
+  0% {
+    transform: translate(-50%, -50%) scale(0.35);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.4);
+    opacity: 0;
+  }
+}
+
+.sim-cursor-ripple {
+  animation: simCursorRipple 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes simPopIn {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.sim-pop-in {
+  animation: simPopIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.sim-target-active {
+  box-shadow:
+    0 0 0 2px #0562EF,
+    0 0 0 5px rgba(5, 98, 239, 0.18);
 }

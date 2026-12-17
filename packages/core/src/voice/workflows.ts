@@ -41,6 +41,7 @@ import {
   broadcastWorkspaceRealtimeEvent,
   getProviders,
   ProviderError,
+  renderCallPreviewEmail,
 } from "@brandtopost/providers";
 import { evaluateCallMinutesQuotaForWorkspace } from "../billing/workflows";
 import { evaluateUsCallDispatchPolicy } from "../policies/call-policy";
@@ -1834,23 +1835,34 @@ export async function completeDailyCallAndAutopostWorkflow(input: {
 
   let emailedPostLink = false;
   if (shouldSendLinkEmail && targetEmail) {
-    const emailSubject =
-      sched.publishMode === "email_preview_15m"
-        ? `15-Min Preview: Your LinkedIn post for ${pub12}`
-        : `Your LinkedIn post link for ${pub12}`;
     const workspacePostsUrl = `${baseAppUrl}/posts`;
-    const escapedBody = finalPost.bodyText
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;");
-    const emailHtml = `<p>Here's your LinkedIn post lined up for <strong>${pub12}</strong>.</p><pre style="white-space:pre-wrap;font-family:inherit;background:#f7f6f2;padding:12px;border-radius:8px;">${escapedBody}</pre><p><a href="${previewCancelUrl}">Preview, edit, or cancel this post</a> · <a href="${workspacePostsUrl}">Open in BrandToPost</a></p>`;
+    const renderedEmail = renderCallPreviewEmail({
+      publishMode: sched.publishMode,
+      publishTimeLabel: pub12,
+      authorName: core.brain.displayName,
+      postBody: finalPost.bodyText,
+      previewCancelUrl,
+      workspacePostsUrl,
+      postTypeLabel: finalPost.postType,
+      appUrl: baseAppUrl,
+    });
 
     try {
       await providers.email.sendTransactionalEmail(
         {
           to: targetEmail,
-          subject: emailSubject,
-          htmlBody: emailHtml,
+          subject: renderedEmail.subject,
+          htmlBody: renderedEmail.htmlBody,
+          textBody: renderedEmail.textBody,
+          tags: [
+            {
+              name: "category",
+              value:
+                sched.publishMode === "email_preview_15m"
+                  ? "call_preview_15m"
+                  : "call_post_link",
+            },
+          ],
         },
         `email:call_preview:${postId}`
       );

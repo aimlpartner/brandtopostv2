@@ -434,8 +434,12 @@ describe("@brandtopost/core Phase 5 Voice, Daily Call, Magic Links & Team workfl
       providers.email
     );
 
-    const sentEmails: Array<{ to: string; subject: string; htmlBody: string }> =
-      [];
+    const sentEmails: Array<{
+      to: string | string[];
+      subject: string;
+      htmlBody: string;
+      textBody?: string;
+    }> = [];
     const dispatchedCalls: Array<{
       preparedPostId?: string;
       preparedTopic?: string;

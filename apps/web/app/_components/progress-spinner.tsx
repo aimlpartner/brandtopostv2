@@ -52,14 +52,14 @@ export function CircularProgressSpinner({
     tone === "light"
       ? "rgba(255,255,255,0.24)"
       : tone === "cobalt"
-        ? "rgba(13,148,136,0.18)"
-        : "rgba(15,27,36,0.14)";
+        ? "rgba(5,98,239,0.18)"
+        : "rgba(10,10,10,0.14)";
   const arcStroke =
     tone === "light"
       ? "#FFFFFF"
       : tone === "cobalt"
-        ? "#0D9488"
-        : "#0F1B24";
+        ? "#0562EF"
+        : "#0A0A0A";
   const textColor =
     tone === "light"
       ? "text-white"

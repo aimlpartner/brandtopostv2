@@ -14,7 +14,7 @@ async function LoginStatusBanner(props: {
 
   if (params.logged_out === "1") {
     return (
-      <div className="rounded-xl border border-rule bg-[#F6FBFB] px-4 py-3 text-xs text-ink-soft">
+      <div className="rounded-xl border border-rule bg-sidebar px-4 py-3 text-xs text-ink-soft">
         You&apos;ve been signed out cleanly. Sign back in anytime below.
       </div>
     );
@@ -44,7 +44,7 @@ async function LoginStatusBanner(props: {
           <div>
             <a
               href={params.preview}
-              className="font-mono text-[11px] text-[#0D9488] underline"
+              className="font-mono text-[11px] text-[#0562EF] underline"
             >
               Click here to sign in immediately →
             </a>
@@ -70,7 +70,7 @@ export default function LoginPage(props: {
       className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-paper text-ink"
       style={{
         backgroundImage:
-          "radial-gradient(circle at 8% 4%, rgba(13,148,136,0.09), transparent 36%), radial-gradient(circle at 38% 12%, rgba(14,165,233,0.07), transparent 34%), radial-gradient(circle at 10% 94%, rgba(244,63,94,0.06), transparent 38%), radial-gradient(circle at 46% 88%, rgba(245,158,11,0.06), transparent 36%)",
+          "radial-gradient(circle at 8% 4%, rgba(5,98,239,0.08), transparent 36%), radial-gradient(circle at 38% 12%, rgba(5,98,239,0.05), transparent 34%), radial-gradient(circle at 10% 94%, rgba(5,98,239,0.04), transparent 38%)",
       }}
     >
       {/* Left Column — Unboxed Editorial Sign-In Flow */}
@@ -78,16 +78,18 @@ export default function LoginPage(props: {
         <header className="w-full max-w-[420px] mx-auto flex items-center justify-between gap-4">
           <a
             href="/"
-            className="flex items-center gap-2.5 text-xs font-semibold tracking-[0.2em] uppercase text-ink"
+            className="flex items-center gap-2 text-ink"
           >
             <img
               src="/b2plogo.png"
               alt="BrandToPost logo"
               width={24}
               height={24}
-              className="w-6 h-6 object-contain shrink-0"
+              className="w-6 h-6 object-contain shrink-0 rounded-md"
             />
-            <span>BrandToPost</span>
+            <span className="font-display text-[15px] font-semibold">
+              BrandToPost
+            </span>
           </a>
 
           <a
@@ -100,11 +102,11 @@ export default function LoginPage(props: {
 
         <main className="w-full max-w-[380px] mx-auto my-auto py-10 space-y-6">
           <div className="space-y-2.5">
-            <span className="inline-block text-[11px] font-semibold uppercase tracking-[0.18em] text-[#0D9488]">
+            <span className="inline-block text-[11px] font-semibold uppercase tracking-[0.18em] text-[#0562EF]">
               Welcome Back
             </span>
-            <h1 className="serif-display text-[42px] sm:text-[46px] font-normal text-ink leading-[1.1] pb-1">
-              Sign in to <em className="italic text-[#0D9488]">your studio.</em>
+            <h1 className="font-display text-[42px] sm:text-[46px] font-semibold text-ink leading-[1.04] pb-1">
+              Sign in to <span className="text-[#0562EF]">your studio.</span>
             </h1>
             <p className="text-[13px] text-ink-soft leading-relaxed">
               Pick up right where your last voice note left off.
@@ -118,7 +120,7 @@ export default function LoginPage(props: {
           <form action={startGoogleOAuthAction}>
             <button
               type="submit"
-              className="w-full py-3.5 px-4 rounded-xl bg-ink hover:bg-[#0D9488] text-paper text-xs font-semibold transition-colors flex items-center justify-center gap-2.5 shadow-[0_14px_30px_-14px_rgba(15,27,36,0.45)] cursor-pointer"
+              className="w-full py-3.5 px-4 rounded-xl bg-ink hover:bg-[#0562EF] text-paper text-xs font-semibold transition-colors flex items-center justify-center gap-2.5 shadow-[0_14px_30px_-14px_rgba(5,98,239,0.35)] cursor-pointer"
             >
               <svg
                 aria-hidden="true"
@@ -168,12 +170,12 @@ export default function LoginPage(props: {
                 type="email"
                 required
                 placeholder="you@company.com"
-                className="w-full rounded-xl border border-rule bg-[#F6FBFB] px-3.5 py-2.5 text-xs text-ink placeholder:text-muted/80 focus:outline-none focus:border-[#0D9488] focus:ring-2 focus:ring-[#0D9488]/15 transition-all"
+                className="w-full rounded-xl border border-rule bg-white px-3.5 py-2.5 text-xs text-ink placeholder:text-muted/80 focus:outline-none focus:border-[#0562EF] focus:ring-2 focus:ring-[#0562EF]/15 transition-all"
               />
             </div>
             <button
               type="submit"
-              className="w-full py-2.5 px-4 rounded-xl border border-rule bg-[#F6FBFB] hover:border-ink hover:bg-surface/60 text-xs font-medium text-ink transition-colors cursor-pointer"
+              className="w-full py-2.5 px-4 rounded-xl border border-rule bg-white hover:border-ink hover:bg-surface/60 text-xs font-medium text-ink transition-colors cursor-pointer"
             >
               Send Magic Link →
             </button>

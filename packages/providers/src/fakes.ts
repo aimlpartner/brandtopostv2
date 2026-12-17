@@ -1163,9 +1163,26 @@ export class FakeObjectStorageAdapter implements ObjectStoragePort {
 
 export class FakeEmailSenderAdapter implements EmailSenderPort {
   private readonly sentByIdempotency = new Map<string, { messageId: string }>();
+  public readonly sentEmails: Array<{
+    idempotencyKey: string;
+    messageId: string;
+    to: string[];
+    subject: string;
+    htmlBody: string;
+    textBody?: string;
+    replyTo?: string;
+    tags?: Array<{ name: string; value: string }>;
+  }> = [];
 
   async sendTransactionalEmail(
-    _input: { to: string; subject: string; htmlBody: string },
+    input: {
+      to: string | string[];
+      subject: string;
+      htmlBody: string;
+      textBody?: string;
+      replyTo?: string;
+      tags?: Array<{ name: string; value: string }>;
+    },
     idempotencyKey: string
   ) {
     const existing = this.sentByIdempotency.get(idempotencyKey);
@@ -1175,6 +1192,16 @@ export class FakeEmailSenderAdapter implements EmailSenderPort {
       messageId: `fake_email_${createHash("sha256").update(idempotencyKey).digest("hex").slice(0, 12)}`,
     };
     this.sentByIdempotency.set(idempotencyKey, created);
+    this.sentEmails.push({
+      idempotencyKey,
+      messageId: created.messageId,
+      to: Array.isArray(input.to) ? input.to : [input.to],
+      subject: input.subject,
+      htmlBody: input.htmlBody,
+      textBody: input.textBody,
+      replyTo: input.replyTo,
+      tags: input.tags,
+    });
     return created;
   }
 }

@@ -1,4 +1,5 @@
 export * from "./brand-extract";
+export * from "./email-templates";
 export * from "./errors";
 export * from "./job-queue";
 export * from "./ports";

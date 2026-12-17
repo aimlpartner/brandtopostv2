@@ -278,13 +278,18 @@ export interface ObjectStoragePort {
   deleteObject(key: string): Promise<void>;
 }
 
+export interface TransactionalEmailInput {
+  to: string | string[];
+  subject: string;
+  htmlBody: string;
+  textBody?: string;
+  replyTo?: string;
+  tags?: Array<{ name: string; value: string }>;
+}
+
 export interface EmailSenderPort {
   sendTransactionalEmail(
-    input: {
-      to: string;
-      subject: string;
-      htmlBody: string;
-    },
+    input: TransactionalEmailInput,
     idempotencyKey: string
   ): Promise<{ messageId: string }>;
 }

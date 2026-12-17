@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { getEnv } from "@brandtopost/config";
 import { createLogger } from "@brandtopost/observability";
+import { renderMagicLinkEmail } from "./email-templates";
 import { ProviderError } from "./errors";
 import { ResendEmailSenderAdapter } from "./live-phase5";
 import type { AuthenticatedSessionUser, AuthSessionPort } from "./ports";
@@ -215,18 +216,19 @@ export class LiveSupabaseAuthSessionAdapter implements AuthSessionPort {
     )}`;
 
     try {
+      const rendered = renderMagicLinkEmail({
+        magicLinkUrl,
+        recipientName: fullName,
+        expiresInMinutes: 20,
+        appUrl: getEnv().NEXT_PUBLIC_APP_URL,
+      });
       await this.emailAdapter.sendTransactionalEmail(
         {
           to: cleanEmail,
-          subject: "Sign in to your BrandToPost workspace",
-          htmlBody: `
-            <div style="font-family: Inter, -apple-system, sans-serif; max-width: 480px; margin: 0 auto; padding: 32px 24px; color: #121210; background: #F7F6F2; border-radius: 16px;">
-              <div style="font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase; color: #134E8E; font-weight: 600; margin-bottom: 12px;">BrandToPost</div>
-              <h1 style="font-size: 24px; font-weight: 500; margin: 0 0 12px;">Sign in to your workspace</h1>
-              <p style="font-size: 14px; color: #4A4945; line-height: 1.6; margin: 0 0 24px;">Click below to enter your LinkedIn Personal Brand OS. This link expires in 20 minutes.</p>
-              <a href="${magicLinkUrl}" style="display: inline-block; background: #121210; color: #F7F6F2; text-decoration: none; padding: 12px 22px; border-radius: 10px; font-size: 13px; font-weight: 600;">Sign in to BrandToPost →</a>
-            </div>
-          `,
+          subject: rendered.subject,
+          htmlBody: rendered.htmlBody,
+          textBody: rendered.textBody,
+          tags: [{ name: "category", value: "magic_link" }],
         },
         idempotencyKey
       );

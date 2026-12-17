@@ -74,7 +74,7 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
       className="h-screen w-screen overflow-hidden flex bg-paper text-ink"
       style={{
         backgroundImage:
-          "radial-gradient(circle at 14% 0%, rgba(13,148,136,0.07), transparent 38%), radial-gradient(circle at 92% 4%, rgba(244,63,94,0.05), transparent 34%), radial-gradient(circle at 88% 96%, rgba(14,165,233,0.06), transparent 40%)",
+          "radial-gradient(circle at 14% 0%, rgba(5,98,239,0.06), transparent 38%), radial-gradient(circle at 92% 4%, rgba(5,98,239,0.04), transparent 34%), radial-gradient(circle at 88% 96%, rgba(5,98,239,0.05), transparent 40%)",
       }}
     >
       <Suspense

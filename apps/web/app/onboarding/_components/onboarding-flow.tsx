@@ -355,7 +355,7 @@ export function OnboardingFlow({
               height={24}
               className="w-6 h-6 object-contain shrink-0"
             />
-            <span className="text-xs font-semibold tracking-[0.2em] uppercase text-ink">
+            <span className="font-display text-sm font-semibold text-ink">
               BrandToPost
             </span>
             <span className="hidden sm:inline-block text-[10px] font-medium px-2.5 py-0.5 rounded-full bg-surface text-ink-soft border border-rule">

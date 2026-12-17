@@ -4,13 +4,17 @@ import {
   getUsPhoneValidationError,
   type PreparedDailyPostContext,
 } from "@brandtopost/contracts";
+import { createLogger } from "@brandtopost/observability";
 import { classifyHttpStatus, ProviderError, withTimeoutAndRetry } from "./errors";
 import type {
   AsyncTranscriberPort,
   EmailSenderPort,
   ObjectStoragePort,
+  TransactionalEmailInput,
   VoiceAgentPort,
 } from "./ports";
+
+const phase5Logger = createLogger("packages/providers:live-phase5");
 
 function base64UrlEncode(input: string | Buffer): string {
   return Buffer.from(input).toString("base64url");
@@ -1043,11 +1047,57 @@ export class CloudflareR2ObjectStorageAdapter implements ObjectStoragePort {
 
 export class ResendEmailSenderAdapter implements EmailSenderPort {
   async sendTransactionalEmail(
-    input: { to: string; subject: string; htmlBody: string },
+    input: TransactionalEmailInput,
     idempotencyKey: string
   ) {
     const env = getEnv();
-    const apiKey = env.RESEND_API_KEY ?? "";
+    const apiKey = (env.RESEND_API_KEY ?? "").trim();
+    if (!apiKey) {
+      throw new ProviderError({
+        category: "USER_ACTION_REQUIRED",
+        code: "RESEND_API_KEY_MISSING",
+        message: "RESEND_API_KEY is not configured for live email delivery.",
+        retryable: false,
+      });
+    }
+
+    const recipients = (Array.isArray(input.to) ? input.to : [input.to])
+      .map((addr) => addr.trim())
+      .filter(Boolean);
+
+    if (recipients.length === 0) {
+      throw new ProviderError({
+        category: "PERMANENT",
+        code: "RESEND_RECIPIENT_MISSING",
+        message: "At least one recipient email address is required.",
+        retryable: false,
+      });
+    }
+
+    const safeIdempotencyKey =
+      idempotencyKey.length <= 250
+        ? idempotencyKey
+        : `btp_${sha256Hex(idempotencyKey)}`;
+
+    const payload: Record<string, unknown> = {
+      from: env.EMAIL_FROM,
+      to: recipients,
+      subject: input.subject,
+      html: input.htmlBody,
+    };
+    if (input.textBody && input.textBody.trim().length > 0) {
+      payload.text = input.textBody;
+    }
+    const resolvedReplyTo = (input.replyTo ?? env.EMAIL_REPLY_TO ?? "").trim();
+    if (resolvedReplyTo.length > 0) {
+      payload.reply_to = resolvedReplyTo;
+    }
+    if (input.tags && input.tags.length > 0) {
+      payload.tags = input.tags.slice(0, 10).map((t) => ({
+        name: t.name.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64),
+        value: t.value.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64),
+      }));
+    }
 
     return withTimeoutAndRetry(
       async (signal) => {
@@ -1056,19 +1106,48 @@ export class ResendEmailSenderAdapter implements EmailSenderPort {
           headers: {
             Authorization: `Bearer ${apiKey}`,
             "Content-Type": "application/json",
-            "Idempotency-Key": idempotencyKey,
+            "Idempotency-Key": safeIdempotencyKey,
           },
-          body: JSON.stringify({
-            from: env.EMAIL_FROM,
-            to: [input.to],
-            subject: input.subject,
-            html: input.htmlBody,
-          }),
+          body: JSON.stringify(payload),
           signal,
         });
 
         if (!res.ok) {
-          throw classifyHttpStatus(res.status, "resend");
+          let resendErrorDetail = "";
+          let resendErrorName = "";
+          try {
+            const errJson = (await res.json()) as {
+              message?: string;
+              name?: string;
+            };
+            resendErrorDetail = errJson.message ?? "";
+            resendErrorName = errJson.name ?? "";
+          } catch {
+            // Non-JSON upstream error body
+          }
+
+          phase5Logger.warn(
+            {
+              status: res.status,
+              resendErrorName,
+              resendErrorDetail,
+              from: env.EMAIL_FROM,
+              recipientCount: recipients.length,
+            },
+            "Resend transactional email delivery rejected"
+          );
+
+          const baseErr = classifyHttpStatus(res.status, "resend");
+          if (resendErrorDetail) {
+            throw new ProviderError({
+              category: baseErr.category,
+              code: baseErr.code,
+              message: `${baseErr.message}: ${resendErrorDetail}`,
+              retryable: baseErr.retryable,
+              retryAfterMs: baseErr.retryAfterMs,
+            });
+          }
+          throw baseErr;
         }
 
         const json = (await res.json()) as { id?: string };

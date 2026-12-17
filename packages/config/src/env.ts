@@ -112,7 +112,13 @@ export const EnvSchema = z
       .preprocess(
         (val) =>
           typeof val === "string" && val.trim() === "" ? undefined : val,
-        z.string().min(3).default("BrandToPost <hello@brandtopost.com>")
+        z.string().min(3).default("BrandToPost <hello@mail.brandtopost.com>")
+      ),
+    EMAIL_REPLY_TO: z
+      .preprocess(
+        (val) =>
+          typeof val === "string" && val.trim() === "" ? undefined : val,
+        z.string().min(3).default("support@brandtopost.com")
       ),
     STRIPE_SECRET_KEY: optionalNonEmpty,
     STRIPE_WEBHOOK_SECRET: optionalNonEmpty,
