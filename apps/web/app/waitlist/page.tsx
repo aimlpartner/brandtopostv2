@@ -140,11 +140,6 @@ export default function WaitlistPage() {
                 BrandToPost
               </span>
             </Link>
-
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0562EF]/10 border border-[#0562EF]/20 px-2.5 py-0.5 text-[11px] font-semibold text-[#0562EF] whitespace-nowrap shrink-0">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#0562EF] shrink-0" />
-              Early access
-            </span>
           </div>
 
           <Link
@@ -459,7 +454,7 @@ export default function WaitlistPage() {
         <div className="max-w-6xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs sm:text-sm">
           <div className="flex items-center gap-2.5">
             <img
-              src="/b2plogo.png"
+              src="/b2plogo-inverse.png"
               alt="BrandToPost logo"
               width={20}
               height={20}

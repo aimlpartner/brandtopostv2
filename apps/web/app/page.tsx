@@ -549,55 +549,42 @@ export default function HomePage() {
 
       <main className="flex-1">
         {/* SECTION 1: HERO (Pure #FFFFFF + Bold #0562EF) */}
-        <section className="bg-[#FFFFFF] pt-16 pb-20 sm:pt-24 sm:pb-28">
+        <section className="bg-[#FFFFFF] pt-14 pb-20 sm:pt-20 sm:pb-24">
           <div className="max-w-6xl mx-auto px-6">
-            <div className="max-w-4xl">
+            <div className="max-w-3xl">
               <p className="font-mono text-xs uppercase tracking-[0.14em] font-semibold text-[#0562EF]">
                 YOUR IDEAS. YOUR VOICE. YOUR BRAND.
               </p>
 
-              <h1 className="mt-5 font-display font-semibold text-5xl sm:text-7xl lg:text-[80px] leading-[0.96] text-[#0A0A0A] text-balance">
+              <h1 className="mt-4 font-display font-semibold text-5xl sm:text-7xl lg:text-[76px] leading-[0.98] text-[#0A0A0A] text-balance">
                 You have something worth saying.{" "}
                 <span className="text-[#0562EF]">Let’s get it out there.</span>
               </h1>
 
-              <p className="mt-6 max-w-2xl text-lg sm:text-2xl leading-snug font-medium text-[#0A0A0A]/80">
-                Turn everyday thoughts, expertise and conversations into content
-                that sounds like you—and helps the right people discover your
-                business.
+              <p className="mt-5 max-w-xl text-lg sm:text-xl leading-relaxed text-[#0A0A0A]/70">
+                Turn voice notes, rough thoughts, and real expertise into
+                brand-aware content that actually sounds like you.
               </p>
 
-              <p className="mt-4 max-w-2xl text-base leading-relaxed text-[#0A0A0A]/65">
-                You don’t need another blank content calendar or generic AI
-                post. Capture an idea by voice, text, link or image. BrandToPost
-                helps turn it into useful, brand-aware content you can review,
-                refine and share.
-              </p>
-
-              <div className="mt-9 flex flex-wrap items-center gap-4">
+              <div className="mt-8 flex flex-wrap items-center gap-3.5">
                 <Link
                   href="/waitlist"
-                  className="inline-flex items-center justify-center rounded-full bg-[#0562EF] hover:bg-[#0452C9] text-[#FFFFFF] font-semibold px-7 py-4 text-sm sm:text-base transition"
+                  className="inline-flex items-center justify-center rounded-full bg-[#0562EF] hover:bg-[#0452C9] text-[#FFFFFF] font-semibold px-7 py-3.5 text-sm sm:text-base transition"
                 >
                   Join early access →
                 </Link>
                 <a
                   href="#product-demo"
-                  className="inline-flex items-center justify-center rounded-full border border-[#0562EF]/25 hover:border-[#0562EF] text-[#0562EF] font-medium px-7 py-4 text-sm sm:text-base transition"
+                  className="inline-flex items-center justify-center rounded-full border border-[#0562EF]/25 hover:border-[#0562EF] text-[#0562EF] font-medium px-7 py-3.5 text-sm sm:text-base transition"
                 >
                   See how it works →
                 </a>
               </div>
-
-              <p className="mt-4 text-xs sm:text-sm text-[#0A0A0A]/55">
-                No writing skills required. No complicated setup. You stay in
-                control of what gets published.
-              </p>
             </div>
 
             {/* Interactive End-to-End Hero Workspace Simulation */}
           </div>
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-14 sm:mt-16">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-12 sm:mt-14">
             <HeroWorkspaceSim />
           </div>
         </section>
@@ -1231,7 +1218,7 @@ export default function HomePage() {
         <div className="max-w-6xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs sm:text-sm">
           <div className="flex items-center gap-2.5">
             <img
-              src="/b2plogo.png"
+              src="/b2plogo-inverse.png"
               alt="BrandToPost logo"
               width={20}
               height={20}
