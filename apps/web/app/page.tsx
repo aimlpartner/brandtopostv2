@@ -532,12 +532,6 @@ export default function HomePage() {
 
           <div className="flex items-center gap-2.5 sm:gap-4 text-xs sm:text-sm font-medium shrink-0">
             <Link
-              href="/login"
-              className="text-[#0A0A0A]/70 hover:text-[#0562EF] transition-colors whitespace-nowrap"
-            >
-              Log in
-            </Link>
-            <Link
               href="/waitlist"
               className="rounded-full bg-[#0562EF] hover:bg-[#0452C9] text-[#FFFFFF] font-semibold px-3.5 sm:px-5 py-2 sm:py-2.5 transition whitespace-nowrap"
             >
@@ -1241,12 +1235,6 @@ export default function HomePage() {
               className="hover:text-[#FFFFFF] transition-colors"
             >
               Waitlist
-            </Link>
-            <Link
-              href="/login"
-              className="hover:text-[#FFFFFF] transition-colors"
-            >
-              Log in
             </Link>
           </div>
         </div>

@@ -31,7 +31,7 @@ describe("Phase 5 Web Routes: /api/webhooks/livekit & /api/public/* magic links"
     resetEnvCache();
   });
 
-  it("allows unauthenticated access to /v/*, /r/*, /p/*, and /api/public/*", () => {
+  it("redirects non-waitlist routes to /waitlist during main waitlist-only launch", () => {
     for (const pathname of [
       "/v/v_tok123",
       "/r/r_tok123",
@@ -42,7 +42,8 @@ describe("Phase 5 Web Routes: /api/webhooks/livekit & /api/public/* magic links"
       "/api/webhooks/livekit",
     ]) {
       expect(evaluateRouteGate({ pathname, user: null })).toEqual({
-        action: "allow",
+        action: "redirect",
+        destination: "/waitlist",
       });
     }
   });

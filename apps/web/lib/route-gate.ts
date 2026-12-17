@@ -1,37 +1,27 @@
 import type { AuthenticatedSessionUser } from "@brandtopost/providers";
 
-const PUBLIC_PREFIXES = [
+/**
+ * Production (main) waitlist-only launch gate:
+ * Only the landing page (/), waitlist (/waitlist), /landing-v2 redirect, and
+ * public waitlist API (/api/public/waitlist) are exposed. All login and
+ * workspace routes redirect cleanly to /waitlist.
+ */
+const WAITLIST_PUBLIC_PREFIXES = [
   "/waitlist",
-  "/login",
   "/landing-v2",
-  "/waitlist",
-  "/auth/callback",
-  "/api/auth/logout",
-  "/demo",
-  "/v/",
-  "/r/",
-  "/p/",
-  "/api/public",
-  "/api/fake-r2",
-  "/api/inngest",
-  "/api/webhooks",
-  "/api/mcp",
-  "/mcp",
-  "/api/oauth",
-  "/api/billing",
-  "/.well-known",
+  "/api/public/waitlist",
 ] as const;
 
 export type RouteGateDecision =
   | { action: "allow" }
-  | { action: "redirect"; destination: "/login" | "/onboarding" | "/posts" };
+  | { action: "redirect"; destination: "/waitlist" };
 
 export function isPublicPathname(pathname: string): boolean {
-  if (pathname === "/" || pathname.endsWith(".html")) {
+  if (pathname === "/") {
     return true;
   }
-  return PUBLIC_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(prefix)
+  return WAITLIST_PUBLIC_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );
 }
 
@@ -43,25 +33,5 @@ export function evaluateRouteGate(input: {
     return { action: "allow" };
   }
 
-  if (!input.user) {
-    return { action: "redirect", destination: "/login" };
-  }
-
-  if (input.pathname.startsWith("/api/")) {
-    return { action: "allow" };
-  }
-
-  const isOnboardingRoute =
-    input.pathname === "/onboarding" ||
-    input.pathname.startsWith("/onboarding/");
-
-  if (!input.user.onboardingCompleted && !isOnboardingRoute) {
-    return { action: "redirect", destination: "/onboarding" };
-  }
-
-  if (input.user.onboardingCompleted && isOnboardingRoute) {
-    return { action: "redirect", destination: "/posts" };
-  }
-
-  return { action: "allow" };
+  return { action: "redirect", destination: "/waitlist" };
 }
