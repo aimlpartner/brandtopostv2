@@ -8,6 +8,7 @@ import type {
   LogoCandidate,
   PaidPlanTier,
   PlateSaliencyDto,
+  PreparedDailyPostContext,
   PublishPdfCmd,
   PublishPostCmd,
   ScrapedPostDto,
@@ -20,7 +21,9 @@ export type LlmTaskKind =
   | "style_cloner"
   | "art_director"
   | "team_rewriter"
-  | "brain_synthesizer";
+  | "brain_synthesizer"
+  | "starter_posts"
+  | "idea_suggestions";
 
 export interface SocialPublisherPort {
   createAuthUrl(input: {
@@ -45,6 +48,7 @@ export interface SocialPublisherPort {
   ): Promise<{ commentId: string }>;
   fetchAccountAnalytics(input: {
     externalAccountId: string;
+    externalTeamId?: string;
     days: number;
   }): Promise<AccountAnalyticsDto>;
 }
@@ -73,15 +77,93 @@ export interface ImagePlatePort {
   }): Promise<{ pngBuffer: Buffer; costMicros: number }>;
 }
 
+export interface ComposeBespokeVisualInput {
+  format: "single" | "pdf_deck";
+  aspectRatio: "4:5" | "1:1";
+  topic: string;
+  captionExcerpt: string;
+  authorSignature: string;
+  brandBlendUsed: boolean;
+  brandName?: string;
+  hasBrandLogo: boolean;
+  palette: {
+    primaryHex: string;
+    secondaryHex: string;
+    paperHex: string;
+    inkHex: string;
+    extraHexes?: string[];
+  };
+  fonts: {
+    displayFont: string;
+    bodyFont: string;
+  };
+  artMedium?: string;
+  artDirectionBrief?: string;
+  customArtDirection?: string;
+  slides: Array<{
+    slideIndex: number;
+    kind: "single" | "cover" | "body" | "closer";
+    eyebrow?: string;
+    headline: string;
+    supportingText?: string;
+  }>;
+  platePngBuffer?: Buffer;
+  plateSource?: "ai_generated" | "brand_asset";
+  plateAssetLabel?: string;
+  avoidRecentCompositions?: string[];
+  entropyNonce?: string;
+  repairContext?: {
+    previousStyleCss: string;
+    previousSlidesHtml: string;
+    renderedPngBuffer: Buffer;
+    qcCritique: string;
+  };
+}
+
 export interface VisionPort {
   analyzePlateSaliency(pngBuffer: Buffer): Promise<PlateSaliencyDto>;
+  composeBespokeVisual(input: ComposeBespokeVisualInput): Promise<{
+    styleCss: string;
+    slidesHtml: string;
+    compositionSummary: string;
+    costMicros: number;
+  }>;
   auditRenderedVisual(
     pngBuffer: Buffer,
-    intendedHeadline: string
+    intendedHeadline: string,
+    options?: {
+      brandBlendUsed?: boolean;
+      expectedPalette?: {
+        primaryHex: string;
+        secondaryHex?: string;
+        paperHex: string;
+        inkHex: string;
+      };
+      expectedFonts?: {
+        displayFont: string;
+        bodyFont: string;
+      };
+    }
   ): Promise<VisualQcDto>;
   extractBrandKitFromSite(input: {
     screenshotPng: Buffer;
     candidateLogos: LogoCandidate[];
+    websiteUrl?: string;
+    pageTitle?: string;
+    pageDescription?: string;
+    pageTextSnippet?: string;
+    detectedFonts?: string[];
+    detectedHexColors?: string[];
+    displayFontCandidates?: string[];
+    bodyFontCandidates?: string[];
+    cssColorTokens?: Array<{ role: string; hex: string; source: string }>;
+    screenshotPalette?: Array<{
+      hex: string;
+      pct: number;
+      saturation: number;
+      luminance: number;
+      isBackgroundLikely?: boolean;
+    }>;
   }): Promise<ExtractedBrandVisualsDto>;
 }
 
@@ -98,7 +180,7 @@ export interface BrowserRunPort {
     url: string,
     maxPages: number
   ): Promise<{
-    pages: Array<{ url: string; markdown: string }>;
+    pages: Array<{ url: string; title?: string; markdown: string }>;
     screenshotPng: Buffer;
     domAssets: DomAssetsDto;
   }>;
@@ -122,11 +204,21 @@ export interface VoiceAgentPort {
       phoneE164: string;
       callAttemptId: string;
       contextSummary: string;
+      workspaceId?: string;
+      founderName?: string;
+      mode?: "daily_phone_call" | "phone_verification";
+      verificationCode?: string;
+      preparedPost?: PreparedDailyPostContext;
     },
     idempotencyKey: string
   ): Promise<{ livekitCallId: string }>;
   dispatchVerificationCall(
-    input: { phoneE164: string; code: string },
+    input: {
+      phoneE164: string;
+      code: string;
+      workspaceId?: string;
+      founderName?: string;
+    },
     idempotencyKey: string
   ): Promise<{ livekitCallId: string }>;
 }
@@ -186,13 +278,18 @@ export interface ObjectStoragePort {
   deleteObject(key: string): Promise<void>;
 }
 
+export interface TransactionalEmailInput {
+  to: string | string[];
+  subject: string;
+  htmlBody: string;
+  textBody?: string;
+  replyTo?: string;
+  tags?: Array<{ name: string; value: string }>;
+}
+
 export interface EmailSenderPort {
   sendTransactionalEmail(
-    input: {
-      to: string;
-      subject: string;
-      htmlBody: string;
-    },
+    input: TransactionalEmailInput,
     idempotencyKey: string
   ): Promise<{ messageId: string }>;
 }

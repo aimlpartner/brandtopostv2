@@ -6,7 +6,11 @@ import type {
   UsageMetric,
 } from "@brandtopost/contracts";
 import { hashSecretToken } from "./voice-team-store";
-import { updateWorkspaceCoreState } from "./workspace-store";
+import { REAL_ICP_INSPIRATION_POSTS } from "./icp-inspiration-seed";
+import {
+  getExistingWorkspaceCoreState,
+  updateWorkspaceCoreState,
+} from "./workspace-store";
 import {
   isLivePostgresMode,
   scheduleGlobalArtifactsPostgresSync,
@@ -131,13 +135,16 @@ export function updateWorkspaceBillingState(
   mutator(next);
   next.updatedAtIso = new Date().toISOString();
   mem.billingByWorkspace.set(workspaceId, next);
+  scheduleWorkspacePostgresSync(workspaceId);
 
-  const usage = getWorkspaceMonthlyUsageSummary(workspaceId);
-  updateWorkspaceCoreState(workspaceId, (ws) => {
-    ws.plan = next.plan;
-    ws.visualsLimit = next.monthlyVisualsLimit;
-    ws.visualsUsed = usage.visualsUsed;
-  });
+  if (getExistingWorkspaceCoreState(workspaceId)) {
+    const usage = getWorkspaceMonthlyUsageSummary(workspaceId);
+    updateWorkspaceCoreState(workspaceId, (ws) => {
+      ws.plan = next.plan;
+      ws.visualsLimit = next.monthlyVisualsLimit;
+      ws.visualsUsed = usage.visualsUsed;
+    });
+  }
 
   return structuredClone(next);
 }
@@ -166,12 +173,15 @@ export function recordUsageLedgerEntry(input: {
     createdAtIso: now.toISOString(),
   };
   mem.usageLedgerByIdempotency.set(input.idempotencyKey, entry);
+  scheduleWorkspacePostgresSync(input.workspaceId);
 
-  const summary = getWorkspaceMonthlyUsageSummary(input.workspaceId, now);
-  updateWorkspaceCoreState(input.workspaceId, (ws) => {
-    ws.visualsUsed = summary.visualsUsed;
-    ws.visualsLimit = summary.visualsLimit;
-  });
+  if (getExistingWorkspaceCoreState(input.workspaceId)) {
+    const summary = getWorkspaceMonthlyUsageSummary(input.workspaceId, now);
+    updateWorkspaceCoreState(input.workspaceId, (ws) => {
+      ws.visualsUsed = summary.visualsUsed;
+      ws.visualsLimit = summary.visualsLimit;
+    });
+  }
 
   return { entry: structuredClone(entry), deduplicated: false };
 }
@@ -995,14 +1005,36 @@ export function getOrCreateWorkspaceInspirationState(
     return structuredClone(existing);
   }
 
-  const posts = SEEDED_INSPIRATION_POSTS.map((p) => structuredClone(p));
+  const liveMode = isLivePostgresMode();
+  const posts = liveMode
+    ? REAL_ICP_INSPIRATION_POSTS.map((p) => {
+        const cloned = structuredClone(p);
+        cloned.following = false;
+        cloned.saved = false;
+        return cloned;
+      })
+    : [
+        ...REAL_ICP_INSPIRATION_POSTS.map((p) => structuredClone(p)),
+        ...SEEDED_INSPIRATION_POSTS.map((p) => {
+          const cloned = structuredClone(p);
+          cloned.following = false;
+          cloned.saved = false;
+          return cloned;
+        }),
+      ];
   const followedSlugs = Array.from(
     new Set(posts.filter((p) => p.following).map((p) => p.creatorSlug))
   );
 
   const created: WorkspaceInspirationState = {
     workspaceId,
-    topics: ["All", "Artificial Intelligence", "Business Strategy", "Marketing"],
+    topics: [
+      "All",
+      "Artificial Intelligence",
+      "Business Strategy",
+      "Marketing",
+      "Career & Growth",
+    ],
     followedSlugs,
     posts,
     lastSyncedAtIso: new Date().toISOString(),

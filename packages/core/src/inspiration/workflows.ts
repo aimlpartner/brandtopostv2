@@ -136,15 +136,18 @@ export async function importInspirationCreatorWorkflow(input: {
   const medianBaseline =
     sortedEng[Math.floor(sortedEng.length / 2)] ?? 120;
 
+  const isLive = providers.mode === "live";
   const topScraped = scraped.posts[0];
   const outlier = topScraped
     ? computeCreatorOutlierScore({
-        likesCount: topScraped.likesCount + 180,
-        commentsCount: topScraped.commentsCount + 34,
-        repostsCount: topScraped.repostsCount + 9,
+        likesCount: isLive ? topScraped.likesCount : topScraped.likesCount + 180,
+        commentsCount: isLive ? topScraped.commentsCount : topScraped.commentsCount + 34,
+        repostsCount: isLive ? topScraped.repostsCount : topScraped.repostsCount + 9,
         baselineEngagement: medianBaseline,
       })
-    : 2.9;
+    : isLive
+      ? 1.0
+      : 2.9;
 
   const updated = updateWorkspaceInspirationState(input.workspaceId, (draft) => {
     if (!draft.followedSlugs.includes(slug)) {
@@ -161,26 +164,38 @@ export async function importInspirationCreatorWorkflow(input: {
 
     const bodyFull =
       topScraped?.bodyText ??
-      "Three real customer calls taught us more this week than 2 months of internal roadmap debates.";
+      (isLive
+        ? ""
+        : "Three real customer calls taught us more this week than 2 months of internal roadmap debates.");
     const newItem: InspirationPostItem = {
       id: `insp_${randomUUID().slice(0, 8)}`,
       creatorSlug: slug,
       author: scraped.profile.fullName,
       role: scraped.profile.headline || "B2B Operator",
-      avatar: scraped.profile.avatarUrl || "https://i.pravatar.cc/120?img=33",
+      avatar: isLive
+        ? scraped.profile.avatarUrl || ""
+        : scraped.profile.avatarUrl || "https://i.pravatar.cc/120?img=33",
       dateLabel: "Just synced",
       daysAgo: 1,
       topic: draft.topics[1] ?? "Business Strategy",
-      outlier: Math.max(2.4, outlier),
-      likes: (topScraped?.likesCount ?? 160) + 180,
-      comments: (topScraped?.commentsCount ?? 24) + 34,
-      reposts: (topScraped?.repostsCount ?? 6) + 9,
+      outlier: isLive ? outlier : Math.max(2.4, outlier),
+      likes: isLive
+        ? (topScraped?.likesCount ?? 0)
+        : (topScraped?.likesCount ?? 160) + 180,
+      comments: isLive
+        ? (topScraped?.commentsCount ?? 0)
+        : (topScraped?.commentsCount ?? 24) + 34,
+      reposts: isLive
+        ? (topScraped?.repostsCount ?? 0)
+        : (topScraped?.repostsCount ?? 6) + 9,
       following: true,
       saved: false,
       linkedinUrl:
         topScraped?.postUrl ?? `https://www.linkedin.com/in/${slug}`,
       preview: bodyFull.slice(0, 175),
-      full: `${bodyFull}\n\n1. Measure what buyers actually ask on calls.\n2. Ship the simplest fix first.\n3. Share plain numbers without corporate fluff.`,
+      full: isLive
+        ? bodyFull
+        : `${bodyFull}\n\n1. Measure what buyers actually ask on calls.\n2. Ship the simplest fix first.\n3. Share plain numbers without corporate fluff.`,
       media: {
         kind: "blueprint-card",
         kicker: "TRACKED CREATOR BREAKOUT",

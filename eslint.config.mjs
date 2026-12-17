@@ -12,7 +12,7 @@ export default tseslint.config(
       "**/.next/**",
       "**/dist/**",
       "**/.turbo/**",
-      "**/.trigger/**",
+      "**/.inngest/**",
       "**/coverage/**",
       "**/drizzle/**",
       "**/public/**",
@@ -122,7 +122,11 @@ export default tseslint.config(
   },
   {
     files: ["apps/**/*.ts", "apps/**/*.tsx", "packages/**/*.ts", "packages/**/*.tsx"],
-    ignores: ["packages/providers/**/*.ts", "packages/providers/**/*.tsx"],
+    ignores: [
+      "packages/providers/**/*.ts",
+      "packages/providers/**/*.tsx",
+      "apps/voice-agent/src/worker.ts",
+    ],
     rules: {
       "no-restricted-imports": [
         "error",

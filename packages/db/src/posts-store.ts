@@ -9,6 +9,7 @@ import type {
 import { getOrCreateWorkspaceCoreState } from "./workspace-store";
 import {
   isLivePostgresMode,
+  markWorkspacePostDeleted,
   scheduleWorkspacePostgresSync,
 } from "./postgres-sync";
 
@@ -40,6 +41,8 @@ export interface WorkspacePostRecord {
   visualSpec: VisualSpec | null;
   visualConceptLabel: string;
   customArtDirection: string;
+  brandAssetMode?: "none" | "auto" | "selected";
+  selectedBrandAssetId?: string | null;
   uploadedMediaDataUrl: string | null;
   finalAssetR2Key: string | null;
   qcScore: number | null;
@@ -229,8 +232,8 @@ function buildSeedPosts(workspaceId: string): WorkspacePostRecord[] {
       postType: "contrarian",
       topic: "Everyone tells founders to post daily AI templates",
       proof: "Audited 20 B2B accounts and reach dropped on 17",
-      voiceStyleId: "adam_robinson",
-      voiceName: "Adam Robinson",
+      voiceStyleId: "blunt_operator",
+      voiceName: "Blunt Operator",
       brandBlendUsed: brandBlend,
       bodyText:
         "Unpopular truth:\n\nDaily AI templates are quietly killing your LinkedIn pipeline.\n\nWe audited 20 B2B founder accounts running them. 17 watched their reach collapse.\n\nLast month a founder ditched templates, recorded a 2-minute raw voice note right after a call, and booked 6 inbound demos in 7 days.\n\nLinkedIn is rarely a writing problem. It is a capture problem.",
@@ -489,6 +492,7 @@ export function deleteWorkspacePostById(
   const current = getOrCreateWorkspacePosts(workspaceId);
   const filtered = current.filter((p) => p.id !== postId);
   getPostsMap().set(workspaceId, filtered);
+  markWorkspacePostDeleted(workspaceId, postId);
   scheduleWorkspacePostgresSync(workspaceId);
   return structuredClone(filtered);
 }

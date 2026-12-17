@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   findPublicMagicLinkByRawToken,
   getOrCreateVoiceAndTeamState,
+  getOrCreateWorkspaceCoreState,
   getOrCreateWorkspacePosts,
   updateVoiceAndTeamState,
 } from "@brandtopost/db";
@@ -14,6 +15,7 @@ import {
   sendTeammateDraftLinkWorkflow,
   upsertTeammateProfileWorkflow,
 } from "../team/workflows";
+import { getProviders } from "@brandtopost/providers";
 import {
   actOnPublicCallPreviewByToken,
   completeDailyCallAndAutopostWorkflow,
@@ -25,12 +27,15 @@ import {
   handleDailyCallNoAnswerWorkflow,
   mintExecVoiceLinkWorkflow,
   normalizeUsPhoneToE164,
+  prepareDailyCallPostContextWorkflow,
   reconcileLiveKitWebhookEvent,
   runAudioRetentionPurgeCronWorkflow,
   runPublishScheduledPostWorkflow,
   runVoiceFanOutPostsWorkflow,
   saveDailyCallScheduleWorkflow,
+  startLiveTestCallWorkflow,
   startPhoneVerificationCallWorkflow,
+  validateUsPhoneInput,
 } from "../index";
 
 describe("@brandtopost/core Phase 5 Voice, Daily Call, Magic Links & Team workflows", () => {
@@ -169,6 +174,8 @@ describe("@brandtopost/core Phase 5 Voice, Daily Call, Magic Links & Team workfl
     });
     expect(completed.previewCancelUrl).toContain("/p/");
     expect(completed.post.status).toBe("scheduled");
+    expect(completed.post.topic).toContain("We cut 6 setup questions");
+    expect(completed.recording.title).toContain("We cut 6 setup questions");
 
     const previewToken = completed.previewCancelUrl!.split("/p/")[1]!;
     const previewView = getPublicCallPreviewByToken(previewToken);
@@ -331,5 +338,250 @@ describe("@brandtopost/core Phase 5 Voice, Daily Call, Magic Links & Team workfl
 
     const wsPosts = getOrCreateWorkspacePosts(workspaceId);
     expect(wsPosts.some((p) => p.sourceKind === "team")).toBe(true);
+  });
+
+  it("validates reserved US area codes and reports live SIP verification & test-call errors cleanly", async () => {
+    const reservedCheck = validateUsPhoneInput("9883002336");
+    expect(reservedCheck.ok).toBe(false);
+    if (!reservedCheck.ok) {
+      expect(reservedCheck.error).toContain("988");
+    }
+
+    const workspaceId = randomUUID();
+    const providers = getProviders();
+    const mutableProviders = providers as unknown as {
+      mode: "fake" | "live";
+    };
+    const prevMode = providers.mode;
+    const prevVerify = providers.voiceAgent.dispatchVerificationCall.bind(
+      providers.voiceAgent
+    );
+    const prevOutbound = providers.voiceAgent.dispatchOutboundUsCall.bind(
+      providers.voiceAgent
+    );
+
+    try {
+      // 1. Live verification failure returns ok=false cleanly and prunes stale pending OTP
+      mutableProviders.mode = "live";
+      providers.voiceAgent.dispatchVerificationCall = async () => {
+        throw new Error("LiveKit outbound SIP trunk is still set to a placeholder.");
+      };
+
+      const verifyFail = await startPhoneVerificationCallWorkflow({
+        workspaceId,
+        rawPhone: "(415) 890-4329",
+      });
+      expect(verifyFail.ok).toBe(false);
+      expect(verifyFail.error).toContain("placeholder");
+      expect(
+        getOrCreateVoiceAndTeamState(
+          workspaceId
+        ).callSchedule.verifications.filter((v) => !v.verifiedAtIso)
+      ).toHaveLength(0);
+
+      // 2. Live verification + OTP confirmation followed by live test call success & failure handling
+      providers.voiceAgent.dispatchVerificationCall = prevVerify;
+      const verifyOk = await startPhoneVerificationCallWorkflow({
+        workspaceId,
+        rawPhone: "(415) 890-4329",
+      });
+      expect(verifyOk.ok).toBe(true);
+      expect(verifyOk.livekitCallId).toBeTruthy();
+
+      mutableProviders.mode = "fake";
+      const fakeOtp = await startPhoneVerificationCallWorkflow({
+        workspaceId,
+        rawPhone: "(415) 890-4329",
+      });
+      confirmPhoneVerificationCodeWorkflow({
+        workspaceId,
+        code: fakeOtp.devPreviewCode!,
+        tcpaConsented: true,
+      });
+
+      mutableProviders.mode = "live";
+      providers.voiceAgent.dispatchOutboundUsCall = async () => ({
+        livekitCallId: "PA_test_sip_call_123",
+      });
+      const liveTestOk = await startLiveTestCallWorkflow({ workspaceId });
+      expect(liveTestOk.ok).toBe(true);
+      expect(liveTestOk.livekitCallId).toBe("PA_test_sip_call_123");
+      const afterOk = getOrCreateVoiceAndTeamState(workspaceId);
+      expect(afterOk.recordings[0]?.dailyCallStatus).toBe("dialing");
+
+      providers.voiceAgent.dispatchOutboundUsCall = async () => {
+        throw new Error("SIP 486 Busy Here");
+      };
+      const liveTestFail = await startLiveTestCallWorkflow({ workspaceId });
+      expect(liveTestFail.ok).toBe(false);
+      expect(liveTestFail.error).toContain("486");
+      const afterFail = getOrCreateVoiceAndTeamState(workspaceId);
+      expect(afterFail.recordings[0]?.status).toBe("failed");
+    } finally {
+      mutableProviders.mode = prevMode;
+      providers.voiceAgent.dispatchVerificationCall = prevVerify;
+      providers.voiceAgent.dispatchOutboundUsCall = prevOutbound;
+    }
+  });
+
+  it("prepares today's post before dialing, preserves it when extra input is skipped, emails link when requested, and handles customer problems for today vs later", async () => {
+    const workspaceId = randomUUID();
+    const providers = getProviders();
+    const prevOutbound = providers.voiceAgent.dispatchOutboundUsCall.bind(
+      providers.voiceAgent
+    );
+    const prevSendEmail = providers.email.sendTransactionalEmail.bind(
+      providers.email
+    );
+
+    const sentEmails: Array<{
+      to: string | string[];
+      subject: string;
+      htmlBody: string;
+      textBody?: string;
+    }> = [];
+    const dispatchedCalls: Array<{
+      preparedPostId?: string;
+      preparedTopic?: string;
+    }> = [];
+
+    try {
+      // Seed verified phone + owner email
+      const otp = await startPhoneVerificationCallWorkflow({
+        workspaceId,
+        rawPhone: "(415) 555-2671",
+      });
+      confirmPhoneVerificationCodeWorkflow({
+        workspaceId,
+        code: otp.devPreviewCode!,
+        tcpaConsented: true,
+      });
+      updateVoiceAndTeamState(workspaceId, (draft) => {
+        if (draft.teamMembers[0]) {
+          draft.teamMembers[0].email = "garvit@brandtopost.com";
+        }
+      });
+
+      const prepared = await prepareDailyCallPostContextWorkflow({ workspaceId });
+      expect(prepared.postId).toBeTruthy();
+      expect(prepared.topic.length).toBeGreaterThan(5);
+
+      const originalBody = getOrCreateWorkspacePosts(workspaceId).find(
+        (p) => p.id === prepared.postId
+      )!.bodyText;
+
+      providers.voiceAgent.dispatchOutboundUsCall = async (input) => {
+        dispatchedCalls.push({
+          preparedPostId: input.preparedPost?.postId,
+          preparedTopic: input.preparedPost?.topic,
+        });
+        return { livekitCallId: "PA_test_prepared_call" };
+      };
+      providers.email.sendTransactionalEmail = async (input, key) => {
+        sentEmails.push(input);
+        return prevSendEmail(input, key);
+      };
+
+      const started = await startLiveTestCallWorkflow({ workspaceId });
+      expect(started.ok).toBe(true);
+      expect(dispatchedCalls[0]?.preparedPostId).toBe(prepared.postId);
+
+      // Case A: User says sounds good as is, shares a customer problem for LATER, and asks for post link after call
+      await reconcileLiveKitWebhookEvent({
+        eventId: `lk_evt_keep_${workspaceId}`,
+        event: "call.completed",
+        workspaceId,
+        sessionId: started.recordingId,
+        transcriptText:
+          "AI: Hey! Ready for today's post?\n\nGarvit: Sounds good as is. Oh, a customer mentioned they hate writing hooks from scratch, save that for later. Yes, send me the post link.",
+        durationSec: 118,
+        callOutcome: {
+          preparedPostId: prepared.postId,
+          additionNotes: [],
+          sendPostLinkAfterCall: true,
+          postLinkPreferenceAsked: true,
+          customerProblems: [
+            {
+              id: "prob_1",
+              problemSummary:
+                "Customers struggle to write authentic LinkedIn hooks from scratch",
+              customerContext: "Mentioned during onboarding review",
+              postTiming: "later",
+            },
+          ],
+          userTranscriptText:
+            "Sounds good as is. A customer mentioned they hate writing hooks from scratch, save that for later. Yes, send me the post link.",
+        },
+      });
+
+      const postsAfterKeep = getOrCreateWorkspacePosts(workspaceId);
+      const keptPost = postsAfterKeep.find((p) => p.id === prepared.postId)!;
+      expect(keptPost.bodyText).toBe(originalBody);
+      expect(keptPost.status).toBe("scheduled");
+
+      const laterProblemPost = postsAfterKeep.find(
+        (p) =>
+          p.status === "planned" &&
+          p.topic.includes("Customers struggle to write authentic LinkedIn hooks")
+      );
+      expect(laterProblemPost).toBeDefined();
+
+      const brainAfterKeep = getOrCreateWorkspaceCoreState({
+        workspaceId,
+        ownerUserId: workspaceId,
+        fullName: "Garvit",
+      });
+      expect(
+        brainAfterKeep.brain.stories.some((s) =>
+          s.title.includes("Customers struggle to write authentic LinkedIn hooks")
+        )
+      ).toBe(true);
+
+      expect(sentEmails.length).toBe(1);
+      expect(sentEmails[0]?.to).toBe("garvit@brandtopost.com");
+      expect(sentEmails[0]?.htmlBody).toContain("/p/");
+
+      // Case B: New customer problem chosen for TODAY bumps the earlier scheduled prepared post to planned
+      const session2 = randomUUID();
+      await reconcileLiveKitWebhookEvent({
+        eventId: `lk_evt_today_${workspaceId}`,
+        event: "call.completed",
+        workspaceId,
+        sessionId: session2,
+        transcriptText:
+          "Garvit: Let's actually post today about customers losing 3 hours a week formatting carousels.",
+        durationSec: 75,
+        callOutcome: {
+          preparedPostId: prepared.postId,
+          additionNotes: [],
+          sendPostLinkAfterCall: false,
+          postLinkPreferenceAsked: true,
+          customerProblems: [
+            {
+              id: "prob_1",
+              problemSummary:
+                "Teams lose 3 hours a week manually formatting LinkedIn carousels",
+              postTiming: "today",
+            },
+          ],
+        },
+      });
+
+      const postsAfterToday = getOrCreateWorkspacePosts(workspaceId);
+      const bumpedPrepared = postsAfterToday.find(
+        (p) => p.id === prepared.postId
+      )!;
+      expect(bumpedPrepared.status).toBe("planned");
+
+      const todayCustomerPost = postsAfterToday.find(
+        (p) =>
+          p.status === "scheduled" &&
+          p.topic.includes("Teams lose 3 hours a week")
+      );
+      expect(todayCustomerPost).toBeDefined();
+    } finally {
+      providers.voiceAgent.dispatchOutboundUsCall = prevOutbound;
+      providers.email.sendTransactionalEmail = prevSendEmail;
+    }
   });
 });

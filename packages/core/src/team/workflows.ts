@@ -18,7 +18,7 @@ import {
 } from "@brandtopost/db";
 import { autoCleanCaptionText, inspectAndCleanCaption } from "@brandtopost/lint";
 import { getCorrelationId } from "@brandtopost/observability";
-import { getProviders } from "@brandtopost/providers";
+import { getProviders, renderTeammateDraftEmail } from "@brandtopost/providers";
 import { recomputeWorkspaceScheduledCount } from "../publishing/workflows";
 
 const AVATAR_PALETTE = [
@@ -301,14 +301,32 @@ export async function sendTeammateDraftLinkWorkflow(input: {
   );
 
   const rawToken = targetDraft?.shareToken ?? "";
-  const shareUrl = `${env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "")}/r/${rawToken}`;
+  const baseAppUrl = env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
+  const shareUrl = `${baseAppUrl}/r/${rawToken}`;
 
   if (member?.email && targetDraft) {
+    const core = getOrCreateWorkspaceCoreState({
+      workspaceId: input.workspaceId,
+      ownerUserId: input.workspaceId,
+      fullName: "Your teammate",
+    });
+    const renderedEmail = renderTeammateDraftEmail({
+      recipientFirstName: member.firstName,
+      recipientFullName: member.fullName,
+      roleTitle: member.roleTitle,
+      senderName: core.brain.displayName,
+      postBody: targetDraft.bodyText,
+      shareUrl,
+      appUrl: baseAppUrl,
+    });
+
     await providers.email.sendTransactionalEmail(
       {
         to: member.email,
-        subject: `LinkedIn post ready for ${member.firstName} (no login needed)`,
-        htmlBody: `<p>Hi ${member.firstName}, here is your tailored LinkedIn draft:</p><pre>${targetDraft.bodyText}</pre><p><a href="${shareUrl}">Open &amp; copy in 1 click</a></p>`,
+        subject: renderedEmail.subject,
+        htmlBody: renderedEmail.htmlBody,
+        textBody: renderedEmail.textBody,
+        tags: [{ name: "category", value: "team_draft" }],
       },
       `email:team_draft:${targetDraft.id}`
     );

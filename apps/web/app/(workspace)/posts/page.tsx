@@ -3,11 +3,13 @@ import {
   getOrCreateWorkspacePosts,
 } from "@brandtopost/db";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { getCurrentSessionUser } from "@/lib/session";
 import { PostsStudio } from "./_components/posts-studio";
 
 async function PostsWorkspaceContent() {
+  await connection();
   const user = await getCurrentSessionUser();
   if (!user) {
     redirect("/login");

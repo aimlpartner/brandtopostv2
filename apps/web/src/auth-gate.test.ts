@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateRouteGate } from "../lib/route-gate";
+import { evaluateRouteGate, isPublicPathname } from "../lib/route-gate";
 
 describe("@brandtopost/web route gate (Section 2.1)", () => {
   it("allows public routes without session", () => {
@@ -17,6 +17,13 @@ describe("@brandtopost/web route gate (Section 2.1)", () => {
     ).toEqual({ action: "allow" });
     expect(
       evaluateRouteGate({ pathname: "/api/webhooks/bundle-social", user: null })
+    ).toEqual({ action: "allow" });
+    expect(
+      evaluateRouteGate({ pathname: "/api/inngest", user: null })
+    ).toEqual({ action: "allow" });
+    expect(isPublicPathname("/api/auth/logout")).toBe(true);
+    expect(
+      evaluateRouteGate({ pathname: "/api/auth/logout", user: null })
     ).toEqual({ action: "allow" });
   });
 

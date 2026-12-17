@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { GEMINI_MODELS, getEnv } from "@brandtopost/config";
-import { UsPhoneE164Schema, type PaidPlanTier } from "@brandtopost/contracts";
+import {
+  UsPhoneE164Schema,
+  type PaidPlanTier,
+  type PreparedDailyPostContext,
+} from "@brandtopost/contracts";
 import type { z } from "zod";
 import { ProviderError } from "./errors";
 import { FakeJobQueueAdapter } from "./job-queue";
@@ -11,6 +15,7 @@ import type {
   AuthSessionPort,
   BillingPort,
   BrowserRunPort,
+  ComposeBespokeVisualInput,
   EmailSenderPort,
   ImagePlatePort,
   LinkedInScraperPort,
@@ -332,11 +337,59 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
       case "art_director": {
         const format =
           variables.visualFormat === "pdf_deck" ? "pdf_deck" : "single";
+        const rawBrandPal =
+          variables.brandPalette && typeof variables.brandPalette === "object"
+            ? (variables.brandPalette as Record<string, unknown>)
+            : null;
+        const rawBrandFonts =
+          variables.brandFonts && typeof variables.brandFonts === "object"
+            ? (variables.brandFonts as Record<string, unknown>)
+            : null;
         const accentHex =
-          typeof variables.accentHex === "string" &&
-          /^#[0-9A-Fa-f]{6}$/.test(variables.accentHex)
-            ? variables.accentHex
-            : "#134E8E";
+          brandBlend &&
+          typeof rawBrandPal?.primaryHex === "string" &&
+          /^#[0-9A-Fa-f]{6}$/.test(rawBrandPal.primaryHex)
+            ? rawBrandPal.primaryHex
+            : typeof variables.accentHex === "string" &&
+                /^#[0-9A-Fa-f]{6}$/.test(variables.accentHex)
+              ? variables.accentHex
+              : brandBlend
+                ? "#134E8E"
+                : "#264653";
+        const secondaryHex =
+          brandBlend &&
+          typeof rawBrandPal?.secondaryHex === "string" &&
+          /^#[0-9A-Fa-f]{6}$/.test(rawBrandPal.secondaryHex)
+            ? rawBrandPal.secondaryHex
+            : accentHex;
+        const paperHex =
+          brandBlend &&
+          typeof rawBrandPal?.paperHex === "string" &&
+          /^#[0-9A-Fa-f]{6}$/.test(rawBrandPal.paperHex)
+            ? rawBrandPal.paperHex
+            : "#F7F6F2";
+        const inkHex =
+          brandBlend &&
+          typeof rawBrandPal?.inkHex === "string" &&
+          /^#[0-9A-Fa-f]{6}$/.test(rawBrandPal.inkHex)
+            ? rawBrandPal.inkHex
+            : "#121210";
+        const displayFont =
+          brandBlend &&
+          typeof rawBrandFonts?.displayFont === "string" &&
+          rawBrandFonts.displayFont.trim()
+            ? rawBrandFonts.displayFont.trim()
+            : brandBlend
+              ? "Instrument Serif"
+              : "Fraunces";
+        const bodyFont =
+          brandBlend &&
+          typeof rawBrandFonts?.bodyFont === "string" &&
+          rawBrandFonts.bodyFont.trim()
+            ? rawBrandFonts.bodyFont.trim()
+            : brandBlend
+              ? "Inter"
+              : "DM Sans";
         const authorSig =
           typeof variables.authorSignature === "string" &&
           variables.authorSignature.trim()
@@ -359,6 +412,16 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
             : format === "pdf_deck"
               ? "matte_text_plate"
               : "editorial_still_life";
+        const needsAiPlate =
+          variables.preferAiPlate === true ||
+          visualFamily === "editorial_still_life" ||
+          visualFamily === "ink_sketch";
+        const artMedium =
+          visualFamily === "ink_sketch"
+            ? "Hand-drawn Editorial Ink"
+            : visualFamily === "vector_svg_data"
+              ? "Bespoke Vector Diagram"
+              : "Tactile Editorial Study";
 
         const headlineShort =
           topic.split(/\s+/).slice(0, 7).join(" ").slice(0, 52) ||
@@ -371,15 +434,19 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
             visualFamily,
             brandBlendUsed: brandBlend,
             palette: {
-              paperHex: "#F7F6F2",
-              inkHex: "#121210",
+              paperHex,
+              inkHex,
               accentHex,
+              secondaryHex,
             },
             fonts: {
-              displayFont: "Instrument Serif",
-              bodyFont: "Inter",
+              displayFont,
+              bodyFont,
             },
             authorSignature: authorSig,
+            artMedium,
+            compositionSummary: `Multi-slide bespoke narrative for "${headlineShort}"`,
+            needsAiPlate: false,
             slides: [
               {
                 slideIndex: 0,
@@ -486,15 +553,19 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
           visualFamily,
           brandBlendUsed: brandBlend,
           palette: {
-            paperHex: "#F7F6F2",
-            inkHex: "#121210",
+            paperHex,
+            inkHex,
             accentHex,
+            secondaryHex,
           },
           fonts: {
-            displayFont: "Instrument Serif",
-            bodyFont: "Inter",
+            displayFont,
+            bodyFont,
           },
           authorSignature: authorSig,
+          artMedium,
+          compositionSummary: `Asymmetric editorial composition for "${headlineShort}"`,
+          needsAiPlate,
           slides: [
             {
               slideIndex: 0,
@@ -507,7 +578,7 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
               layoutMode: singleLayoutMode,
               cleanPlatePrompt:
                 customDirection ||
-                "Two matte ceramic blocks on warm limestone, upper right subject, wide negative space lower left, soft morning light, strictly no text, no people",
+                "Architectural concrete gallery wall lit by sharp diagonal afternoon sun, calm minimalist limestone floor",
               solvedBox: {
                 origin_x: 0.08,
                 origin_y: 0.62,
@@ -532,6 +603,97 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
           battlecards: "Zero generic AI slop; 100% vector typography.",
           lexicon: "Direct, numerical, zero corporate jargon.",
         };
+      case "starter_posts": {
+        const brand =
+          typeof variables.brandName === "string" && variables.brandName.trim()
+            ? variables.brandName.trim()
+            : "Our team";
+        const offer =
+          typeof variables.offerSummary === "string" && variables.offerSummary.trim()
+            ? variables.offerSummary.trim()
+            : `${brand} helps operators ship focused work faster.`;
+        return {
+          quotePost: {
+            lines: [
+              `What most buyers miss about ${brand}:`,
+              offer,
+              "Real proof beats polished pitch decks every single week.",
+            ],
+            quoteHeadline: `${brand}: proof from real work beats generic pitch decks.`,
+          },
+          comparisonPost: {
+            lines: [
+              `Here is the difference we see every week with ${brand}:`,
+              offer,
+              "Teams switch when speed meets verified trust.",
+            ],
+            compLeftTitle: "Status Quo",
+            compLeftStat: "Slow manual outreach & unverified referrals",
+            compRightTitle: brand,
+            compRightStat: "Direct, verified execution from day one",
+          },
+          carouselPost: {
+            lines: [
+              `How ${brand} approaches the workflow end to end:`,
+              "Save this 5-slide breakdown for your team.",
+            ],
+            slides: [
+              `01 · How ${brand} works in practice`,
+              "02 · Replace guesswork with verified proof",
+              "03 · Keep every handoff clear & measurable",
+              "04 · Ship repeatable outcomes weekly",
+              `05 · Learn more with ${brand}`,
+            ],
+          },
+        };
+      }
+      case "idea_suggestions": {
+        const brand =
+          typeof variables.brandName === "string" && variables.brandName.trim()
+            ? variables.brandName.trim()
+            : "";
+        const offer =
+          typeof variables.brandOneLiner === "string" &&
+          variables.brandOneLiner.trim()
+            ? variables.brandOneLiner.trim()
+            : "";
+        const voice =
+          typeof variables.voiceStyleName === "string" &&
+          variables.voiceStyleName.trim()
+            ? variables.voiceStyleName.trim()
+            : "your voice";
+        const subject = brand || "our work";
+        return {
+          ideas: [
+            {
+              label: brand ? `Inside ${brand}` : "Real lesson this week",
+              type: "story",
+              topic: offer
+                ? `What building ${brand} taught us: ${offer.slice(0, 140)}`
+                : `A real lesson from this week's work shared in ${voice}`,
+              proof: "",
+            },
+            {
+              label: brand ? `Why ${brand} exists` : "Contrarian industry take",
+              type: "contrarian",
+              topic: `The broken status quo we keep seeing across ${subject} and what works better instead`,
+              proof: "",
+            },
+            {
+              label: "How we actually do it",
+              type: "howto",
+              topic: `A practical 3-step breakdown of how we approach ${subject} without wasted motion`,
+              proof: "",
+            },
+            {
+              label: "Behind the build",
+              type: "bts",
+              topic: `One honest behind-the-scenes trade-off we made recently while working on ${subject}`,
+              proof: "",
+            },
+          ],
+        };
+      }
     }
   }
 
@@ -587,7 +749,81 @@ export class FakeVisionAdapter implements VisionPort {
     };
   }
 
-  async auditRenderedVisual(_pngBuffer: Buffer, _intendedHeadline: string) {
+  async composeBespokeVisual(input: ComposeBespokeVisualInput) {
+    const hasPlate = Boolean(input.platePngBuffer);
+    const total = input.slides.length;
+    const styleCss = `
+      .slide { background: var(--brand-paper); color: var(--brand-ink); font-family: var(--font-body); }
+      .bespoke-wrap { position: relative; width: 100%; height: 100%; padding: 64px; display: flex; flex-direction: column; justify-content: space-between; z-index: 2; }
+      .bespoke-plate { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0.28; z-index: 0; }
+      .bespoke-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+      .bespoke-eyebrow { font-size: 15px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--brand-primary); }
+      .bespoke-title { font-family: var(--font-display); font-size: 64px; line-height: 1.05; color: var(--brand-ink); text-wrap: balance; }
+      .bespoke-sub { font-size: 26px; line-height: 1.42; color: var(--brand-ink); opacity: 0.85; margin-top: 20px; }
+      .bespoke-foot { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--brand-primary); padding-top: 20px; font-size: 18px; }
+      .bespoke-logo { height: 42px; width: auto; max-width: 160px; object-fit: contain; }
+    `.trim();
+
+    const slidesHtml = input.slides
+      .map((s, idx) => {
+        const plateTag =
+          hasPlate && idx === 0
+            ? `<img class="bespoke-plate" src="{{PLATE_0}}" alt="" />`
+            : "";
+        const logoTag =
+          input.brandBlendUsed && input.hasBrandLogo
+            ? `<img class="bespoke-logo" src="{{BRAND_LOGO}}" alt="${input.brandName ?? "Brand"}" />`
+            : "";
+        const pager =
+          total > 1
+            ? `<span>${String(idx + 1).padStart(2, "0")} / ${String(total).padStart(2, "0")}</span>`
+            : "";
+        return `<section class="slide">
+          ${plateTag}
+          <div class="bespoke-wrap">
+            <div class="bespoke-head">
+              <span class="bespoke-eyebrow">${s.eyebrow ?? input.artMedium ?? "Editorial Note"}</span>
+              ${pager}
+            </div>
+            <div>
+              <h1 class="bespoke-title">${s.headline}</h1>
+              ${s.supportingText ? `<p class="bespoke-sub">${s.supportingText}</p>` : ""}
+            </div>
+            <div class="bespoke-foot">
+              <span>${input.authorSignature}${input.brandBlendUsed && input.brandName ? ` · ${input.brandName}` : ""}</span>
+              ${logoTag}
+            </div>
+          </div>
+        </section>`;
+      })
+      .join("\n");
+
+    const tag = input.entropyNonce ? ` [${input.entropyNonce}]` : "";
+    return {
+      styleCss,
+      slidesHtml,
+      compositionSummary: `Bespoke ${input.artMedium ?? "editorial"} layout for "${input.topic.slice(0, 60)}"${tag}`,
+      costMicros: 0,
+    };
+  }
+
+  async auditRenderedVisual(
+    _pngBuffer: Buffer,
+    _intendedHeadline: string,
+    _options?: {
+      brandBlendUsed?: boolean;
+      expectedPalette?: {
+        primaryHex: string;
+        secondaryHex?: string;
+        paperHex: string;
+        inkHex: string;
+      };
+      expectedFonts?: {
+        displayFont: string;
+        bodyFont: string;
+      };
+    }
+  ) {
     return {
       face_or_subject_overlap: false,
       logo_collision: false,
@@ -595,6 +831,7 @@ export class FakeVisionAdapter implements VisionPort {
       mobile_readability_pass: true,
       whitespace_cleanliness_score: 9,
       fix_action: "none" as const,
+      critique: "Clean editorial hierarchy.",
     };
   }
 
@@ -648,6 +885,22 @@ export class FakeBrowserRunAdapter implements BrowserRunPort {
             url: `${url.replace(/\/$/, "")}/logo.svg`,
             format: "svg" as const,
             altText: "Brand Logo",
+          },
+        ],
+        mediaCandidates: [
+          {
+            url: `${url.replace(/\/$/, "")}/images/hero-showcase.jpg`,
+            altText: "Product showcase hero",
+            kind: "photo" as const,
+            width: 1200,
+            height: 800,
+          },
+          {
+            url: `${url.replace(/\/$/, "")}/images/studio-team.jpg`,
+            altText: "Team workspace scene",
+            kind: "photo" as const,
+            width: 1200,
+            height: 900,
           },
         ],
       },
@@ -709,6 +962,11 @@ export class FakeVoiceAgentAdapter implements VoiceAgentPort {
       phoneE164: string;
       callAttemptId: string;
       contextSummary: string;
+      workspaceId?: string;
+      founderName?: string;
+      mode?: "daily_phone_call" | "phone_verification";
+      verificationCode?: string;
+      preparedPost?: PreparedDailyPostContext;
     },
     idempotencyKey: string
   ) {
@@ -733,7 +991,12 @@ export class FakeVoiceAgentAdapter implements VoiceAgentPort {
   }
 
   async dispatchVerificationCall(
-    input: { phoneE164: string; code: string },
+    input: {
+      phoneE164: string;
+      code: string;
+      workspaceId?: string;
+      founderName?: string;
+    },
     idempotencyKey: string
   ) {
     return this.dispatchOutboundUsCall(
@@ -900,9 +1163,26 @@ export class FakeObjectStorageAdapter implements ObjectStoragePort {
 
 export class FakeEmailSenderAdapter implements EmailSenderPort {
   private readonly sentByIdempotency = new Map<string, { messageId: string }>();
+  public readonly sentEmails: Array<{
+    idempotencyKey: string;
+    messageId: string;
+    to: string[];
+    subject: string;
+    htmlBody: string;
+    textBody?: string;
+    replyTo?: string;
+    tags?: Array<{ name: string; value: string }>;
+  }> = [];
 
   async sendTransactionalEmail(
-    _input: { to: string; subject: string; htmlBody: string },
+    input: {
+      to: string | string[];
+      subject: string;
+      htmlBody: string;
+      textBody?: string;
+      replyTo?: string;
+      tags?: Array<{ name: string; value: string }>;
+    },
     idempotencyKey: string
   ) {
     const existing = this.sentByIdempotency.get(idempotencyKey);
@@ -912,6 +1192,16 @@ export class FakeEmailSenderAdapter implements EmailSenderPort {
       messageId: `fake_email_${createHash("sha256").update(idempotencyKey).digest("hex").slice(0, 12)}`,
     };
     this.sentByIdempotency.set(idempotencyKey, created);
+    this.sentEmails.push({
+      idempotencyKey,
+      messageId: created.messageId,
+      to: Array.isArray(input.to) ? input.to : [input.to],
+      subject: input.subject,
+      htmlBody: input.htmlBody,
+      textBody: input.textBody,
+      replyTo: input.replyTo,
+      tags: input.tags,
+    });
     return created;
   }
 }

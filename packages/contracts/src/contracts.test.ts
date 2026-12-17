@@ -3,6 +3,7 @@ import {
   PostDraftJsonSchema,
   QUEUE_CONFIGS,
   TASK_IDS,
+  toInngestEventName,
   UsPhoneE164Schema,
   VisualSpecSchema,
   VoiceProfileV6Schema,
@@ -11,8 +12,14 @@ import {
 describe("@brandtopost/contracts", () => {
   it("enforces US-only +1 E.164 phone numbers", () => {
     expect(UsPhoneE164Schema.safeParse("+14155552671").success).toBe(true);
+    expect(UsPhoneE164Schema.safeParse("+14158904321").success).toBe(true);
     expect(UsPhoneE164Schema.safeParse("+919876543210").success).toBe(false);
     expect(UsPhoneE164Schema.safeParse("4155552671").success).toBe(false);
+    expect(UsPhoneE164Schema.safeParse("+19883002336").success).toBe(false);
+    expect(UsPhoneE164Schema.safeParse("+19115551234").success).toBe(false);
+    expect(UsPhoneE164Schema.safeParse("+12115551234").success).toBe(false);
+    expect(UsPhoneE164Schema.safeParse("+15555551234").success).toBe(false);
+    expect(UsPhoneE164Schema.safeParse("+14150551234").success).toBe(false);
   });
 
   it("validates VisualSpec JSON with continuous solved coordinates", () => {
@@ -77,9 +84,12 @@ describe("@brandtopost/contracts", () => {
     expect(draft.antiSlopClean).toBe(true);
   });
 
-  it("exposes all 20 Trigger.dev task IDs and 7 queue configs", () => {
+  it("exposes all 20 Inngest task IDs, event names, and 7 queue configs", () => {
     expect(Object.keys(TASK_IDS)).toHaveLength(20);
     expect(Object.keys(QUEUE_CONFIGS)).toHaveLength(7);
     expect(QUEUE_CONFIGS.publisherBundle.concurrencyLimit).toBe(5);
+    expect(toInngestEventName(TASK_IDS.postGenerate)).toBe(
+      "brandtopost/post.generate"
+    );
   });
 });

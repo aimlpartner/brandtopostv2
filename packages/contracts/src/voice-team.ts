@@ -35,6 +35,92 @@ export type LiveKitWebhookEventType = z.infer<
   typeof LiveKitWebhookEventTypeSchema
 >;
 
+export const PreparedDailyPostContextSchema = z.object({
+  postId: z.string().min(1),
+  topic: z.string().min(1).max(240),
+  spokenSummary: z.string().min(1).max(500),
+  status: z.enum(["scheduled", "draft", "planned"]),
+  publishTimeLabel: z.string().max(40).optional(),
+  brandName: z.string().max(120).optional(),
+});
+export type PreparedDailyPostContext = z.infer<
+  typeof PreparedDailyPostContextSchema
+>;
+
+export const CapturedCustomerProblemSchema = z.object({
+  id: z.string().min(1).max(64),
+  problemSummary: z.string().min(3).max(2000),
+  customerContext: z.string().max(2000).optional(),
+  postTiming: z.enum(["today", "later", "unspecified"]).default("unspecified"),
+});
+export type CapturedCustomerProblem = z.infer<
+  typeof CapturedCustomerProblemSchema
+>;
+
+export const DailyCallOutcomeSchema = z.object({
+  preparedPostId: z.string().min(1).optional(),
+  additionNotes: z.array(z.string().min(1).max(2000)).default([]),
+  sendPostLinkAfterCall: z.boolean().default(false),
+  postLinkPreferenceAsked: z.boolean().default(false),
+  customerProblems: z.array(CapturedCustomerProblemSchema).default([]),
+  userTranscriptText: z.string().max(15000).optional(),
+});
+export type DailyCallOutcome = z.infer<typeof DailyCallOutcomeSchema>;
+
+export const RecordDailyPostAdditionToolSchema = z.object({
+  additionNotes: z
+    .string()
+    .min(2)
+    .max(1500)
+    .describe(
+      "Concrete update, detail, metric, or angle the user wants folded into today's prepared LinkedIn post."
+    ),
+});
+
+export const CaptureCustomerProblemToolSchema = z.object({
+  problemSummary: z
+    .string()
+    .min(3)
+    .max(1500)
+    .describe(
+      "Clear summary of the customer problem, objection, or pain point the user shared."
+    ),
+  customerContext: z
+    .string()
+    .max(1500)
+    .optional()
+    .describe(
+      "Optional extra detail, quote, or outcome the user mentioned about the problem."
+    ),
+  postTiming: z
+    .enum(["ask_user", "today", "later"])
+    .describe(
+      "Set to 'today' or 'later' ONLY if the user already stated when they want the post; otherwise set to 'ask_user' and ask whether they want a post on it today or later."
+    ),
+});
+
+export const SetCustomerProblemTimingToolSchema = z.object({
+  timing: z
+    .enum(["today", "later"])
+    .describe(
+      "Whether the user wants a post based on the captured customer problem today or saved for later."
+    ),
+  problemId: z
+    .string()
+    .optional()
+    .describe(
+      "Optional problem ID returned by capture_customer_problem; defaults to the most recently captured problem."
+    ),
+});
+
+export const SetPostLinkDeliveryToolSchema = z.object({
+  sendLinkAfterCall: z
+    .boolean()
+    .describe(
+      "True if the user wants the post preview/edit link sent to them after the call; false if they declined."
+    ),
+});
+
 export const LiveKitWebhookPayloadSchema = z.object({
   eventId: z.string().min(4).max(160),
   event: LiveKitWebhookEventTypeSchema,
@@ -47,6 +133,7 @@ export const LiveKitWebhookPayloadSchema = z.object({
   utterance: z.string().max(2000).optional(),
   verificationCode: z.string().regex(/^\d{4,6}$/).optional(),
   occurredAtIso: z.string().datetime().optional(),
+  callOutcome: DailyCallOutcomeSchema.optional(),
 });
 export type LiveKitWebhookPayload = z.infer<typeof LiveKitWebhookPayloadSchema>;
 

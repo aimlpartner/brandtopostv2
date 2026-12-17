@@ -5,6 +5,8 @@ import postgres, { type Sql } from "postgres";
 export const WAITLIST_ROLES = [
   "founder",
   "executive",
+  "consultant",
+  "small_business",
   "creator",
   "marketing",
   "agency",
@@ -16,6 +18,7 @@ export interface WaitlistSignupRecord {
   id: string;
   email: string;
   role: WaitlistRole;
+  challenge: string | null;
   referralCode: string;
   referredBy: string | null;
   queuePosition: number;
@@ -107,12 +110,17 @@ async function ensureWaitlistTable(sql: Sql): Promise<void> {
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       email text NOT NULL UNIQUE,
       role text NOT NULL DEFAULT 'founder',
+      challenge text,
       referral_code text NOT NULL UNIQUE,
       referred_by text,
       queue_position integer NOT NULL,
       source text NOT NULL DEFAULT 'waitlist',
       created_at timestamptz NOT NULL DEFAULT now()
     )
+  `;
+  await sql`
+    ALTER TABLE public.waitlist_signups
+    ADD COLUMN IF NOT EXISTS challenge text
   `;
   tableInitialized = true;
 }
@@ -137,6 +145,7 @@ function joinWaitlistInMemory(input: {
     id: `wl_${nextPosition}_${createHash("sha256").update(input.email).digest("hex").slice(0, 8)}`,
     email: input.email,
     role: input.role,
+    challenge: null,
     referralCode: deriveReferralCode(input.email),
     referredBy: input.referredBy,
     queuePosition: nextPosition,
@@ -205,6 +214,7 @@ export async function joinWaitlist(input: {
           id: string;
           email: string;
           role: string;
+          challenge: string | null;
           referral_code: string;
           referred_by: string | null;
           queue_position: number;
@@ -212,7 +222,7 @@ export async function joinWaitlist(input: {
           created_at: Date | string;
         }[]
       >`
-        SELECT id, email, role, referral_code, referred_by, queue_position, source, created_at
+        SELECT id, email, role, challenge, referral_code, referred_by, queue_position, source, created_at
         FROM public.waitlist_signups
         WHERE email = ${email}
         LIMIT 1
@@ -231,6 +241,7 @@ export async function joinWaitlist(input: {
             id: existing.id,
             email: existing.email,
             role: normalizeRole(existing.role),
+            challenge: existing.challenge ?? null,
             referralCode: existing.referral_code,
             referredBy: existing.referred_by,
             queuePosition: existing.queue_position,
@@ -259,6 +270,7 @@ export async function joinWaitlist(input: {
           id: string;
           email: string;
           role: string;
+          challenge: string | null;
           referral_code: string;
           referred_by: string | null;
           queue_position: number;
@@ -266,7 +278,7 @@ export async function joinWaitlist(input: {
           created_at: Date | string;
         }[]
       >`
-        SELECT id, email, role, referral_code, referred_by, queue_position, source, created_at
+        SELECT id, email, role, challenge, referral_code, referred_by, queue_position, source, created_at
         FROM public.waitlist_signups
         WHERE email = ${email}
         LIMIT 1
@@ -284,6 +296,7 @@ export async function joinWaitlist(input: {
             id: saved.id,
             email: saved.email,
             role: normalizeRole(saved.role),
+            challenge: saved.challenge ?? null,
             referralCode: saved.referral_code,
             referredBy: saved.referred_by,
             queuePosition: saved.queue_position,
@@ -305,6 +318,54 @@ export async function joinWaitlist(input: {
     referredBy,
     source,
   });
+}
+
+export async function updateWaitlistQualification(input: {
+  email: string;
+  role?: string | null;
+  challenge?: string | null;
+}): Promise<boolean> {
+  const email = normalizeEmail(input.email);
+  const role = input.role ? normalizeRole(input.role) : null;
+  const challenge = input.challenge?.trim().slice(0, 240) || null;
+
+  const sql = getSqlClient();
+  if (sql) {
+    try {
+      await ensureWaitlistTable(sql);
+      if (role && challenge) {
+        await sql`
+          UPDATE public.waitlist_signups
+          SET role = ${role}, challenge = ${challenge}
+          WHERE email = ${email}
+        `;
+      } else if (role) {
+        await sql`
+          UPDATE public.waitlist_signups
+          SET role = ${role}
+          WHERE email = ${email}
+        `;
+      } else if (challenge) {
+        await sql`
+          UPDATE public.waitlist_signups
+          SET challenge = ${challenge}
+          WHERE email = ${email}
+        `;
+      }
+      return true;
+    } catch {
+      // Fall back cleanly to memory store when Postgres is unavailable
+    }
+  }
+
+  const existing = memorySignups.get(email);
+  if (!existing) return false;
+  memorySignups.set(email, {
+    ...existing,
+    role: role ?? existing.role,
+    challenge: challenge ?? existing.challenge,
+  });
+  return true;
 }
 
 export function resetWaitlistMemoryStoreForTests(): void {

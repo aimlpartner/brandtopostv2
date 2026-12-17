@@ -3,11 +3,30 @@ import type {
   IcpRole,
   PostStatus,
   VisualFormat,
+  VisualSpec,
   VisualStatus,
+  VoiceProfileV6,
 } from "@brandtopost/contracts";
-import { scheduleWorkspacePostgresSync } from "./postgres-sync";
+import { isLivePostgresMode, scheduleWorkspacePostgresSync } from "./postgres-sync";
+import type { BrandMediaAssetItem } from "./workspace-store";
 
 export type ScanRunStatus = "idle" | "running" | "ready" | "skipped" | "failed";
+
+export interface CompiledClonedVoiceSnapshot {
+  sourceMeta: string;
+  voiceProfileV6: VoiceProfileV6;
+  stats: {
+    avgChars: string;
+    oneLine: string;
+    hookMax: string;
+    clean: string;
+  };
+  hooks: string[];
+  rhythm: string[];
+  banned: string[];
+  moves: Array<{ label: string; desc: string }>;
+  samplePost: string;
+}
 
 export interface ClonedStyleRecord {
   id: string;
@@ -21,6 +40,7 @@ export interface ClonedStyleRecord {
   niche: string;
   status: "analyzing" | "ready" | "failed";
   sourceUrl: string;
+  compiledVoice?: CompiledClonedVoiceSnapshot;
 }
 
 export interface StarterPostCardRecord {
@@ -33,6 +53,10 @@ export interface StarterPostCardRecord {
   lines: string[];
   bodyText: string;
   version: number;
+  visualSpec?: VisualSpec | null;
+  finalAssetR2Key?: string | null;
+  cleanPlateR2Key?: string | null;
+  qcScore?: number | null;
   visualCard:
     | {
         kind: "quote_card";
@@ -67,7 +91,18 @@ export interface OnboardingWorkspaceState {
   customRoleLabel: string;
   hasCompanyBrand: boolean;
   websiteUrl: string;
+  brandName?: string;
+  logoUrl?: string;
+  mediaAssets?: BrandMediaAssetItem[];
   primaryHex: string;
+  secondaryHex?: string;
+  paperHex?: string;
+  inkHex?: string;
+  paletteHexes?: string[];
+  displayFont?: string;
+  bodyFont?: string;
+  fontCssUrls?: string[];
+  fontFaceCss?: string;
   extractedOfferSummary: string;
   crawledPagesCount: number;
   selectedGoals: string[];
@@ -111,6 +146,7 @@ export function getOrCreateOnboardingState(input: {
     return structuredClone(existing);
   }
 
+  const live = isLivePostgresMode();
   const initial: OnboardingWorkspaceState = {
     workspaceId: input.workspaceId,
     ownerUserId: input.ownerUserId,
@@ -120,10 +156,10 @@ export function getOrCreateOnboardingState(input: {
     icpRole: "founder",
     customRoleLabel: "",
     hasCompanyBrand: true,
-    websiteUrl: "https://brandtopost.com",
+    websiteUrl: live ? "" : "https://brandtopost.com",
     primaryHex: "#134E8E",
     extractedOfferSummary: "",
-    crawledPagesCount: 9,
+    crawledPagesCount: live ? 0 : 9,
     selectedGoals: [
       "Signups & users for my product",
       "Inbound customers in my DMs",
@@ -141,7 +177,7 @@ export function getOrCreateOnboardingState(input: {
     visualTheme: "Bold Brand Color",
     selectedVoiceId: "own",
     linkedinAccount: null,
-    analyzedPostsCount: 34,
+    analyzedPostsCount: live ? 0 : 34,
     linkedinScanStatus: "idle",
     siteCrawlStatus: "idle",
     starterPostsStatus: "idle",

@@ -11,6 +11,8 @@ import {
   startStripeCheckoutWorkflow,
 } from "@brandtopost/core";
 import {
+  flushPendingPostgresWrites,
+  getExistingOnboardingState,
   getOrCreateWorkspaceAnalyticsState,
   getOrCreateWorkspaceCoreState,
   getWorkspaceMonthlyUsageSummary,
@@ -44,6 +46,9 @@ export interface AnalyticsWorkspaceSnapshot {
   mcpConnections: McpConnectionSummary[];
   usageSummary: WorkspaceMonthlyUsageSummary;
   mcpEndpointUrl: string;
+  linkedinConnected: boolean;
+  notice?: string;
+  error?: string;
 }
 
 function buildAnalyticsSnapshotForUser(
@@ -54,6 +59,7 @@ function buildAnalyticsSnapshotForUser(
     ownerUserId: user.userId,
     fullName: user.fullName,
   });
+  const ob = getExistingOnboardingState(user.workspaceId);
   const analytics = getOrCreateWorkspaceAnalyticsState(user.workspaceId);
   const mcpConnections = listWorkspaceMcpConnections(user.workspaceId);
   const usageSummary = getWorkspaceMonthlyUsageSummary(user.workspaceId);
@@ -69,6 +75,9 @@ function buildAnalyticsSnapshotForUser(
     mcpConnections,
     usageSummary,
     mcpEndpointUrl,
+    linkedinConnected: Boolean(
+      ob?.linkedinAccount?.externalAccountId || ws.linkedinConnected
+    ),
   };
 }
 
@@ -90,13 +99,28 @@ export async function syncAnalyticsNowAction(
   return withCorrelationContext(
     { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
     async () => {
-      const days = input.range === "7d" ? 7 : input.range === "90d" ? 90 : 30;
-      await runSyncWorkspaceAnalyticsWorkflow({
-        workspaceId: user.workspaceId,
-        days,
-      });
-      revalidatePath("/analytics");
-      return buildAnalyticsSnapshotForUser(user);
+      try {
+        const days = input.range === "7d" ? 7 : input.range === "90d" ? 90 : 30;
+        const synced = await runSyncWorkspaceAnalyticsWorkflow({
+          workspaceId: user.workspaceId,
+          days,
+        });
+        revalidatePath("/analytics");
+        return {
+          ...buildAnalyticsSnapshotForUser(user),
+          notice:
+            synced.syncNotice ??
+            "Synced latest LinkedIn metrics for your account.",
+        };
+      } catch (err) {
+        return {
+          ...buildAnalyticsSnapshotForUser(user),
+          error:
+            err instanceof Error && err.message.trim().length > 0
+              ? err.message.slice(0, 220)
+              : "Could not sync LinkedIn metrics right now — please try again.",
+        };
+      }
     }
   );
 }
@@ -141,10 +165,15 @@ export async function preparePdfCarouselDraftAction(): Promise<{ ok: boolean }> 
   const user = await requireAuthenticatedUser();
 
   updateWorkspaceCoreState(user.workspaceId, (draft) => {
+    const brandName = draft.brand.companyBrandEnabled
+      ? draft.brand.brandName.trim()
+      : "";
     draft.draftPrefill = {
       postType: "howto",
-      topic: "Step-by-step operator breakdown from our recent customer lesson",
-      proof: "Multi-slide vector PDFs drive 3.8x reach and 68% of profile visits",
+      topic: brandName
+        ? `Step-by-step breakdown from our recent work at ${brandName}`
+        : "Step-by-step breakdown of a real lesson from this week",
+      proof: "",
       requestedVisualFormat: "pdf_deck",
     };
   });
@@ -313,6 +342,7 @@ export async function switchWorkspacePlanInDemoAction(
         plan: input.plan,
         actor: `user:${user.userId}`,
       });
+      await flushPendingPostgresWrites();
       revalidatePath("/analytics");
       revalidatePath("/posts");
       return buildAnalyticsSnapshotForUser(user);

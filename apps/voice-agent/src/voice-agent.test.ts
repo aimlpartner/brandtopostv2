@@ -1,8 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { initializeLogger, voice } from "@livekit/agents";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   analyzeStoryCoverage,
+  buildInterviewInstructions,
   buildMandatoryAiDisclosureGreeting,
+  buildVerificationCallScript,
+  buildVerificationSpokenDigits,
   cleanSpokenTranscript,
+  createDailyCallAgentTools,
+  parseLiveKitVoiceRoomMetadata,
+  postSignedLiveKitWebhook,
   processSpokenTurn,
   signLiveKitWebhookPayload,
   VOICE_AGENT_RUNTIME_MODEL,
@@ -10,16 +17,39 @@ import {
 } from "./index";
 
 describe("@brandtopost/voice-agent", () => {
-  it("includes explicit AI identification and honors spoken stop-calling immediately", () => {
+  beforeAll(() => {
+    initializeLogger({ pretty: false, level: "silent" });
+  });
+
+  it("builds casual daily check-in greetings with prepared post context and honors spoken opt-out immediately", () => {
     expect(VOICE_AGENT_RUNTIME_MODEL).toBe("gemini-4-live");
 
-    const greeting = buildMandatoryAiDisclosureGreeting({
+    const greetingWithPost = buildMandatoryAiDisclosureGreeting({
       workspaceId: "00000000-0000-4000-a000-000000000001",
-      founderName: "Arjun",
+      founderName: "Garvit Bansal",
+      mode: "daily_phone_call",
+      preparedPost: {
+        postId: "post-1",
+        topic: "Why deleting 6 setup questions made onboarding feel 3x faster",
+        spokenSummary:
+          "We removed 6 setup fields and let founders speak for 2 minutes instead.",
+        status: "scheduled",
+        publishTimeLabel: "09:30 AM",
+      },
+    });
+    expect(greetingWithPost).toContain("Hey Garvit");
+    expect(greetingWithPost).toContain("BrandToPost AI assistant");
+    expect(greetingWithPost).toContain("09:30 AM");
+    expect(greetingWithPost).toContain("deleting 6 setup questions");
+    expect(greetingWithPost).not.toContain("Say \"stop calling\" anytime");
+
+    const fallbackGreeting = buildMandatoryAiDisclosureGreeting({
+      workspaceId: "00000000-0000-4000-a000-000000000001",
+      founderName: "Founder",
       mode: "daily_phone_call",
     });
-    expect(greeting).toContain("automated BrandToPost AI Ghostwriter");
-    expect(greeting).toContain("stop calling");
+    expect(fallbackGreeting).toContain("Hey there");
+    expect(fallbackGreeting).toContain("customer problem");
 
     const optOut = processSpokenTurn({
       utterance: "Hey please stop calling my phone",
@@ -29,54 +59,311 @@ describe("@brandtopost/voice-agent", () => {
     expect(optOut.optedOut).toBe(true);
   });
 
-  it("progresses through a 3-question interview, tracks story coverage, cleans fillers, and emits a validated webhook", () => {
+  it("captures the entire multi-turn 2m53s call transcript without cutting off after 3 utterances", () => {
     const runtime = new VoiceInterviewSessionRuntime({
       workspaceId: "00000000-0000-4000-a000-000000000001",
       sessionId: "00000000-0000-4000-a000-000000000010",
-      roomName: "btp_studio_00000001",
-      founderName: "Arjun",
-      mode: "browser_self",
+      roomName: "btp_sip_00000001",
+      founderName: "Garvit Bansal",
+      mode: "daily_phone_call",
+      preparedPost: {
+        postId: "post-1",
+        topic: "Why deleting 6 setup questions made onboarding feel 3x faster",
+        spokenSummary: "We cut 6 setup fields from onboarding.",
+        status: "scheduled",
+        publishTimeLabel: "09:30 AM",
+      },
     });
 
     const start = runtime.start();
     expect(start.model).toBe("gemini-4-live");
-    expect(start.greeting).toContain("surprised you");
+    expect(start.greeting).toContain("Hey Garvit");
 
-    const t1 = runtime.ingestUserUtterance({
-      utterance:
-        "Um on a customer call this week a founder showed me untouched drafts.",
-      elapsedSeconds: 18,
+    const userTurns = [
+      { text: "Can you repeat it?", at: 8 },
+      { text: "You're calling from where?", at: 16 },
+      { text: "Can you just tell me a little more specific?", at: 26 },
+      {
+        text: "Oh got it, yeah today a customer told us their team still spends 4 hours every Monday formatting LinkedIn drafts.",
+        at: 64,
+      },
+      {
+        text: "They kept getting stuck turning sales call notes into something that sounds human.",
+        at: 98,
+      },
+      { text: "Let's save that customer problem for later, keep today's post as is.", at: 125 },
+      { text: "Yeah, send me the post link after this call.", at: 148 },
+      { text: "Thanks, talk tomorrow!", at: 168 },
+    ];
+
+    for (const [idx, utt] of userTurns.entries()) {
+      const res = runtime.recordCommittedUserTurn({
+        text: utt.text,
+        elapsedSeconds: utt.at,
+      });
+      expect(res.terminated).toBe(false);
+      if (idx === 2) {
+        runtime.recordAssistantTurn({
+          text: "I'm calling from BrandToPost about your 9:30 AM post on simplifying onboarding. Anything new to add?",
+          elapsedSeconds: 30,
+        });
+      }
+    }
+
+    // Trailing final STT segment not yet committed via ConversationItemAdded
+    runtime.bufferFinalSttSegment({
+      utterance: "Appreciate the quick check-in.",
+      elapsedSeconds: 173,
     });
-    expect(t1.terminated).toBe(false);
-    expect(t1.questionIndex).toBe(1);
-    expect(t1.coverage.realMoment).toBe(true);
 
-    const t2 = runtime.ingestUserUtterance({
-      utterance:
-        "Uh we switched him to 2 voice notes and he booked 6 demos in 7 days.",
-      elapsedSeconds: 45,
-    });
-    expect(t2.terminated).toBe(false);
-    expect(t2.questionIndex).toBe(2);
-    expect(t2.coverage.specificNumber).toBe(true);
-
-    const t3 = runtime.ingestUserUtterance({
-      utterance: "The lesson is capture raw stories instead of templates.",
-      elapsedSeconds: 74,
-    });
-    expect(t3.terminated).toBe(true);
-    expect(t3.coverage.clearTakeaway).toBe(true);
-
-    const webhook = runtime.finalizeWebhookEvent(74);
-    expect(webhook.event).toBe("room.transcript_ready");
-    expect(webhook.transcriptText).not.toMatch(/\bUm\b|\bUh\b/);
-    expect(webhook.transcriptText).toContain("6 demos in 7 days");
-
-    const sig = signLiveKitWebhookPayload(
-      JSON.stringify(webhook),
-      "lk_secret_test"
+    const webhook = runtime.finalizeWebhookEvent(173);
+    expect(webhook.event).toBe("call.completed");
+    expect(webhook.durationSec).toBe(173);
+    expect(webhook.transcriptText).toContain("Can you repeat it?");
+    expect(webhook.transcriptText).toContain("4 hours every Monday formatting LinkedIn drafts");
+    expect(webhook.transcriptText).toContain("Thanks, talk tomorrow!");
+    expect(webhook.transcriptText).toContain("Appreciate the quick check-in.");
+    expect(webhook.callOutcome?.userTranscriptText).toContain(
+      "Appreciate the quick check-in."
     );
-    expect(sig.startsWith("sha256=")).toBe(true);
+  });
+
+  it("handles optional extra input and post link delivery via @livekit/agents AgentSession", async () => {
+    const config = {
+      workspaceId: "00000000-0000-4000-a000-000000000001",
+      sessionId: "00000000-0000-4000-a000-000000000020",
+      founderName: "Garvit",
+      mode: "daily_phone_call" as const,
+      preparedPost: {
+        postId: "post-abc",
+        topic: "Why 2-minute voice notes beat blank-page AI prompts",
+        spokenSummary:
+          "Sharing a quick story about recording raw thoughts after calls instead of staring at a blank editor.",
+        status: "scheduled" as const,
+        publishTimeLabel: "09:30 AM",
+      },
+    };
+    const runtime = new VoiceInterviewSessionRuntime(config);
+    const started = runtime.start();
+
+    const fakeLlm = new voice.testing.FakeLLM([
+      {
+        input: "Sounds good as is, no extra updates today.",
+        content:
+          "Awesome, I'll leave today's post just as it is for 9:30 AM. Want me to send you the post link right after we hang up?",
+      },
+      {
+        input: "Yes please send me the link.",
+        toolCalls: [
+          {
+            name: "set_post_link_delivery",
+            args: { sendLinkAfterCall: true },
+          },
+        ],
+      },
+      {
+        input: JSON.stringify({ sendLinkAfterCall: true }),
+        content: "Done — I'll send that link right over. Have a great day!",
+      },
+    ]);
+
+    const session = new voice.AgentSession({
+      llm: fakeLlm,
+      vad: null,
+    });
+    const agent = new voice.Agent({
+      instructions: buildInterviewInstructions(config),
+      tools: createDailyCallAgentTools(runtime, { includeEndCall: false }),
+    });
+
+    session.on(voice.AgentSessionEventTypes.ConversationItemAdded, (ev) => {
+      if (ev.item.type !== "message") return;
+      const text = ev.item.textContent?.trim();
+      if (!text) return;
+      if (ev.item.role === "user") {
+        runtime.recordCommittedUserTurn({ text, elapsedSeconds: 20 });
+      } else if (ev.item.role === "assistant") {
+        runtime.recordAssistantTurn({ text, elapsedSeconds: 22 });
+      }
+    });
+
+    await session.start({ agent });
+    runtime.recordAssistantTurn({ text: started.greeting, elapsedSeconds: 0 });
+
+    const r1 = await session
+      .run({
+        userInput: "Sounds good as is, no extra updates today.",
+      })
+      .wait();
+    r1.expect
+      .nextEvent()
+      .isMessage({ role: "assistant" });
+    r1.expect.noMoreEvents();
+
+    const r2 = await session
+      .run({
+        userInput: "Yes please send me the link.",
+      })
+      .wait();
+    r2.expect
+      .nextEvent()
+      .isFunctionCall({
+        name: "set_post_link_delivery",
+        args: { sendLinkAfterCall: true },
+      });
+    r2.expect
+      .nextEvent()
+      .isFunctionCallOutput({
+        output: JSON.stringify({ sendLinkAfterCall: true }),
+      });
+    r2.expect.nextEvent().isMessage({ role: "assistant" });
+    r2.expect.noMoreEvents();
+
+    await session.close();
+
+    const payload = runtime.finalizeWebhookEvent(42);
+    expect(payload.callOutcome?.preparedPostId).toBe("post-abc");
+    expect(payload.callOutcome?.additionNotes).toEqual([]);
+    expect(payload.callOutcome?.sendPostLinkAfterCall).toBe(true);
+    expect(payload.callOutcome?.postLinkPreferenceAsked).toBe(true);
+    expect(payload.transcriptText).toContain("Sounds good as is");
+    expect(payload.transcriptText).toContain("Yes please send me the link.");
+  });
+
+  it("captures a new customer problem and asks today vs later via @livekit/agents AgentSession", async () => {
+    const config = {
+      workspaceId: "00000000-0000-4000-a000-000000000001",
+      sessionId: "00000000-0000-4000-a000-000000000021",
+      founderName: "Garvit",
+      mode: "daily_phone_call" as const,
+      preparedPost: {
+        postId: "post-abc",
+        topic: "Why 2-minute voice notes beat blank-page AI prompts",
+        spokenSummary: "Quick story about voice notes.",
+        status: "scheduled" as const,
+        publishTimeLabel: "09:30 AM",
+      },
+    };
+    const runtime = new VoiceInterviewSessionRuntime(config);
+    runtime.start();
+
+    const captureOutput = JSON.stringify({
+      problemId: "prob_1",
+      postTiming: "unspecified",
+      needsTimingQuestion: true,
+    });
+    const timingOutput = JSON.stringify({
+      ok: true,
+      problemId: "prob_1",
+      timing: "later",
+    });
+
+    const fakeLlm = new voice.testing.FakeLLM([
+      {
+        input:
+          "A customer told us today they waste hours rewriting AI drafts that sound too robotic.",
+        toolCalls: [
+          {
+            name: "capture_customer_problem",
+            args: {
+              problemSummary:
+                "Customers waste hours rewriting robotic AI drafts",
+              customerContext:
+                "Shared during today's check-in call",
+              postTiming: "ask_user",
+            },
+          },
+        ],
+      },
+      {
+        input: captureOutput,
+        content:
+          "That's a great angle — I've noted it down. Do you want a post based on that today, or save it for later?",
+      },
+      {
+        input: "Save it for later, keep today's post.",
+        toolCalls: [
+          {
+            name: "set_customer_problem_timing",
+            args: {
+              timing: "later",
+              problemId: "prob_1",
+            },
+          },
+        ],
+      },
+      {
+        input: timingOutput,
+        content:
+          "Got it, saved for later and keeping today's post on track. Want me to send the post link after we hang up?",
+      },
+    ]);
+
+    const session = new voice.AgentSession({
+      llm: fakeLlm,
+      vad: null,
+    });
+    const agent = new voice.Agent({
+      instructions: buildInterviewInstructions(config),
+      tools: createDailyCallAgentTools(runtime, { includeEndCall: false }),
+    });
+
+    session.on(voice.AgentSessionEventTypes.ConversationItemAdded, (ev) => {
+      if (ev.item.type !== "message") return;
+      const text = ev.item.textContent?.trim();
+      if (!text) return;
+      if (ev.item.role === "user") {
+        runtime.recordCommittedUserTurn({ text, elapsedSeconds: 30 });
+      } else if (ev.item.role === "assistant") {
+        runtime.recordAssistantTurn({ text, elapsedSeconds: 32 });
+      }
+    });
+
+    await session.start({ agent });
+
+    const r1 = await session
+      .run({
+        userInput:
+          "A customer told us today they waste hours rewriting AI drafts that sound too robotic.",
+      })
+      .wait();
+    r1.expect
+      .nextEvent()
+      .isFunctionCall({ name: "capture_customer_problem" });
+    r1.expect
+      .nextEvent()
+      .isFunctionCallOutput({ output: captureOutput });
+    r1.expect.nextEvent().isMessage({ role: "assistant" });
+    r1.expect.noMoreEvents();
+
+    const r2 = await session
+      .run({
+        userInput: "Save it for later, keep today's post.",
+      })
+      .wait();
+    r2.expect
+      .nextEvent()
+      .isFunctionCall({
+        name: "set_customer_problem_timing",
+        args: { timing: "later", problemId: "prob_1" },
+      });
+    r2.expect
+      .nextEvent()
+      .isFunctionCallOutput({ output: timingOutput });
+    r2.expect.nextEvent().isMessage({ role: "assistant" });
+    r2.expect.noMoreEvents();
+
+    await session.close();
+
+    const payload = runtime.finalizeWebhookEvent(64);
+    expect(payload.callOutcome?.customerProblems).toEqual([
+      {
+        id: "prob_1",
+        problemSummary: "Customers waste hours rewriting robotic AI drafts",
+        customerContext: "Shared during today's check-in call",
+        postTiming: "later",
+      },
+    ]);
   });
 
   it("enforces the 180-second hard call duration cap and emits spoken opt-out webhooks", () => {
@@ -117,5 +404,102 @@ describe("@brandtopost/voice-agent", () => {
       specificNumber: true,
       clearTakeaway: true,
     });
+  });
+
+  it("parses LiveKit outbound SIP room metadata cleanly including preparedPost", () => {
+    const verifyCfg = parseLiveKitVoiceRoomMetadata(
+      JSON.stringify({
+        mode: "phone_verification",
+        workspaceId: "ws-1",
+        callAttemptId: "attempt-1",
+        roomName: "btp_sip_attempt-1",
+        founderName: "Garvit",
+        phoneE164: "+14158904321",
+        verificationCode: "4829",
+      })
+    );
+    expect(verifyCfg).toEqual({
+      mode: "phone_verification",
+      workspaceId: "ws-1",
+      sessionId: "attempt-1",
+      roomName: "btp_sip_attempt-1",
+      founderName: "Garvit",
+      phoneE164: "+14158904321",
+      verificationCode: "4829",
+    });
+
+    const dailyCfg = parseLiveKitVoiceRoomMetadata(
+      JSON.stringify({
+        mode: "daily_phone_call",
+        workspaceId: "ws-2",
+        sessionId: "sess-2",
+        founderName: "Garvit Bansal",
+        phoneE164: "+14155552671",
+        preparedPost: {
+          postId: "post-xyz",
+          topic: "Why 2-minute calls beat blank docs",
+          spokenSummary: "Short story on spoken capture.",
+          status: "scheduled",
+          publishTimeLabel: "09:30 AM",
+        },
+      })
+    );
+    expect(dailyCfg?.mode).toBe("daily_phone_call");
+    expect(dailyCfg?.sessionId).toBe("sess-2");
+    expect(dailyCfg?.preparedPost?.postId).toBe("post-xyz");
+    expect(parseLiveKitVoiceRoomMetadata("{bad-json")).toBeNull();
+    expect(parseLiveKitVoiceRoomMetadata(undefined)).toBeNull();
+
+    const withWebhook = parseLiveKitVoiceRoomMetadata(
+      JSON.stringify({
+        mode: "phone_verification",
+        workspaceId: "ws-3",
+        founderName: "Garvit",
+        verificationCode: "7319",
+        webhookUrl: "https://brandtopostv2-cxwj.vercel.app/api/webhooks/livekit",
+      })
+    );
+    expect(withWebhook?.webhookUrl).toBe(
+      "https://brandtopostv2-cxwj.vercel.app/api/webhooks/livekit"
+    );
+  });
+
+  it("formats verification spoken digits, builds OTP script, and signs webhook posts", async () => {
+    expect(buildVerificationSpokenDigits("4829")).toBe("4, 8, 2, 9");
+    const script = buildVerificationCallScript({
+      workspaceId: "ws-1",
+      founderName: "Garvit",
+      mode: "phone_verification",
+      verificationCode: "4829",
+    });
+    expect(script).toContain("BrandToPost verification assistant");
+    expect(script.match(/4, 8, 2, 9/g)?.length).toBe(2);
+
+    const payload = {
+      eventId: "lk_evt_test_1",
+      event: "call.completed" as const,
+      workspaceId: "00000000-0000-4000-a000-000000000001",
+      transcriptText: "We shipped voice calling today.",
+      durationSec: 45,
+      occurredAtIso: new Date().toISOString(),
+    };
+    const captured: { url?: string; sig?: string; body?: string } = {};
+    const res = await postSignedLiveKitWebhook({
+      webhookUrl: "https://example.com/api/webhooks/livekit",
+      webhookSecret: "whsec_test_123",
+      payload,
+      fetchImpl: (async (url, init) => {
+        captured.url = String(url);
+        const h = new Headers(init?.headers);
+        captured.sig = h.get("x-livekit-signature") ?? "";
+        captured.body = String(init?.body ?? "");
+        return new Response(JSON.stringify({ received: true }), { status: 200 });
+      }) as typeof fetch,
+    });
+    expect(res.ok).toBe(true);
+    expect(captured.url).toBe("https://example.com/api/webhooks/livekit");
+    expect(captured.sig).toBe(
+      signLiveKitWebhookPayload(captured.body!, "whsec_test_123")
+    );
   });
 });

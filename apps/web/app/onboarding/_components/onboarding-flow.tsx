@@ -11,12 +11,18 @@ import type {
   OnboardingWorkspaceState,
   StarterPostCardRecord,
 } from "@brandtopost/db";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  CircularProgressSpinner,
+  consumeNdjsonStream,
+  useSmoothServerProgress,
+} from "@/app/_components/progress-spinner";
 import {
   cloneCreatorStyleAction,
   completeOnboardingAction,
   connectLinkedInOneClickAction,
   finalizeBrainAndGenerateStarterAction,
+  getOnboardingStatusAction,
   retryStarterVisualAction,
   saveBrandScopeAction,
   saveKickoffStoryAction,
@@ -38,12 +44,75 @@ import { Step8StarterPosts } from "./step-8-starter-posts";
 
 export interface OnboardingFlowProps {
   initialState: OnboardingWorkspaceState;
+  isLiveMode?: boolean;
 }
 
-export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
+export function OnboardingFlow({
+  initialState,
+  isLiveMode = false,
+}: OnboardingFlowProps) {
   const [state, setState] = useState<OnboardingWorkspaceState>(initialState);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [tickerPct, setTickerPct] = useState<number>(30);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const starterProgress = useSmoothServerProgress();
+  const generatingStarterRef = useRef(false);
+
+  async function handleLogout() {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Redirect to login even if request fails
+    }
+    window.location.assign("/login?logged_out=1");
+  }
+
+  async function streamGenerateStarterPosts(isRegen = false) {
+    if (generatingStarterRef.current) return;
+    generatingStarterRef.current = true;
+    starterProgress.start(
+      isRegen
+        ? "Regenerating 3 personalized posts & visuals…"
+        : "Writing 3 personalized posts & editorial visuals…"
+    );
+    try {
+      if (!isLiveMode) {
+        const updated = await finalizeBrainAndGenerateStarterAction();
+        await starterProgress.finish("Starter posts ready");
+        setState(updated);
+        if (isRegen) {
+          showToast("✓ Generated fresh starter posts");
+        }
+        return;
+      }
+
+      const res = await fetch("/api/onboarding/starter-posts", {
+        method: "POST",
+      });
+      const result = await consumeNdjsonStream<{
+        type: "done";
+        state: OnboardingWorkspaceState;
+      }>(res, (evt) => {
+        starterProgress.pushServerEvent(evt);
+      });
+      await starterProgress.finish("Starter posts ready");
+      setState(result.state);
+      if (isRegen) {
+        showToast("✓ Generated fresh starter posts & visuals");
+      }
+    } catch (err) {
+      starterProgress.reset();
+      showToast(
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message.slice(0, 180)
+          : "Could not generate starter posts — please try again."
+      );
+    } finally {
+      generatingStarterRef.current = false;
+    }
+  }
 
   const cfg = ICP_CATALOG[state.icpRole];
   const displayRole =
@@ -79,10 +148,41 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
               typeof parsed.payload?.siteCrawlStatus === "string"
                 ? (parsed.payload.siteCrawlStatus as OnboardingWorkspaceState["siteCrawlStatus"])
                 : prev.siteCrawlStatus,
+            brandName:
+              typeof parsed.payload?.brandName === "string"
+                ? parsed.payload.brandName
+                : prev.brandName,
+            logoUrl:
+              typeof parsed.payload?.logoUrl === "string"
+                ? parsed.payload.logoUrl
+                : prev.logoUrl,
             primaryHex:
               typeof parsed.payload?.primaryHex === "string"
                 ? parsed.payload.primaryHex
                 : prev.primaryHex,
+            secondaryHex:
+              typeof parsed.payload?.secondaryHex === "string"
+                ? parsed.payload.secondaryHex
+                : prev.secondaryHex,
+            paperHex:
+              typeof parsed.payload?.paperHex === "string"
+                ? parsed.payload.paperHex
+                : prev.paperHex,
+            inkHex:
+              typeof parsed.payload?.inkHex === "string"
+                ? parsed.payload.inkHex
+                : prev.inkHex,
+            paletteHexes: Array.isArray(parsed.payload?.paletteHexes)
+              ? (parsed.payload?.paletteHexes as string[])
+              : prev.paletteHexes,
+            displayFont:
+              typeof parsed.payload?.displayFont === "string"
+                ? parsed.payload.displayFont
+                : prev.displayFont,
+            bodyFont:
+              typeof parsed.payload?.bodyFont === "string"
+                ? parsed.payload.bodyFont
+                : prev.bodyFont,
             extractedOfferSummary:
               typeof parsed.payload?.extractedOfferSummary === "string"
                 ? parsed.payload.extractedOfferSummary
@@ -129,22 +229,90 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
     }
   }, [state.onboardingStep]);
 
+  const hasRunningBackgroundJob =
+    state.siteCrawlStatus === "running" ||
+    state.linkedinScanStatus === "running" ||
+    state.starterPostsStatus === "running" ||
+    state.clonedStyles.some((s) => s.status === "analyzing");
+
+  // Serverless-safe Postgres refresh while any background Inngest job is running
+  useEffect(() => {
+    if (!hasRunningBackgroundJob) return;
+    let cancelled = false;
+
+    const poll = async () => {
+      try {
+        const fresh = await getOnboardingStatusAction();
+        if (cancelled) return;
+        setState((prev) => ({
+          ...prev,
+          linkedinScanStatus: fresh.linkedinScanStatus,
+          analyzedPostsCount: fresh.analyzedPostsCount,
+          siteCrawlStatus: fresh.siteCrawlStatus,
+          brandName: fresh.brandName ?? prev.brandName,
+          logoUrl: fresh.logoUrl ?? prev.logoUrl,
+          primaryHex:
+            fresh.siteCrawlStatus === "ready" ? fresh.primaryHex : prev.primaryHex,
+          secondaryHex: fresh.secondaryHex ?? prev.secondaryHex,
+          paperHex: fresh.paperHex ?? prev.paperHex,
+          inkHex: fresh.inkHex ?? prev.inkHex,
+          paletteHexes: fresh.paletteHexes ?? prev.paletteHexes,
+          displayFont: fresh.displayFont ?? prev.displayFont,
+          bodyFont: fresh.bodyFont ?? prev.bodyFont,
+          extractedOfferSummary:
+            fresh.extractedOfferSummary || prev.extractedOfferSummary,
+          crawledPagesCount: fresh.crawledPagesCount,
+          clonedStyles: fresh.clonedStyles,
+          starterPostsStatus: fresh.starterPostsStatus,
+          starterPosts:
+            fresh.starterPosts.length > 0
+              ? fresh.starterPosts
+              : prev.starterPosts,
+        }));
+      } catch {
+        // Ignore transient network errors while polling
+      }
+    };
+
+    const intervalId = setInterval(() => {
+      void poll();
+    }, 2500);
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+    };
+  }, [hasRunningBackgroundJob]);
+
   // Smooth background progress bar when user is on Steps 5-6
   useEffect(() => {
     if (state.onboardingStep < 5 || state.onboardingStep > 6) return;
-    if (
+    const activeCrawlDone =
+      !state.hasCompanyBrand ||
       state.siteCrawlStatus === "ready" ||
-      state.linkedinScanStatus === "ready"
-    ) {
+      state.siteCrawlStatus === "skipped";
+    const activeLiDone =
+      !state.linkedinAccount ||
+      state.linkedinScanStatus === "ready" ||
+      state.linkedinScanStatus === "skipped";
+
+    if (activeCrawlDone && activeLiDone) {
       setTickerPct(100);
       return;
     }
+    if (
+      state.siteCrawlStatus === "failed" &&
+      state.linkedinScanStatus !== "running"
+    ) {
+      return;
+    }
     const timer = setInterval(() => {
-      setTickerPct((prev) => (prev < 92 ? prev + 14 : 100));
-    }, 1200);
+      setTickerPct((prev) => (prev < 92 ? Math.min(92, prev + 10) : 92));
+    }, 1500);
     return () => clearInterval(timer);
   }, [
     state.onboardingStep,
+    state.hasCompanyBrand,
+    state.linkedinAccount,
     state.siteCrawlStatus,
     state.linkedinScanStatus,
   ]);
@@ -163,7 +331,7 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
     const lib = getAllCuratedCreators().find(
       (c) => c.id === state.selectedVoiceId
     );
-    return lib ? `${lib.name}’s style` : "Your own voice";
+    return lib ? `${lib.name} mode` : "Your own voice";
   }, [state.clonedStyles, state.selectedVoiceId]);
 
   async function goToStep(step: number) {
@@ -178,9 +346,16 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
     >
       {/* Clean Unnumbered Top Bar */}
       <header className="w-full border-b border-rule/80 bg-paper/95 sticky top-0 z-30">
-        <div className="max-w-5xl mx-auto px-6 h-14 flex items-center justify-between gap-4">
+        <div className="max-w-5xl mx-auto px-6 h-12 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
-            <span className="text-xs font-semibold tracking-[0.2em] uppercase text-ink">
+            <img
+              src="/b2plogo.png"
+              alt="BrandToPost logo"
+              width={24}
+              height={24}
+              className="w-6 h-6 object-contain shrink-0"
+            />
+            <span className="font-display text-sm font-semibold text-ink">
               BrandToPost
             </span>
             <span className="hidden sm:inline-block text-[10px] font-medium px-2.5 py-0.5 rounded-full bg-surface text-ink-soft border border-rule">
@@ -189,7 +364,7 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
           </div>
 
           <div className="flex items-center gap-3 flex-1 max-w-xs mx-4">
-            <div className="w-full h-1.5 bg-rule/70 rounded-full overflow-hidden">
+            <div className="w-full h-1 bg-rule/80 rounded-full overflow-hidden">
               <div
                 className="h-full bg-ink rounded-full transition-all duration-300"
                 style={{ width: `${progressWidthPct}%` }}
@@ -197,80 +372,55 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void goToStep(8)}
-            className="text-xs text-muted hover:text-ink transition-colors shrink-0 cursor-pointer"
-          >
-            Skip
-          </button>
-        </div>
-
-        {/* Persistent Live Background Fetch Ticker on Steps 5 & 6 */}
-        {state.onboardingStep >= 5 && state.onboardingStep <= 6 ? (
-          <div className="border-t border-rule/80 bg-surface/90">
-            <div className="max-w-5xl mx-auto px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3 shrink-0">
+            {state.onboardingStep >= 5 && state.onboardingStep <= 6 ? (
+              <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface/90 border border-rule/80 text-[11px] text-ink-soft">
                 <span
-                  className={`w-2 h-2 rounded-full ${
-                    tickerPct >= 100
-                      ? "bg-emerald-600"
-                      : "bg-cobalt animate-pulse"
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    state.siteCrawlStatus === "failed"
+                      ? "bg-amber-500"
+                      : tickerPct >= 100
+                        ? "bg-emerald-600"
+                        : "bg-cobalt animate-pulse"
                   }`}
                 />
-                <span className="font-medium text-ink">
-                  {tickerPct >= 100
-                    ? state.hasCompanyBrand
-                      ? `✓ ${domain} Brand Kit + Creator Voices Ready!`
-                      : "✓ Personal Voice + Creator Library Ready!"
-                    : state.hasCompanyBrand
-                      ? `Scanning ${domain} & LinkedIn in background...`
-                      : "Calibrating your LinkedIn voice & matching creators..."}
+                <span>
+                  {state.siteCrawlStatus === "failed"
+                    ? "Site sync skipped · editable in Brain"
+                    : tickerPct >= 100
+                      ? "Brand synced"
+                      : `Syncing ${state.hasCompanyBrand ? domain : "profile"} · ${tickerPct}%`}
                 </span>
-                <span className="text-[11px] font-mono text-cobalt font-semibold">
-                  {tickerPct}%
-                </span>
-              </div>
+              </span>
+            ) : null}
 
-              <div className="flex items-center gap-3.5 text-[11px] text-muted">
-                <span
-                  className={
-                    tickerPct >= 55 ? "text-emerald-700 font-medium" : ""
-                  }
-                >
-                  {tickerPct >= 55 ? "✓" : "○"}{" "}
-                  {state.hasCompanyBrand ? "Website" : "Profile"}
-                </span>
-                <span
-                  className={
-                    tickerPct >= 75 ? "text-emerald-700 font-medium" : ""
-                  }
-                >
-                  {tickerPct >= 75 ? "✓" : "○"}{" "}
-                  {state.hasCompanyBrand ? "Colors & Logo" : "Past Posts"}
-                </span>
-                <span
-                  className={
-                    tickerPct >= 90 ? "text-emerald-700 font-medium" : ""
-                  }
-                >
-                  {tickerPct >= 90 ? "✓" : "○"} LinkedIn Voice
-                </span>
-                <span
-                  className={
-                    tickerPct >= 100 ? "text-emerald-700 font-medium" : ""
-                  }
-                >
-                  {tickerPct >= 100 ? "✓" : "○"} Creator Library
-                </span>
-              </div>
-            </div>
+            {state.onboardingStep < 8 ? (
+              <button
+                type="button"
+                onClick={() => void goToStep(8)}
+                className="text-xs text-muted hover:text-ink transition-colors cursor-pointer"
+              >
+                Skip
+              </button>
+            ) : null}
+            <span className="h-3.5 w-px bg-rule/80" aria-hidden="true" />
+            <button
+              type="button"
+              disabled={isLoggingOut}
+              onClick={() => void handleLogout()}
+              className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink transition-colors cursor-pointer disabled:opacity-60"
+            >
+              {isLoggingOut ? (
+                <CircularProgressSpinner percent={72} size="xs" tone="dark" />
+              ) : null}
+              <span>{isLoggingOut ? "Signing out…" : "Log out"}</span>
+            </button>
           </div>
-        ) : null}
+        </div>
       </header>
 
       {/* Main Stage */}
-      <main className="flex-1 flex items-center justify-center px-6 py-6">
+      <main className="flex-1 flex items-center justify-center px-6 py-4">
         <div className="w-full max-w-5xl">
           {state.onboardingStep === 1 ? (
             <Step1Icp
@@ -315,6 +465,7 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
               linkedinAccount={state.linkedinAccount}
               analyzedPostsCount={state.analyzedPostsCount}
               scanStatus={state.linkedinScanStatus}
+              isLiveMode={isLiveMode}
               onConnectOneClick={async () => {
                 const updated = await connectLinkedInOneClickAction();
                 setState(updated);
@@ -392,8 +543,16 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
           {state.onboardingStep === 7 ? (
             <Step7BrandBrain
               state={state}
+              isLiveMode={isLiveMode}
               onPatchSynthesis={async (patch: {
+                brandName?: string;
+                logoUrl?: string;
                 primaryHex?: string;
+                secondaryHex?: string;
+                paperHex?: string;
+                inkHex?: string;
+                displayFont?: string;
+                bodyFont?: string;
                 visualTheme?: VisualThemeMood;
                 selectedVoiceId?: string;
                 extractedOfferSummary?: string;
@@ -416,10 +575,8 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
                 }
               }}
               onBack={() => void goToStep(6)}
-              onGenerateStarterPosts={async () => {
-                const updated = await finalizeBrainAndGenerateStarterAction();
-                setState(updated);
-              }}
+              generateProgress={starterProgress.progress}
+              onGenerateStarterPosts={() => streamGenerateStarterPosts(false)}
             />
           ) : null}
 
@@ -429,7 +586,17 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
               activeVoiceLabel={activeVoiceLabel}
               visualTheme={state.visualTheme}
               primaryHex={state.primaryHex}
+              secondaryHex={state.secondaryHex}
+              paperHex={state.paperHex}
+              inkHex={state.inkHex}
+              brandName={state.brandName}
+              logoUrl={state.logoUrl}
+              displayFont={state.displayFont}
+              isLiveMode={isLiveMode}
+              hasCompanyBrand={state.hasCompanyBrand}
+              generateProgress={starterProgress.progress}
               onChangeVoice={() => void goToStep(7)}
+              onRegenerate={() => streamGenerateStarterPosts(true)}
               onRetryVisual={async (postId) => {
                 const updated = await retryStarterVisualAction({ postId });
                 setState(updated);
@@ -445,7 +612,7 @@ export function OnboardingFlow({ initialState }: OnboardingFlowProps) {
 
       {/* Footer + Quick Step Jump Bar */}
       <footer className="w-full py-3 px-6 border-t border-rule/60 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted max-w-5xl mx-auto">
-        <span>BrandToPost · Zero-Step-Number Onboarding</span>
+        <span>BrandToPost</span>
         <div className="flex items-center gap-1.5 text-[10px]">
           <span className="text-muted/70">Jump:</span>
           {[

@@ -3,6 +3,8 @@ import { getOrCreateWorkspacePosts } from "@brandtopost/db";
 import { describe, expect, it } from "vitest";
 import {
   ALL_JOB_QUEUES,
+  cronDailyCallDispatcher,
+  cronPublishSweeper,
   executeAudioRetentionPurgeCronHandler,
   executeDailyAnalyticsSyncHandler,
   executeDailyCallDispatcherCronHandler,
@@ -14,13 +16,31 @@ import {
   executeTeamFanOutDraftsHandler,
   executeVoiceFanOutPostsHandler,
   executeVoiceTranscribeExecLinkHandler,
+  inngest,
   REGISTERED_TASKS,
 } from "./index";
 
-describe("@brandtopost/jobs (Trigger.dev v3 catalog)", () => {
-  it("registers all 7 queues and all 20 tasks/crons across Phase 1–6", () => {
+describe("@brandtopost/jobs (Inngest v4 catalog)", () => {
+  it("registers all 7 shared concurrency queues and all 20 Inngest functions/crons across Phase 1–6", () => {
+    expect(inngest.id).toBe("brandtopost");
     expect(Object.keys(ALL_JOB_QUEUES)).toHaveLength(7);
+    for (const queue of Object.values(ALL_JOB_QUEUES)) {
+      expect(queue.concurrency.limit).toBeLessThanOrEqual(5);
+    }
+    expect(ALL_JOB_QUEUES.apifyQueue.concurrency).toEqual({
+      scope: "env",
+      key: '"apify"',
+      limit: 3,
+    });
     expect(REGISTERED_TASKS).toHaveLength(20);
+    const ids = REGISTERED_TASKS.map((fn) => fn.id());
+    expect(new Set(ids).size).toBe(20);
+    expect(cronDailyCallDispatcher.opts.triggers).toEqual([
+      { cron: "*/15 * * * *" },
+    ]);
+    expect(cronDailyCallDispatcher.opts.retries).toBe(0);
+    expect(cronPublishSweeper.opts.triggers).toEqual([{ cron: "0 * * * *" }]);
+    expect(cronPublishSweeper.opts.retries).toBe(0);
   });
 
   it("executes post.generate and voice.dispatch-call handlers deterministically in fake mode", async () => {

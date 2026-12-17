@@ -112,12 +112,38 @@ function formatNationalUsInput(phoneE164: string): string {
   return phoneE164.replace(/^\+1\s*/, "");
 }
 
+function buildRawUsPhonePayload(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("+")) return trimmed;
+  const digits = trimmed.replace(/\D/g, "");
+  if (digits.length === 11 && digits.startsWith("1")) {
+    return `+${digits}`;
+  }
+  return `+1 ${trimmed}`;
+}
+
+export interface VoiceStudioSipStatus {
+  configured: boolean;
+  issueCode?: string;
+  message?: string;
+  agentNameConfigured: boolean;
+  trunkName?: string;
+  trunkAddress?: string;
+  callerIdNumbers?: string[];
+  authConfigured?: boolean;
+}
+
 export function VoiceStudio({
   initialWs,
   initialVoiceTeam,
+  isLiveMode = false,
+  sipStatus = { configured: true, agentNameConfigured: true },
 }: {
   initialWs: WorkspaceCoreState;
   initialVoiceTeam: VoiceAndTeamWorkspaceState;
+  isLiveMode?: boolean;
+  sipStatus?: VoiceStudioSipStatus;
 }) {
   const router = useRouter();
   const [ws, setWs] = useState<WorkspaceCoreState>(initialWs);
@@ -147,7 +173,7 @@ export function VoiceStudio({
   const timerIntervalRef = useRef<number | null>(null);
 
   // Mode 2: Exec magic link state
-  const [execName, setExecName] = useState<string>("Rohan (CTO)");
+  const [execName, setExecName] = useState<string>(isLiveMode ? "" : "Rohan (CTO)");
   const [execQuestions, setExecQuestions] = useState<string>(
     EXEC_LINK_PRESETS.eng
   );
@@ -190,6 +216,10 @@ export function VoiceStudio({
   );
   const [pendingOtpHint, setPendingOtpHint] = useState<string | null>(null);
   const [otpInput, setOtpInput] = useState<string>("");
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [callAction, setCallAction] = useState<
+    "verify" | "otp" | "save" | "test" | null
+  >(null);
   const [callBanner, setCallBanner] = useState<string | null>(
     initialVoiceTeam.callSchedule.lastCallBanner
   );
@@ -214,27 +244,29 @@ export function VoiceStudio({
 
   // Close custom dropdowns on outside click or Escape
   useEffect(() => {
-    function onDocMouseDown(e: MouseEvent) {
+    if (!openMenu) return;
+    function onDocPointerDown(e: PointerEvent) {
+      const target = e.target;
       if (
-        callPanelRef.current &&
-        e.target instanceof Node &&
-        !callPanelRef.current.contains(e.target)
+        target instanceof Element &&
+        target.closest(`[data-dropdown-menu="${openMenu}"]`)
       ) {
-        setOpenMenu(null);
+        return;
       }
+      setOpenMenu(null);
     }
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         setOpenMenu(null);
       }
     }
-    document.addEventListener("mousedown", onDocMouseDown);
+    document.addEventListener("pointerdown", onDocPointerDown);
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("mousedown", onDocMouseDown);
+      document.removeEventListener("pointerdown", onDocPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [openMenu]);
 
   // Realtime SSE listener on voice_sessions
   useEffect(() => {
@@ -377,24 +409,26 @@ export function VoiceStudio({
       }
     }
 
-    // Helpful automatic demo reply if mic hasn't captured speech within 2.4s
-    const t1 = window.setTimeout(() => {
-      setCapturedReplies((prev) => {
-        if (prev.length > 0) return prev;
-        const reply0 = activePrompt.sampleReplies[0];
-        setLiveRows((rows) => [
-          ...rows,
-          { id: "sim-you-0", speaker: "YOU", text: reply0 },
-        ]);
-        return [reply0];
-      });
-    }, 2200);
-    simTimersRef.current.push(t1);
+    // Helpful automatic demo reply ONLY in fake/demo mode
+    if (!isLiveMode) {
+      const t1 = window.setTimeout(() => {
+        setCapturedReplies((prev) => {
+          if (prev.length > 0) return prev;
+          const reply0 = activePrompt.sampleReplies[0];
+          setLiveRows((rows) => [
+            ...rows,
+            { id: "sim-you-0", speaker: "YOU", text: reply0 },
+          ]);
+          return [reply0];
+        });
+      }, 2200);
+      simTimersRef.current.push(t1);
+    }
   }
 
   function handleAdvanceQuestion() {
     if (qIdx >= 2) {
-      if (capturedReplies.length < 3) {
+      if (!isLiveMode && capturedReplies.length < 3) {
         const reply2 = activePrompt.sampleReplies[2];
         setCapturedReplies((prev) => [...prev, reply2]);
         setLiveRows((rows) => [
@@ -402,12 +436,12 @@ export function VoiceStudio({
           { id: `you-end-${Date.now()}`, speaker: "YOU", text: reply2 },
         ]);
       }
-      showToast("All 3 questions captured — click Finish & Generate 3 Posts");
+      showToast("All 3 questions ready — click Finish & Generate 3 Posts");
       return;
     }
 
     const curIdx = qIdx;
-    if (capturedReplies.length <= curIdx) {
+    if (!isLiveMode && capturedReplies.length <= curIdx) {
       const fallbackReply =
         activePrompt.sampleReplies[curIdx] ?? activePrompt.sampleReplies[0];
       setCapturedReplies((prev) => [...prev, fallbackReply]);
@@ -426,19 +460,21 @@ export function VoiceStudio({
       { id: `ai-step-${nextIdx}`, speaker: "AI", text: nextQ },
     ]);
 
-    const tNext = window.setTimeout(() => {
-      setCapturedReplies((prev) => {
-        if (prev.length > nextIdx) return prev;
-        const sample =
-          activePrompt.sampleReplies[nextIdx] ?? activePrompt.sampleReplies[1];
-        setLiveRows((rows) => [
-          ...rows,
-          { id: `sim-you-${nextIdx}`, speaker: "YOU", text: sample },
-        ]);
-        return [...prev, sample];
-      });
-    }, 2000);
-    simTimersRef.current.push(tNext);
+    if (!isLiveMode) {
+      const tNext = window.setTimeout(() => {
+        setCapturedReplies((prev) => {
+          if (prev.length > nextIdx) return prev;
+          const sample =
+            activePrompt.sampleReplies[nextIdx] ?? activePrompt.sampleReplies[1];
+          setLiveRows((rows) => [
+            ...rows,
+            { id: `sim-you-${nextIdx}`, speaker: "YOU", text: sample },
+          ]);
+          return [...prev, sample];
+        });
+      }, 2000);
+      simTimersRef.current.push(tNext);
+    }
   }
 
   function handleAppendSpokenNote(e: React.FormEvent) {
@@ -458,7 +494,13 @@ export function VoiceStudio({
     const lines =
       capturedReplies.length >= 1
         ? capturedReplies
-        : [...activePrompt.sampleReplies];
+        : isLiveMode
+          ? []
+          : [...activePrompt.sampleReplies];
+    if (lines.length === 0) {
+      showToast("Speak into your mic or type a quick note below before finishing.");
+      return;
+    }
     const transcriptText = lines.join("\n\n");
     const dur = Math.max(elapsedSec, 86);
 
@@ -527,110 +569,192 @@ export function VoiceStudio({
   }
 
   function handleStartPhoneVerify() {
+    setVerifyError(null);
+    setCallAction("verify");
     startTransition(async () => {
-      const res = await startPhoneVerifyCallAction({
-        rawPhone: `+1 ${phoneInput}`,
-      });
-      setWs(res.snapshot.ws);
-      setVoiceTeam(res.snapshot.voiceTeam);
-      if (!res.ok) {
-        showToast(res.error ?? "Invalid US +1 phone number");
-        return;
+      try {
+        const res = await startPhoneVerifyCallAction({
+          rawPhone: buildRawUsPhonePayload(phoneInput),
+        });
+        setWs(res.snapshot.ws);
+        setVoiceTeam(res.snapshot.voiceTeam);
+        if (!res.ok) {
+          const msg = res.error ?? "Could not place verification call.";
+          setPhoneVerified(false);
+          setPendingOtpHint(null);
+          setVerifyError(msg);
+          showToast(msg);
+          return;
+        }
+        setVerifyError(null);
+        setPhoneVerified(false);
+        setPendingOtpHint(res.devPreviewCode ?? "sent");
+        if (res.devPreviewCode) {
+          setOtpInput(res.devPreviewCode);
+        }
+        showToast(
+          isLiveMode
+            ? "Call answered! Ask them for the 4-digit spoken code and enter it below."
+            : "Placed 10-second US verification call — enter the 4-digit code"
+        );
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Network error placing verification call.";
+        setPendingOtpHint(null);
+        setVerifyError(msg);
+        showToast(msg);
+      } finally {
+        setCallAction(null);
       }
-      setPhoneVerified(false);
-      setPendingOtpHint(res.devPreviewCode ?? "sent");
-      if (res.devPreviewCode) {
-        setOtpInput(res.devPreviewCode);
-      }
-      showToast("Placed 10-second US verification call — enter the 4-digit code");
     });
   }
 
   function handleConfirmOtpCode() {
     if (!/^\d{4,6}$/.test(otpInput.trim())) {
-      showToast("Enter the 4-digit code spoken on the verification call");
+      const msg = "Enter the 4-digit code spoken on the verification call";
+      setVerifyError(msg);
+      showToast(msg);
       return;
     }
+    setVerifyError(null);
+    setCallAction("otp");
     startTransition(async () => {
-      const res = await confirmPhoneVerifyCodeAction({
-        code: otpInput.trim(),
-        tcpaConsented,
-      });
-      setWs(res.snapshot.ws);
-      setVoiceTeam(res.snapshot.voiceTeam);
-      if (!res.verified) {
-        showToast(res.error ?? "Invalid verification code");
-        return;
+      try {
+        const res = await confirmPhoneVerifyCodeAction({
+          code: otpInput.trim(),
+          tcpaConsented,
+        });
+        setWs(res.snapshot.ws);
+        setVoiceTeam(res.snapshot.voiceTeam);
+        if (!res.verified) {
+          const msg = res.error ?? "Invalid verification code";
+          setVerifyError(msg);
+          showToast(msg);
+          return;
+        }
+        setVerifyError(null);
+        setPhoneVerified(true);
+        setPendingOtpHint(null);
+        setOtpInput("");
+        showToast(`Verified +1 ${formatNationalUsInput(phoneInput)} via 10s voice call`);
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Could not confirm OTP code.";
+        setVerifyError(msg);
+        showToast(msg);
+      } finally {
+        setCallAction(null);
       }
-      setPhoneVerified(true);
-      setPendingOtpHint(null);
-      setOtpInput("");
-      showToast(`Verified +1 ${phoneInput} via 10s voice call`);
     });
   }
 
   function handleSaveDailyCallSchedule(overrideEnabled?: boolean) {
     const nextEnabled = overrideEnabled ?? callEnabled;
+    setVerifyError(null);
+    setCallAction("save");
     startTransition(async () => {
-      const res = await saveDailyCallScheduleAction({
-        enabled: nextEnabled,
-        rawPhone: `+1 ${phoneInput}`,
-        tcpaConsented,
-        localCallTime: callTime,
-        activeDays,
-        retryDelayMins: retryMins,
-        localPublishTime: publishTime,
-        publishMode,
-        autoVisual,
-      });
-      setWs(res.snapshot.ws);
-      setVoiceTeam(res.snapshot.voiceTeam);
-      if (!res.ok) {
-        if (overrideEnabled !== undefined) {
-          setCallEnabled(res.snapshot.voiceTeam.callSchedule.enabled);
+      try {
+        const res = await saveDailyCallScheduleAction({
+          enabled: nextEnabled,
+          rawPhone: buildRawUsPhonePayload(phoneInput),
+          tcpaConsented,
+          localCallTime: callTime,
+          activeDays,
+          retryDelayMins: retryMins,
+          localPublishTime: publishTime,
+          publishMode,
+          autoVisual,
+        });
+        setWs(res.snapshot.ws);
+        setVoiceTeam(res.snapshot.voiceTeam);
+        if (!res.ok) {
+          if (overrideEnabled !== undefined) {
+            setCallEnabled(res.snapshot.voiceTeam.callSchedule.enabled);
+          }
+          const msg = res.error ?? "Could not save schedule";
+          setVerifyError(msg);
+          showToast(msg);
+          return;
         }
-        showToast(res.error ?? "Could not save schedule");
-        return;
+        setCallEnabled(nextEnabled);
+        showToast(
+          nextEnabled
+            ? `Saved: calls ${format24To12(callTime)}, auto-posts ${format24To12(publishTime)}`
+            : "Daily AI Phone Call paused"
+        );
+      } catch (err) {
+        if (overrideEnabled !== undefined) {
+          setCallEnabled(!nextEnabled);
+        }
+        const msg =
+          err instanceof Error ? err.message : "Could not save call schedule.";
+        showToast(msg);
+      } finally {
+        setCallAction(null);
       }
-      setCallEnabled(nextEnabled);
-      showToast(
-        nextEnabled
-          ? `Saved: calls ${format24To12(callTime)}, auto-posts ${format24To12(publishTime)}`
-          : "Daily AI Phone Call paused"
-      );
     });
   }
 
   function handleTestDailyCall() {
-    setCallBanner(`Ringing +1 ${phoneInput} · AI Ghostwriter disclosure…`);
+    setVerifyError(null);
+    setCallAction("test");
+    setCallBanner(`Dialing +1 ${formatNationalUsInput(phoneInput)} · AI Ghostwriter disclosure…`);
     startTransition(async () => {
-      // Persist current settings first if verified
-      await saveDailyCallScheduleAction({
-        enabled: callEnabled,
-        rawPhone: `+1 ${phoneInput}`,
-        tcpaConsented,
-        localCallTime: callTime,
-        activeDays,
-        retryDelayMins: retryMins,
-        localPublishTime: publishTime,
-        publishMode,
-        autoVisual,
-      });
+      try {
+        const saveRes = await saveDailyCallScheduleAction({
+          enabled: callEnabled,
+          rawPhone: buildRawUsPhonePayload(phoneInput),
+          tcpaConsented,
+          localCallTime: callTime,
+          activeDays,
+          retryDelayMins: retryMins,
+          localPublishTime: publishTime,
+          publishMode,
+          autoVisual,
+        });
+        setWs(saveRes.snapshot.ws);
+        setVoiceTeam(saveRes.snapshot.voiceTeam);
+        if (!saveRes.ok) {
+          const msg = saveRes.error ?? "Check your phone and schedule first.";
+          setCallBanner(null);
+          setVerifyError(msg);
+          showToast(msg);
+          return;
+        }
 
-      const res = await triggerTestCallAction();
-      setWs(res.snapshot.ws);
-      setVoiceTeam(res.snapshot.voiceTeam);
-      if (!res.ok) {
+        const res = await triggerTestCallAction();
+        setWs(res.snapshot.ws);
+        setVoiceTeam(res.snapshot.voiceTeam);
+        if (!res.ok) {
+          const msg = res.error ?? "Unable to place test call";
+          setCallBanner(null);
+          setVerifyError(msg);
+          showToast(msg);
+          return;
+        }
+        setLatestPreviewUrl(res.previewCancelUrl ?? null);
+        setCallBanner(
+          res.snapshot.voiceTeam.callSchedule.lastCallBanner ??
+            (isLiveMode
+              ? "Dialing your verified US number via LiveKit SIP — answer your phone."
+              : `Done — post scheduled for ${format24To12(publishTime)}`)
+        );
+        showToast(
+          isLiveMode
+            ? "Dialing your verified US number via LiveKit SIP — answer your phone"
+            : `Call transcribed & scheduled for ${format24To12(publishTime)}`
+        );
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Unable to place test call.";
         setCallBanner(null);
-        showToast(res.error ?? "Unable to place test call");
-        return;
+        setVerifyError(msg);
+        showToast(msg);
+      } finally {
+        setCallAction(null);
       }
-      setLatestPreviewUrl(res.previewCancelUrl ?? null);
-      setCallBanner(
-        res.snapshot.voiceTeam.callSchedule.lastCallBanner ??
-          `Done — post scheduled for ${format24To12(publishTime)}`
-      );
-      showToast(`Call transcribed & scheduled for ${format24To12(publishTime)}`);
     });
   }
 
@@ -1190,13 +1314,27 @@ export function VoiceStudio({
                           extracted
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={resetInterview}
-                        className="px-3.5 py-1.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-medium text-ink cursor-pointer"
-                      >
-                        + Record another
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        {activeRecording.previewCancelUrl && (
+                          <Link
+                            href={activeRecording.previewCancelUrl.replace(
+                              /^https?:\/\/[^/]+/i,
+                              ""
+                            )}
+                            target="_blank"
+                            className="px-3.5 py-1.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-medium text-cobalt transition-colors"
+                          >
+                            Preview / edit post link ↗
+                          </Link>
+                        )}
+                        <button
+                          type="button"
+                          onClick={resetInterview}
+                          className="px-3.5 py-1.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-medium text-ink cursor-pointer"
+                        >
+                          + Record another
+                        </button>
+                      </div>
                     </div>
 
                     {/* 3 Extracted Post Angles */}
@@ -1270,7 +1408,7 @@ export function VoiceStudio({
                         </div>
                       </div>
                       <textarea
-                        rows={5}
+                        rows={8}
                         value={editableTranscript}
                         onChange={(e) => setEditableTranscript(e.target.value)}
                         className="w-full border-l-2 border-rule pl-4 py-1 bg-transparent text-[13px] text-ink-soft leading-relaxed focus:outline-none focus:border-ink resize-y"
@@ -1404,14 +1542,16 @@ export function VoiceStudio({
                             >
                               Open link ↗
                             </Link>
-                            <button
-                              type="button"
-                              disabled={isPending}
-                              onClick={handleSimulateExecReply}
-                              className="text-xs font-medium text-ink-soft hover:text-ink underline cursor-pointer"
-                            >
-                              Simulate their reply
-                            </button>
+                            {!isLiveMode ? (
+                              <button
+                                type="button"
+                                disabled={isPending}
+                                onClick={handleSimulateExecReply}
+                                className="text-xs font-medium text-ink-soft hover:text-ink underline cursor-pointer"
+                              >
+                                Simulate their reply
+                              </button>
+                            ) : null}
                           </div>
                         </div>
                       </div>
@@ -1507,6 +1647,60 @@ export function VoiceStudio({
                   </div>
                 </div>
 
+                {isLiveMode && !sipStatus.configured && (
+                  <div className="rounded-xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 space-y-1.5">
+                    <div className="font-medium">
+                      US (+1) outbound calling setup incomplete
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-amber-900">
+                      {sipStatus.message}
+                    </p>
+                    <ul className="text-[11px] text-amber-900 list-disc pl-4 space-y-0.5">
+                      {sipStatus.issueCode === "TRUNK_AUTH_MISSING" ? (
+                        <li>
+                          Add your carrier&apos;s SIP Credential List (
+                          <code className="font-mono">auth_username</code> /{" "}
+                          <code className="font-mono">auth_password</code>) in
+                          LiveKit Cloud → Telephony → Trunks, or run{" "}
+                          <code className="font-mono">
+                            pnpm --filter @brandtopost/voice-agent sip:configure -- --auth-user &lt;USER&gt; --auth-pass &lt;PASS&gt;
+                          </code>
+                          .
+                        </li>
+                      ) : (
+                        <li>
+                          Create a US (+1) outbound SIP trunk in LiveKit Cloud
+                          (Twilio, Telnyx, or Plivo) and set{" "}
+                          <code className="font-mono">
+                            LIVEKIT_US_SIP_TRUNK_ID=ST_...
+                          </code>
+                          .
+                        </li>
+                      )}
+                      <li>
+                        Keep a persistent LiveKit voice agent worker connected
+                        (e.g.{" "}
+                        <code className="font-mono">
+                          pnpm --filter @brandtopost/voice-agent start
+                        </code>
+                        ) to speak the 4-digit OTP and conduct the 2-minute
+                        interview.
+                      </li>
+                    </ul>
+                  </div>
+                )}
+
+                {isLiveMode &&
+                  sipStatus.configured &&
+                  !sipStatus.agentNameConfigured && (
+                    <div className="text-[11px] text-muted border-l-2 border-rule pl-3 py-0.5">
+                      Make sure a LiveKit voice agent worker is running on your
+                      project (optionally set{" "}
+                      <code className="font-mono">LIVEKIT_AGENT_NAME</code>) so
+                      answered calls speak your 4-digit OTP and interview audio.
+                    </div>
+                  )}
+
                 {/* 5 Calm Horizontal Setting Rows (Zero <select>) */}
                 <div className="divide-y divide-rule/80 border-b border-rule">
                   {/* Row 1: US +1 Phone Number + 10s Voice OTP Verify */}
@@ -1536,6 +1730,7 @@ export function VoiceStudio({
                           onChange={(e) => {
                             setPhoneInput(e.target.value);
                             setPhoneVerified(false);
+                            setVerifyError(null);
                           }}
                           placeholder="(415) 890-4321"
                           className="clean-input flex-1 rounded-lg px-3 py-2 text-xs font-mono text-ink bg-white"
@@ -1544,12 +1739,26 @@ export function VoiceStudio({
                           type="button"
                           disabled={isPending}
                           onClick={handleStartPhoneVerify}
-                          className="px-2.5 py-2 rounded-lg border border-rule bg-white hover:border-ink text-xs font-medium text-ink shrink-0 cursor-pointer"
+                          className="px-2.5 py-2 rounded-lg border border-rule bg-white hover:border-ink text-xs font-medium text-ink shrink-0 cursor-pointer disabled:opacity-60"
                         >
-                          10s Verify Call
+                          {callAction === "verify"
+                            ? "Dialing…"
+                            : "10s Verify Call"}
                         </button>
                       </div>
                     </div>
+
+                    {isLiveMode && callAction === "verify" && (
+                      <div className="sm:ml-[33.333%] text-[11px] text-cobalt bg-cobalt/5 border border-cobalt/20 rounded-lg px-3 py-2">
+                        Dialing +1 {formatNationalUsInput(phoneInput)} via LiveKit SIP — waiting up to 30s for them to pick up…
+                      </div>
+                    )}
+
+                    {verifyError && (
+                      <div className="sm:ml-[33.333%] text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                        {verifyError}
+                      </div>
+                    )}
 
                     {pendingOtpHint && !phoneVerified && (
                       <div className="sm:ml-[33.333%] flex flex-wrap items-center gap-2 pt-1">
@@ -1629,7 +1838,7 @@ export function VoiceStudio({
                       </div>
                     </div>
                     <div className="sm:col-span-8">
-                      <div className="relative inline-block">
+                      <div className="relative inline-block" data-dropdown-menu="retry">
                         <button
                           type="button"
                           onClick={() =>
@@ -1689,7 +1898,7 @@ export function VoiceStudio({
                         onChange={(e) => setPublishTime(e.target.value)}
                         className="clean-input rounded-lg px-3 py-2 text-xs font-mono text-ink bg-white w-32"
                       />
-                      <div className="relative">
+                      <div className="relative" data-dropdown-menu="pubmode">
                         <button
                           type="button"
                           onClick={() =>
@@ -1848,7 +2057,7 @@ export function VoiceStudio({
                       onClick={handleTestDailyCall}
                       className="px-3.5 py-2 rounded-lg border border-rule bg-white hover:border-ink text-xs font-medium text-ink-soft hover:text-ink transition-colors cursor-pointer disabled:opacity-60"
                     >
-                      {isPending ? "Calling…" : "Test call now"}
+                      {callAction === "test" ? "Dialing…" : "Test call now"}
                     </button>
                   </div>
                 </div>

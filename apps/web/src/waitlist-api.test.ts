@@ -1,6 +1,6 @@
 import { resetWaitlistMemoryStoreForTests } from "@brandtopost/db";
 import { beforeEach, describe, expect, it } from "vitest";
-import { GET, POST } from "../app/api/public/waitlist/route";
+import { GET, PATCH, POST } from "../app/api/public/waitlist/route";
 
 describe("/api/public/waitlist", () => {
   beforeEach(() => {
@@ -20,7 +20,7 @@ describe("/api/public/waitlist", () => {
     expect(data.spotsRemaining).toBeGreaterThan(0);
   });
 
-  it("creates a founding cohort pass on valid POST and deduplicates repeat emails", async () => {
+  it("creates a founding cohort pass on valid POST, deduplicates repeat emails, and saves optional qualification", async () => {
     const firstReq = new Request("http://localhost/api/public/waitlist", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -70,6 +70,18 @@ describe("/api/public/waitlist", () => {
     expect(dupJson.alreadyJoined).toBe(true);
     expect(dupJson.signup.queuePosition).toBe(firstJson.signup.queuePosition);
     expect(dupJson.signup.referralCode).toBe(firstJson.signup.referralCode);
+
+    const patchReq = new Request("http://localhost/api/public/waitlist", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "founder@acme.io",
+        role: "consultant",
+        challenge: "AI content doesn’t sound like me.",
+      }),
+    });
+    const patchRes = await PATCH(patchReq);
+    expect(patchRes.status).toBe(200);
   });
 
   it("rejects invalid emails with 400", async () => {

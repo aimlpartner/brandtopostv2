@@ -34,8 +34,8 @@ describe("@brandtopost/config", () => {
       SUPABASE_SERVICE_ROLE_KEY: "service-role-key",
       DATABASE_URL: "postgresql://postgres:pw@db.supabase.co:6543/postgres",
       DIRECT_DATABASE_URL: "postgresql://postgres:pw@db.supabase.co:5432/postgres",
-      TRIGGER_SECRET_KEY: "tr_prod_123",
-      TRIGGER_PROJECT_ID: "proj_123",
+      INNGEST_EVENT_KEY: "inn_evt_123",
+      INNGEST_SIGNING_KEY: "signkey-prod-123",
       BUNDLE_SOCIAL_API_KEY: "bs_key",
       BUNDLE_SOCIAL_ORG_ID: "bs_org",
       BUNDLE_SOCIAL_WEBHOOK_SECRET: "bs_whsec",
@@ -62,6 +62,7 @@ describe("@brandtopost/config", () => {
 
     expect(env.PROVIDERS_MODE).toBe("live");
     expect(env.GEMINI_API_KEY).toBe("AIza_test");
+    expect(env.INNGEST_APP_ID).toBe("brandtopost");
   });
 
   it("constructs private R2 object keys deterministically", () => {

@@ -35,7 +35,10 @@ import type {
   PublicMagicLinkRecord,
   VoiceAndTeamWorkspaceState,
 } from "./voice-team-store";
-import type { WorkspaceCoreState } from "./workspace-store";
+import {
+  DUMMY_ARCHETYPE_STYLE_IDS,
+  type WorkspaceCoreState,
+} from "./workspace-store";
 
 const logger = createLogger("packages/db:postgres-sync");
 
@@ -49,8 +52,10 @@ export interface LiveSessionUserHint {
   onboardingStep: number;
 }
 
-interface LivePersistedWorkspaceSnapshot {
+export interface LivePersistedWorkspaceSnapshot {
   savedAtMs: number;
+  liveCleanV2?: boolean;
+  liveCleanV3?: boolean;
   userEmail?: string;
   userFullName?: string;
   userAvatarUrl?: string;
@@ -67,6 +72,303 @@ interface LivePersistedWorkspaceSnapshot {
   mcpClients?: McpRegisteredClientRecord[];
   mcpAuthCodes?: McpAuthorizationCodeRecord[];
   mcpTokens?: McpTokenRecord[];
+}
+
+export function sanitizeLegacyDummySnapshot(
+  workspaceId: string,
+  snap: LivePersistedWorkspaceSnapshot
+): LivePersistedWorkspaceSnapshot {
+  if (snap.liveCleanV2 && snap.liveCleanV3) {
+    return snap;
+  }
+
+  const next = structuredClone(snap);
+  const ob = next.onboarding;
+  const hasRealLinkedIn = Boolean(ob?.linkedinAccount?.externalAccountId);
+
+  if (!snap.liveCleanV2) {
+
+  if (ob) {
+    if (ob.linkedinAccount?.linkedinSlug === "arjunmehta") {
+      ob.linkedinAccount = null;
+    }
+    if (!ob.linkedinAccount && ob.linkedinScanStatus === "running") {
+      ob.linkedinScanStatus = "idle";
+    }
+    if (ob.siteCrawlStatus === "running") {
+      ob.siteCrawlStatus = "idle";
+    }
+    if (!ob.linkedinAccount) {
+      ob.analyzedPostsCount = 0;
+    }
+    if (ob.websiteUrl === "https://brandtopost.com" && ob.crawledPagesCount === 9) {
+      ob.websiteUrl = "";
+      ob.crawledPagesCount = 0;
+    }
+  }
+
+  if (next.core) {
+    next.core.linkedinConnected = hasRealLinkedIn;
+    next.core.scheduledCount = next.posts
+      ? next.posts.filter((p) => p.status === "scheduled").length
+      : 0;
+    const b = next.core.brain;
+    if (b.displayName === "Arjun Mehta") {
+      b.displayName = ob?.fullName && ob.fullName !== "Arjun Mehta" ? ob.fullName : next.userFullName || "Founder";
+    }
+    if (b.linkedinSlug === "arjunmehta" && !hasRealLinkedIn) {
+      b.linkedinSlug = "";
+    }
+    if (b.avatarUrl?.includes("pravatar.cc")) {
+      b.avatarUrl = ob?.linkedinAccount?.avatarUrl ?? "";
+    }
+    if (b.headline.startsWith("Product Builder & B2B Operator · Writing honest lessons")) {
+      b.headline = ob?.linkedinAccount?.headline ?? "";
+    }
+    if (b.bio.startsWith("Spent 8 years building B2B software as an engineer")) {
+      b.bio = "";
+    }
+    if (b.currentChapter.startsWith("Auditing real founder & operator workflows")) {
+      b.currentChapter = ob?.spokenAnswer1?.trim() ?? "";
+    }
+    if (b.location === "San Francisco · Remote") b.location = "";
+    if (b.cadence === "3–4 posts / wk") b.cadence = "";
+    if (b.archetype === "Pragmatic Builder") b.archetype = ob?.selectedVibes?.[0] ?? "";
+    if (b.credentials.some((c) => c.includes("Audited 20+ B2B founder LinkedIn accounts"))) {
+      b.credentials = [];
+    }
+    if (b.careerChapters.some((ch) => ch.role === "First Failed Startup")) {
+      b.careerChapters = [];
+    }
+    if (!hasRealLinkedIn) {
+      b.analyzedPostsCount = 0;
+    }
+    if (b.exemplar1.includes("Everyone tells founders to post daily AI templates")) {
+      b.exemplar1 = "";
+    }
+    if (b.exemplar2.includes("How we cut a 4-second search query down to 180ms")) {
+      b.exemplar2 = "";
+    }
+    if (b.contrarianTakes.some((t) => t.myth.includes("viral AI templates to hack LinkedIn reach"))) {
+      b.contrarianTakes = [];
+    }
+    if (b.operatingPrinciples.some((o) => o.title === "Specificity beats frequency.")) {
+      b.operatingPrinciples = [];
+    }
+    if (b.pillars.some((p) => p.title === "Anti-Slop Writing & Distribution")) {
+      b.pillars = [];
+    }
+    if (b.stories.some((s) => s.title.includes("14 untouched ChatGPT drafts"))) {
+      b.stories = [];
+    }
+    if (b.memoryFiles["identity/founder.md"]?.startsWith("# Arjun Mehta")) {
+      b.memoryFiles = {};
+    }
+
+    const br = next.core.brand;
+    const isRealBrandToPost = br.websiteUrl.includes("brandtopost.com");
+    if (!isRealBrandToPost) {
+      if (br.brandName === "BrandToPost") {
+        const cleanDom = br.websiteUrl.replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/.*$/, "");
+        const root = cleanDom.split(".")[0] ?? "";
+        br.brandName = root.length > 1 ? root.charAt(0).toUpperCase() + root.slice(1) : "";
+      }
+      if (br.crawlStatus === "crawling") {
+        br.crawlStatus = "idle";
+      }
+      if (br.categoryOneLiner.startsWith("Voice-first LinkedIn Personal & Brand Content OS")) {
+        br.categoryOneLiner = ob?.extractedOfferSummary ?? "";
+      }
+      if (br.whyNow.startsWith("LinkedIn feeds are flooded with generic ChatGPT templates")) {
+        br.whyNow = "";
+      }
+      if (br.elevatorPitch.startsWith("BrandToPost separates your personal Founder Voice")) {
+        br.elevatorPitch = "";
+      }
+      if (br.foundingOrigin.startsWith("After auditing 20 B2B founder accounts")) {
+        br.foundingOrigin = "";
+      }
+      if (br.softCtas.includes("2-minute voice workflow")) br.softCtas = "";
+      if (br.firstCommentCtas.includes("brandtopost.com")) br.firstCommentCtas = "";
+      if (br.crawledPages.some((p) => p.path === "/voice-capture" || p.path === "/mcp")) {
+        br.crawledPages = [];
+      }
+      if (br.verifiedStats.some((s) => s.metric === "6 inbound demos / 7d")) {
+        br.verifiedStats = [];
+      }
+      if (br.brandDocs["brand/overview.md"]?.startsWith("# BrandToPost Positioning")) {
+        br.brandDocs = {};
+      }
+    }
+
+    for (const style of next.core.styles) {
+      if (style.id === "own") {
+        if (style.avatarUrl?.includes("pravatar.cc")) {
+          style.avatarUrl = b.avatarUrl;
+        }
+        if (!hasRealLinkedIn && /\d+ posts synced/.test(style.tag)) {
+          style.tag = "Not synced yet";
+        }
+        if (style.samplePost.includes("Everyone tells founders to post daily AI templates")) {
+          style.samplePost = "";
+        }
+      }
+    }
+  }
+
+  if (next.analytics && next.analytics.posts.some((p) => p.externalPostId.startsWith("li_post_demo_"))) {
+    next.analytics = {
+      workspaceId,
+      externalAccountId: ob?.linkedinAccount?.externalAccountId ?? "",
+      lastSyncedAtIso: "",
+      syncCount: 0,
+      ranges: {
+        "7d": {
+          label: "7d",
+          peakLabel: "No synced posts yet",
+          kpis: [
+            { title: "Impressions (7d)", value: "0", sub: "Connect LinkedIn to sync", positive: false },
+            { title: "Engagement Rate", value: "0%", sub: "0 likes · 0 comments", positive: false },
+            { title: "Profile Visits", value: "0", sub: "Synced from published posts", positive: false },
+            { title: "Posts Published", value: "0", sub: "0 via app", positive: false },
+          ],
+          bars: [
+            { label: "Mon", val: 0, peak: false },
+            { label: "Tue", val: 0, peak: false },
+            { label: "Wed", val: 0, peak: false },
+            { label: "Thu", val: 0, peak: false },
+            { label: "Fri", val: 0, peak: false },
+            { label: "Sat", val: 0, peak: false },
+            { label: "Sun", val: 0, peak: false },
+          ],
+        },
+        "30d": {
+          label: "30d",
+          peakLabel: "No synced posts yet",
+          kpis: [
+            { title: "Impressions (30d)", value: "0", sub: "Connect LinkedIn to sync", positive: false },
+            { title: "Engagement Rate", value: "0%", sub: "0 likes · 0 comments", positive: false },
+            { title: "Profile Visits", value: "0", sub: "Synced from published posts", positive: false },
+            { title: "Posts Published", value: "0", sub: "0 via app", positive: false },
+          ],
+          bars: [],
+        },
+        "90d": {
+          label: "90d",
+          peakLabel: "No synced posts yet",
+          kpis: [
+            { title: "Impressions (90d)", value: "0", sub: "Connect LinkedIn to sync", positive: false },
+            { title: "Engagement Rate", value: "0%", sub: "0 likes · 0 comments", positive: false },
+            { title: "Profile Visits", value: "0", sub: "Synced from published posts", positive: false },
+            { title: "Posts Published", value: "0", sub: "0 via app", positive: false },
+          ],
+          bars: [],
+        },
+      },
+      formatBreakdown: [],
+      topPatternInsight: {
+        leadBold: "No synced posts yet:",
+        bodyText: "Connect LinkedIn and publish your first posts to track real ",
+        highlightStat: "impressions & outlier reach",
+        tailText: ".",
+      },
+      posts: [],
+    };
+  }
+
+  if (next.voiceTeam) {
+    const vt = next.voiceTeam;
+    vt.recordings = vt.recordings.filter(
+      (r) => r.title !== "Q4 pricing shift rant" && r.title !== "Rohan (CTO) · Latency fix"
+    );
+    if (vt.callSchedule.phoneE164 === "+14158904321") {
+      vt.callSchedule.enabled = false;
+      vt.callSchedule.phoneE164 = "";
+      vt.callSchedule.phoneVerified = false;
+      vt.callSchedule.tcpaConsented = false;
+      vt.callSchedule.callMinutesUsedThisMonth = 0;
+      vt.callSchedule.callMinutesLimit = 10;
+      vt.callSchedule.nextCallAtIso = null;
+      vt.callSchedule.consents = [];
+      vt.callSchedule.verifications = [];
+    }
+    const hadDummyTeam = vt.teamMembers.some(
+      (m) => m.email === "rohan@brandtopost.com" || m.email === "meera@brandtopost.com" || m.email === "arjun@brandtopost.com"
+    );
+    if (hadDummyTeam) {
+      vt.teamMembers = vt.teamMembers
+        .filter((m) => m.email !== "rohan@brandtopost.com" && m.email !== "meera@brandtopost.com")
+        .map((m) => ({
+          ...m,
+          email: m.email === "arjun@brandtopost.com" ? "" : m.email,
+          avatarUrl: m.avatarUrl?.includes("pravatar.cc") ? "" : m.avatarUrl,
+          linkedinUrl: m.linkedinUrl.includes("arjunmehta") ? "" : m.linkedinUrl,
+          voiceNotes: m.voiceNotes.includes("Blunt operator stories, plain digits") ? "" : m.voiceNotes,
+        }));
+    }
+    if (vt.activeCampaign.masterUpdate.startsWith("BrandToPost 1.0 launches")) {
+      vt.activeCampaign.masterUpdate = "";
+      vt.activeCampaign.drafts = [];
+    }
+  }
+
+  if (next.inspiration) {
+    next.inspiration.posts = next.inspiration.posts.filter((p) => !p.id.startsWith("insp-"));
+    next.inspiration.followedSlugs = Array.from(
+      new Set(next.inspiration.posts.filter((p) => p.following).map((p) => p.creatorSlug))
+    );
+  }
+  } // end !snap.liveCleanV2
+
+  // liveCleanV3: strip built-in dummy editorial archetypes (Blunt Operator, Contrarian Challenger, etc.)
+  // so live workspaces ONLY contain the user's own voice + real cloned/ICP LinkedIn creators.
+  if (!snap.liveCleanV3) {
+    if (ob && DUMMY_ARCHETYPE_STYLE_IDS.has(ob.selectedVoiceId)) {
+      ob.selectedVoiceId = ob.clonedStyles[0]?.id ?? "own";
+    }
+    if (next.core) {
+      next.core.styles = next.core.styles.filter(
+        (s) => s.type !== "Vault" && !DUMMY_ARCHETYPE_STYLE_IDS.has(s.id)
+      );
+      for (const style of next.core.styles) {
+        if (style.id === "own") {
+          if (style.avatarUrl?.includes("pravatar.cc")) {
+            style.avatarUrl = next.core.brain.avatarUrl || "";
+          }
+          style.rhythm = style.rhythm.map((line) =>
+            line.includes("6 demos, 20 accounts, 180ms")
+              ? "Use concrete numbers and plain specifics over generic claims"
+              : line
+          );
+          if (
+            style.samplePost.includes(
+              "Everyone tells founders to post daily AI templates"
+            )
+          ) {
+            style.samplePost = "";
+          }
+        }
+      }
+      if (!next.core.styles.some((s) => s.id === next.core!.activeStyleId)) {
+        next.core.activeStyleId =
+          next.core.styles.find((s) => s.type === "Custom")?.id ??
+          next.core.styles[0]?.id ??
+          "own";
+      }
+      next.core.brain.hardRules = next.core.brain.hardRules.map((rule) =>
+        rule.id === "always_numerals" && rule.desc.includes("180ms")
+          ? {
+              ...rule,
+              desc: "Write plain digits (e.g. 6, 31%, 24h) instead of spelling out numbers",
+            }
+          : rule
+      );
+    }
+  }
+
+  next.liveCleanV2 = true;
+  next.liveCleanV3 = true;
+  return next;
 }
 
 interface GlobalStorePointers {
@@ -89,6 +391,7 @@ interface GlobalStorePointers {
   };
   __btpHydratedAtMs?: Map<string, number>;
   __btpDirtyWorkspaces?: Set<string>;
+  __btpDeletedPostIdsByWorkspace?: Map<string, Set<string>>;
   __btpDirtyGlobal?: boolean;
   __btpPendingFlushPromises?: Set<Promise<void>>;
   __btpUserEmailByWorkspace?: Map<
@@ -111,6 +414,280 @@ function getDirtyWorkspaces(): Set<string> {
     g.__btpDirtyWorkspaces = new Set<string>();
   }
   return g.__btpDirtyWorkspaces;
+}
+
+function getDeletedPostIdsMap(): Map<string, Set<string>> {
+  if (!g.__btpDeletedPostIdsByWorkspace) {
+    g.__btpDeletedPostIdsByWorkspace = new Map<string, Set<string>>();
+  }
+  return g.__btpDeletedPostIdsByWorkspace;
+}
+
+export function markWorkspacePostDeleted(
+  workspaceId: string,
+  postId: string
+): void {
+  if (!workspaceId || !postId) return;
+  const map = getDeletedPostIdsMap();
+  let set = map.get(workspaceId);
+  if (!set) {
+    set = new Set<string>();
+    map.set(workspaceId, set);
+  }
+  set.add(postId);
+}
+
+function pickNewerPostRecord(
+  a: WorkspacePostRecord,
+  b: WorkspacePostRecord
+): WorkspacePostRecord {
+  if (b.version !== a.version) {
+    return b.version > a.version ? b : a;
+  }
+  const aTime = Date.parse(a.updatedAtIso || a.createdAtIso || "") || 0;
+  const bTime = Date.parse(b.updatedAtIso || b.createdAtIso || "") || 0;
+  if (bTime !== aTime) {
+    return bTime > aTime ? b : a;
+  }
+  if (!a.finalAssetR2Key && b.finalAssetR2Key) {
+    return b;
+  }
+  return a;
+}
+
+export function mergeWorkspacePosts(
+  localPosts: WorkspacePostRecord[],
+  remotePosts: WorkspacePostRecord[],
+  deletedIds?: ReadonlySet<string>
+): WorkspacePostRecord[] {
+  const byId = new Map<string, WorkspacePostRecord>();
+  for (const post of remotePosts) {
+    if (!post?.id || deletedIds?.has(post.id)) continue;
+    byId.set(post.id, structuredClone(post));
+  }
+  for (const post of localPosts) {
+    if (!post?.id || deletedIds?.has(post.id)) continue;
+    const existing = byId.get(post.id);
+    byId.set(
+      post.id,
+      structuredClone(existing ? pickNewerPostRecord(existing, post) : post)
+    );
+  }
+  return Array.from(byId.values()).sort((a, b) =>
+    (b.createdAtIso || "").localeCompare(a.createdAtIso || "")
+  );
+}
+
+export function isPopulatedBrandDna(
+  brand: WorkspaceCoreState["brand"] | undefined
+): boolean {
+  if (!brand) return false;
+  return Boolean(
+    brand.crawlStatus === "ready" ||
+      brand.crawlStatus === "crawling" ||
+      brand.lastSyncedAtIso !== null ||
+      brand.websiteUrl.trim().length > 0 ||
+      brand.brandName.trim().length > 0 ||
+      brand.categoryOneLiner.trim().length > 0 ||
+      brand.logoDataUrl ||
+      brand.logoSvgR2Key ||
+      (brand.mediaAssets?.length ?? 0) > 0 ||
+      brand.crawledPages.length > 0 ||
+      brand.verifiedStats.length > 0 ||
+      Object.keys(brand.brandDocs ?? {}).length > 0
+  );
+}
+
+function pickRealDisplayName(
+  value: string | undefined | null
+): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed || trimmed === "Founder") {
+    return undefined;
+  }
+  return trimmed;
+}
+
+export function mergeLiveWorkspaceSnapshots(
+  local: LivePersistedWorkspaceSnapshot,
+  remote: LivePersistedWorkspaceSnapshot | undefined,
+  deletedPostIds?: ReadonlySet<string>,
+  opts?: { wasLocalHydrated?: boolean }
+): LivePersistedWorkspaceSnapshot {
+  if (!remote) {
+    return {
+      ...local,
+      posts: mergeWorkspacePosts(local.posts ?? [], [], deletedPostIds),
+    };
+  }
+
+  const wasLocalHydrated = opts?.wasLocalHydrated ?? true;
+
+  let mergedOnboarding = local.onboarding
+    ? structuredClone(local.onboarding)
+    : remote.onboarding
+      ? structuredClone(remote.onboarding)
+      : undefined;
+
+  if (
+    local.onboarding &&
+    remote.onboarding?.onboardingCompleted === true &&
+    !local.onboarding.onboardingCompleted &&
+    local.onboarding.version <= 1 &&
+    local.onboarding.siteCrawlStatus === "idle" &&
+    !local.onboarding.websiteUrl.trim() &&
+    !local.onboarding.spokenAnswer1.trim()
+  ) {
+    mergedOnboarding = structuredClone(remote.onboarding);
+  }
+
+  let mergedCore = local.core
+    ? structuredClone(local.core)
+    : remote.core
+      ? structuredClone(remote.core)
+      : undefined;
+
+  if (mergedCore && remote.core) {
+    if (!wasLocalHydrated && !local.core && local.billing) {
+      mergedCore.plan = local.billing.plan;
+      mergedCore.visualsLimit = local.billing.monthlyVisualsLimit;
+    }
+
+    if (
+      !isPopulatedBrandDna(mergedCore.brand) &&
+      isPopulatedBrandDna(remote.core.brand)
+    ) {
+      mergedCore.brand = structuredClone(remote.core.brand);
+    }
+
+    const remoteRealName = pickRealDisplayName(remote.core.brain.displayName);
+    if (
+      mergedCore.brain.displayName.trim() === "Founder" &&
+      !mergedCore.brain.headline.trim() &&
+      !mergedCore.brain.bio.trim() &&
+      remoteRealName
+    ) {
+      mergedCore.brain.displayName = remoteRealName;
+      if (remote.core.brain.headline.trim()) {
+        mergedCore.brain.headline = remote.core.brain.headline;
+      }
+      if (remote.core.brain.bio.trim()) {
+        mergedCore.brain.bio = remote.core.brain.bio;
+      }
+    }
+  }
+
+  let mergedVoiceTeam = local.voiceTeam
+    ? structuredClone(local.voiceTeam)
+    : remote.voiceTeam
+      ? structuredClone(remote.voiceTeam)
+      : undefined;
+
+  if (mergedVoiceTeam && remote.voiceTeam && !wasLocalHydrated && local.billing) {
+    if (!local.voiceTeam) {
+      mergedVoiceTeam.callSchedule.callMinutesLimit =
+        local.billing.monthlyCallMinutesLimit;
+    } else {
+      const baseRemote = structuredClone(remote.voiceTeam);
+      baseRemote.callSchedule.callMinutesLimit =
+        local.voiceTeam.callSchedule.callMinutesLimit;
+      if (
+        local.voiceTeam.callSchedule.callMinutesUsedThisMonth === 0 &&
+        local.voiceTeam.callSchedule.callMinutesUsedThisMonth <
+          baseRemote.callSchedule.callMinutesUsedThisMonth
+      ) {
+        baseRemote.callSchedule.callMinutesUsedThisMonth = 0;
+      }
+      mergedVoiceTeam = baseRemote;
+    }
+  }
+
+  const ledgerByKey = new Map<string, UsageLedgerRecord>();
+  for (const row of remote.usageLedger ?? []) {
+    if (row?.idempotencyKey) {
+      ledgerByKey.set(row.idempotencyKey, structuredClone(row));
+    }
+  }
+  for (const row of local.usageLedger ?? []) {
+    if (row?.idempotencyKey) {
+      ledgerByKey.set(row.idempotencyKey, structuredClone(row));
+    }
+  }
+
+  const auditById = new Map<string, AuditLogRecord>();
+  for (const row of remote.auditLogs ?? []) {
+    if (row?.id) {
+      auditById.set(row.id, structuredClone(row));
+    }
+  }
+  for (const row of local.auditLogs ?? []) {
+    if (row?.id) {
+      auditById.set(row.id, structuredClone(row));
+    }
+  }
+  const mergedAuditLogs = Array.from(auditById.values())
+    .sort((a, b) => (b.createdAtIso || "").localeCompare(a.createdAtIso || ""))
+    .slice(0, 100);
+
+  const pickArraySlice = <T>(
+    localArr: T[] | undefined,
+    remoteArr: T[] | undefined
+  ): T[] => {
+    if (
+      !wasLocalHydrated &&
+      (!localArr || localArr.length === 0) &&
+      remoteArr &&
+      remoteArr.length > 0
+    ) {
+      return structuredClone(remoteArr);
+    }
+    if (localArr !== undefined) {
+      return structuredClone(localArr);
+    }
+    return remoteArr ? structuredClone(remoteArr) : [];
+  };
+
+  return {
+    savedAtMs: Math.max(local.savedAtMs, Date.now()),
+    liveCleanV2: true,
+    liveCleanV3: true,
+    userEmail: local.userEmail ?? remote.userEmail,
+    userFullName:
+      pickRealDisplayName(local.userFullName) ??
+      pickRealDisplayName(remote.userFullName) ??
+      local.userFullName ??
+      remote.userFullName,
+    userAvatarUrl: local.userAvatarUrl ?? remote.userAvatarUrl,
+    onboarding: mergedOnboarding,
+    core: mergedCore,
+    posts: mergeWorkspacePosts(
+      local.posts ?? [],
+      remote.posts ?? [],
+      deletedPostIds
+    ),
+    analytics: local.analytics
+      ? structuredClone(local.analytics)
+      : remote.analytics
+        ? structuredClone(remote.analytics)
+        : undefined,
+    voiceTeam: mergedVoiceTeam,
+    billing: local.billing
+      ? structuredClone(local.billing)
+      : remote.billing
+        ? structuredClone(remote.billing)
+        : undefined,
+    inspiration: local.inspiration
+      ? structuredClone(local.inspiration)
+      : remote.inspiration
+        ? structuredClone(remote.inspiration)
+        : undefined,
+    usageLedger: Array.from(ledgerByKey.values()),
+    auditLogs: mergedAuditLogs,
+    publicLinks: pickArraySlice(local.publicLinks, remote.publicLinks),
+    mcpClients: pickArraySlice(local.mcpClients, remote.mcpClients),
+    mcpAuthCodes: pickArraySlice(local.mcpAuthCodes, remote.mcpAuthCodes),
+    mcpTokens: pickArraySlice(local.mcpTokens, remote.mcpTokens),
+  };
 }
 
 function getPendingPromises(): Set<Promise<void>> {
@@ -188,6 +765,24 @@ function applySnapshotToMemory(
   workspaceId: string,
   snap: LivePersistedWorkspaceSnapshot
 ): void {
+  if (snap.userEmail && snap.userEmail.trim()) {
+    const existingMeta = getUserMetaMap().get(workspaceId);
+    getUserMetaMap().set(workspaceId, {
+      userId:
+        snap.onboarding?.ownerUserId ??
+        snap.core?.ownerUserId ??
+        existingMeta?.userId ??
+        workspaceId,
+      email: snap.userEmail.trim(),
+      fullName:
+        snap.userFullName ??
+        snap.onboarding?.fullName ??
+        existingMeta?.fullName ??
+        "Founder",
+      avatarUrl: snap.userAvatarUrl ?? existingMeta?.avatarUrl,
+    });
+  }
+
   if (snap.onboarding) {
     if (!g.__btpOnboardingStore) g.__btpOnboardingStore = new Map();
     g.__btpOnboardingStore.set(workspaceId, structuredClone(snap.onboarding));
@@ -227,6 +822,7 @@ function applySnapshotToMemory(
     snap.billing ||
     snap.inspiration ||
     snap.usageLedger ||
+    snap.auditLogs ||
     snap.mcpClients ||
     snap.mcpAuthCodes ||
     snap.mcpTokens
@@ -260,6 +856,20 @@ function applySnapshotToMemory(
           entry.idempotencyKey,
           structuredClone(entry)
         );
+      }
+    }
+    if (snap.auditLogs) {
+      const seenIds = new Set(p6.auditLogs.map((item) => item.id));
+      for (const entry of snap.auditLogs) {
+        if (!entry?.id || seenIds.has(entry.id)) continue;
+        p6.auditLogs.push(structuredClone(entry));
+        seenIds.add(entry.id);
+      }
+      p6.auditLogs.sort((a, b) =>
+        (b.createdAtIso || "").localeCompare(a.createdAtIso || "")
+      );
+      if (p6.auditLogs.length > 500) {
+        p6.auditLogs.length = 500;
       }
     }
     if (snap.mcpClients) {
@@ -326,6 +936,8 @@ function buildSnapshotFromMemory(
 
   return {
     savedAtMs: Date.now(),
+    liveCleanV2: true,
+    liveCleanV3: true,
     userEmail: userMeta?.email,
     userFullName: userMeta?.fullName,
     userAvatarUrl: userMeta?.avatarUrl,
@@ -353,11 +965,51 @@ async function persistSingleWorkspaceToPostgres(
   }
 
   const db = getDb();
-  const snap = buildSnapshotFromMemory(workspaceId);
+  const [existingSettingsRow] = await db
+    .select()
+    .from(workspaceSettings)
+    .where(eq(workspaceSettings.workspaceId, workspaceId))
+    .limit(1);
+
+  const existingRemoteSnap = (
+    existingSettingsRow?.visualPrefs as
+      | { __btpLiveSnapshot?: LivePersistedWorkspaceSnapshot }
+      | undefined
+  )?.__btpLiveSnapshot;
+
+  const rawLocalSnap = buildSnapshotFromMemory(workspaceId);
+  const deletedIds = getDeletedPostIdsMap().get(workspaceId);
+  const wasLocalHydrated = (getHydratedAtMap().get(workspaceId) ?? 0) > 0;
+  const snap = mergeLiveWorkspaceSnapshots(
+    rawLocalSnap,
+    existingRemoteSnap,
+    deletedIds,
+    { wasLocalHydrated }
+  );
+
   const ob = snap.onboarding;
   const core = snap.core;
   const billing = snap.billing;
   const userMeta = getUserMetaMap().get(workspaceId);
+
+  if (ob && !g.__btpOnboardingStore?.has(workspaceId)) {
+    if (!g.__btpOnboardingStore) g.__btpOnboardingStore = new Map();
+    g.__btpOnboardingStore.set(workspaceId, structuredClone(ob));
+  }
+  if (core) {
+    if (!g.__btpWorkspaceCoreStore) g.__btpWorkspaceCoreStore = new Map();
+    const localCore = g.__btpWorkspaceCoreStore.get(workspaceId);
+    if (!localCore || (!isPopulatedBrandDna(localCore.brand) && isPopulatedBrandDna(core.brand))) {
+      g.__btpWorkspaceCoreStore.set(workspaceId, structuredClone(core));
+    }
+  }
+  if (!g.__btpWorkspacePostsStore) {
+    g.__btpWorkspacePostsStore = new Map();
+  }
+  g.__btpWorkspacePostsStore.set(
+    workspaceId,
+    structuredClone(snap.posts ?? [])
+  );
 
   const ownerUserId =
     (isUuid(ob?.ownerUserId) ? ob?.ownerUserId : undefined) ??
@@ -370,15 +1022,17 @@ async function persistSingleWorkspaceToPostgres(
     snap.userEmail ??
     `user-${ownerUserId.slice(0, 8)}@brandtopost.local`;
   const fullName =
-    ob?.linkedinAccount?.displayName ??
-    core?.brain.displayName ??
-    ob?.fullName ??
-    userMeta?.fullName ??
+    pickRealDisplayName(ob?.linkedinAccount?.displayName) ??
+    pickRealDisplayName(core?.brain.displayName) ??
+    pickRealDisplayName(ob?.fullName) ??
+    pickRealDisplayName(userMeta?.fullName) ??
+    pickRealDisplayName(snap.userFullName) ??
     deriveDisplayNameFromEmail(ownerEmail);
   const avatarUrl =
     ob?.linkedinAccount?.avatarUrl ??
     core?.brain.avatarUrl ??
     userMeta?.avatarUrl ??
+    snap.userAvatarUrl ??
     null;
 
   await db
@@ -399,10 +1053,16 @@ async function persistSingleWorkspaceToPostgres(
 
   const plan = billing?.plan ?? core?.plan ?? "free";
   const onboardingStep = ob?.onboardingStep ?? 1;
-  const onboardingCompleted = ob?.onboardingCompleted ?? false;
+  const onboardingCompleted = Boolean(
+    ob?.onboardingCompleted ||
+      existingRemoteSnap?.onboarding?.onboardingCompleted
+  );
   const icpRole = ob?.icpRole ?? "founder";
-  const hasCompanyBrand =
-    ob?.hasCompanyBrand ?? core?.brand.companyBrandEnabled ?? false;
+  const hasCompanyBrand = Boolean(
+    ob?.hasCompanyBrand ||
+      isPopulatedBrandDna(core?.brand) ||
+      core?.brand.companyBrandEnabled
+  );
   const companyBrandEnabled =
     core?.brand.companyBrandEnabled ?? hasCompanyBrand;
   const timezone = core?.timezone ?? "America/New_York";
@@ -477,6 +1137,11 @@ async function persistSingleWorkspaceToPostgres(
       },
     });
 
+  getHydratedAtMap().set(workspaceId, snap.savedAtMs);
+  if (deletedIds) {
+    deletedIds.clear();
+  }
+
   if (ob) {
     await db
       .insert(onboardingRuns)
@@ -538,7 +1203,11 @@ async function persistSingleWorkspaceToPostgres(
         websiteUrl: core.brand.websiteUrl || null,
         crawlStatus: core.brand.crawlStatus,
         primaryHex: core.brand.primaryHex,
-        accentHex: core.brand.primaryHex,
+        accentHex: core.brand.secondaryHex ?? core.brand.primaryHex,
+        paperHex: core.brand.paperHex ?? "#F7F6F2",
+        inkHex: core.brand.inkHex ?? "#121210",
+        displayFont: core.brand.extractedDisplayFont ?? "Instrument Serif",
+        bodyFont: core.brand.extractedBodyFont ?? "Inter",
         logoSvgR2Key: core.brand.logoSvgR2Key,
         chaptersJson: core.brand.brandDocs,
         crawledPages: core.brand.crawledPages as unknown as Array<
@@ -552,7 +1221,11 @@ async function persistSingleWorkspaceToPostgres(
           websiteUrl: core.brand.websiteUrl || null,
           crawlStatus: core.brand.crawlStatus,
           primaryHex: core.brand.primaryHex,
-          accentHex: core.brand.primaryHex,
+          accentHex: core.brand.secondaryHex ?? core.brand.primaryHex,
+          paperHex: core.brand.paperHex ?? "#F7F6F2",
+          inkHex: core.brand.inkHex ?? "#121210",
+          displayFont: core.brand.extractedDisplayFont ?? "Instrument Serif",
+          bodyFont: core.brand.extractedBodyFont ?? "Inter",
           logoSvgR2Key: core.brand.logoSvgR2Key,
           chaptersJson: core.brand.brandDocs,
           crawledPages: core.brand.crawledPages as unknown as Array<
@@ -733,49 +1406,56 @@ export async function flushPendingPostgresWrites(): Promise<void> {
     return;
   }
 
-  const dirty = Array.from(getDirtyWorkspaces());
-  getDirtyWorkspaces().clear();
+  const pending = getPendingPromises();
 
-  if (g.__btpDirtyGlobal) {
-    g.__btpDirtyGlobal = false;
-    if (g.__btpPhase6Memory) {
-      const db = getDb();
-      for (const client of g.__btpPhase6Memory.mcpClientsById.values()) {
-        try {
-          await db
-            .insert(mcpClients)
-            .values({
-              id: isUuid(client.id)
-                ? client.id
-                : deterministicUuidFromKey(`mcp_client:${client.clientId}`),
-              clientId: client.clientId,
-              clientName: client.clientName,
-              redirectUris: client.redirectUris,
-              grantTypes: client.grantTypes,
-              tokenEndpointAuthMethod: client.tokenEndpointAuthMethod,
-            })
-            .onConflictDoNothing();
-        } catch (err) {
-          logger.warn({ err }, "Failed to persist global MCP OAuth client");
+  for (let pass = 0; pass < 3; pass += 1) {
+    const dirty = Array.from(getDirtyWorkspaces());
+    getDirtyWorkspaces().clear();
+
+    if (g.__btpDirtyGlobal) {
+      g.__btpDirtyGlobal = false;
+      if (g.__btpPhase6Memory) {
+        const db = getDb();
+        for (const client of g.__btpPhase6Memory.mcpClientsById.values()) {
+          try {
+            await db
+              .insert(mcpClients)
+              .values({
+                id: isUuid(client.id)
+                  ? client.id
+                  : deterministicUuidFromKey(`mcp_client:${client.clientId}`),
+                clientId: client.clientId,
+                clientName: client.clientName,
+                redirectUris: client.redirectUris,
+                grantTypes: client.grantTypes,
+                tokenEndpointAuthMethod: client.tokenEndpointAuthMethod,
+              })
+              .onConflictDoNothing();
+          } catch (err) {
+            logger.warn({ err }, "Failed to persist global MCP OAuth client");
+          }
         }
       }
     }
-  }
 
-  const pending = getPendingPromises();
-  for (const wsId of dirty) {
-    const p = persistSingleWorkspaceToPostgres(wsId).catch((err: unknown) => {
-      logger.error(
-        { workspaceId: wsId, err },
-        "Failed to flush workspace state to Supabase Postgres"
-      );
-    });
-    pending.add(p);
-    void p.finally(() => pending.delete(p));
-  }
+    for (const wsId of dirty) {
+      const p = persistSingleWorkspaceToPostgres(wsId).catch((err: unknown) => {
+        logger.error(
+          { workspaceId: wsId, err },
+          "Failed to flush workspace state to Supabase Postgres"
+        );
+      });
+      pending.add(p);
+      void p.finally(() => pending.delete(p));
+    }
 
-  if (pending.size > 0) {
-    await Promise.all(Array.from(pending));
+    if (pending.size > 0) {
+      await Promise.all(Array.from(pending));
+    }
+
+    if (getDirtyWorkspaces().size === 0 && !g.__btpDirtyGlobal) {
+      break;
+    }
   }
 }
 
@@ -820,8 +1500,33 @@ export async function hydrateWorkspaceFromPostgres(
       )?.__btpLiveSnapshot;
 
       const localAt = getHydratedAtMap().get(workspaceId) ?? 0;
-      if (rawSnap && rawSnap.savedAtMs >= localAt) {
-        applySnapshotToMemory(workspaceId, rawSnap);
+      const isDirty = getDirtyWorkspaces().has(workspaceId);
+      if (rawSnap && (localAt === 0 || rawSnap.savedAtMs > localAt)) {
+        const wasLegacy = !rawSnap.liveCleanV2 || !rawSnap.liveCleanV3;
+        const cleanSnap = sanitizeLegacyDummySnapshot(workspaceId, rawSnap);
+        if (isDirty) {
+          // Do not overwrite uncommitted in-memory changes (e.g., newly generated posts in flight)
+          const existingLocalPosts =
+            g.__btpWorkspacePostsStore?.get(workspaceId) ?? [];
+          const mergedPosts = mergeWorkspacePosts(
+            existingLocalPosts,
+            cleanSnap.posts ?? [],
+            getDeletedPostIdsMap().get(workspaceId)
+          );
+          if (!g.__btpWorkspacePostsStore) {
+            g.__btpWorkspacePostsStore = new Map();
+          }
+          g.__btpWorkspacePostsStore.set(workspaceId, mergedPosts);
+          getHydratedAtMap().set(
+            workspaceId,
+            Math.max(localAt, cleanSnap.savedAtMs)
+          );
+        } else {
+          applySnapshotToMemory(workspaceId, cleanSnap);
+          if (wasLegacy) {
+            scheduleWorkspacePostgresSync(workspaceId);
+          }
+        }
       }
 
       const resolvedName =
@@ -947,6 +1652,24 @@ export async function hydrateWorkspaceFromPostgres(
   }
 }
 
+export async function hydrateAllWorkspacesFromPostgres(): Promise<number> {
+  if (!isLivePostgresMode()) {
+    return 0;
+  }
+
+  try {
+    const db = getDb();
+    const rows = await db.select({ id: workspaces.id }).from(workspaces);
+    for (const row of rows) {
+      await hydrateWorkspaceFromPostgres(row.id);
+    }
+    return rows.length;
+  } catch (err) {
+    logger.warn({ err }, "Failed to hydrate all workspaces for cron execution");
+    return 0;
+  }
+}
+
 export async function hydrateByPublicTokenOrMcpFromPostgres(input: {
   rawPublicToken?: string;
   rawMcpBearerToken?: string;
@@ -1040,6 +1763,30 @@ export async function hydrateByPublicTokenOrMcpFromPostgres(input: {
   } catch (err) {
     logger.warn({ err }, "Token lookup hydration from Postgres failed");
   }
+}
+
+export function getWorkspaceOwnerEmail(workspaceId: string): string | null {
+  const fromUserMeta = getUserMetaMap().get(workspaceId)?.email?.trim();
+  if (
+    fromUserMeta &&
+    fromUserMeta.includes("@") &&
+    !fromUserMeta.endsWith("@brandtopost.local")
+  ) {
+    return fromUserMeta;
+  }
+
+  const fromTeamMember = g.__btpVoiceTeamStore
+    ?.get(workspaceId)
+    ?.teamMembers[0]?.email?.trim();
+  if (
+    fromTeamMember &&
+    fromTeamMember.includes("@") &&
+    !fromTeamMember.endsWith("@brandtopost.local")
+  ) {
+    return fromTeamMember;
+  }
+
+  return null;
 }
 
 // Automatically flush dirty Postgres writes at the end of every async withCorrelationContext block

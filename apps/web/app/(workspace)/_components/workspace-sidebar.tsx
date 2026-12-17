@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
+import { CircularProgressSpinner } from "@/app/_components/progress-spinner";
 import {
   openStripeBillingPortalAction,
   startStripeUpgradeCheckoutAction,
@@ -10,7 +11,9 @@ import {
 
 export interface WorkspaceSidebarProps {
   displayName: string;
+  email?: string;
   linkedinSlug: string;
+  linkedinConnected?: boolean;
   avatarUrl: string;
   companyBrandEnabled: boolean;
   swipesCount: number;
@@ -24,7 +27,9 @@ export interface WorkspaceSidebarProps {
 
 export function WorkspaceSidebar({
   displayName,
+  email,
   linkedinSlug,
+  linkedinConnected = false,
   avatarUrl,
   companyBrandEnabled,
   swipesCount,
@@ -35,14 +40,36 @@ export function WorkspaceSidebar({
   callMinutesUsed = 18,
   callMinutesLimit = 60,
 }: WorkspaceSidebarProps) {
+  const initials =
+    displayName
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase())
+      .join("")
+      .slice(0, 2) || "ME";
+  const safeAvatar =
+    avatarUrl && !avatarUrl.includes("pravatar.cc") ? avatarUrl : "";
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
   const [sidebarToast, setSidebarToast] = useState<string | null>(null);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [isBillingPending, startBillingTransition] = useTransition();
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
+  async function handleLogout() {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Redirect even if fetch throws
+    }
+    window.location.assign("/login?logged_out=1");
+  }
+
   useEffect(() => {
-    function onDocMouseDown(e: MouseEvent) {
+    if (!menuOpen) return;
+    function onDocPointerDown(e: PointerEvent) {
       if (
         dropdownRef.current &&
         e.target instanceof Node &&
@@ -51,9 +78,18 @@ export function WorkspaceSidebar({
         setMenuOpen(false);
       }
     }
-    document.addEventListener("mousedown", onDocMouseDown);
-    return () => document.removeEventListener("mousedown", onDocMouseDown);
-  }, []);
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setMenuOpen(false);
+      }
+    }
+    document.addEventListener("pointerdown", onDocPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onDocPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
 
   useEffect(() => {
     if (!sidebarToast) return;
@@ -83,19 +119,29 @@ export function WorkspaceSidebar({
             className="flex items-center gap-2.5 min-w-0 hover:bg-surface/80 px-1.5 py-1 rounded-lg transition-colors flex-1 text-left"
           >
             <div className="w-7 h-7 rounded-full overflow-hidden bg-ink text-paper text-[11px] font-semibold flex items-center justify-center shrink-0">
-              <img
-                src={avatarUrl}
-                alt={displayName}
-                className="w-full h-full object-cover"
-              />
+              {safeAvatar ? (
+                <img
+                  src={safeAvatar}
+                  alt={displayName}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <span>{initials}</span>
+              )}
             </div>
             <div className="min-w-0 flex-1">
               <div className="text-[13px] font-semibold text-ink truncate leading-tight">
                 {displayName}
               </div>
               <div className="flex items-center gap-1.5 text-[11px] text-muted leading-tight mt-0.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0" />
-                <span className="truncate">LinkedIn connected</span>
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    linkedinConnected ? "bg-emerald-600" : "bg-amber-500"
+                  }`}
+                />
+                <span className="truncate">
+                  {linkedinConnected ? "LinkedIn connected" : "LinkedIn not connected"}
+                </span>
               </div>
             </div>
             <svg
@@ -117,25 +163,50 @@ export function WorkspaceSidebar({
               </div>
               <div className="px-3 py-2 bg-surface/80 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <img
-                    src={avatarUrl}
-                    alt={displayName}
-                    className="w-7 h-7 rounded-full object-cover shrink-0 border border-rule"
-                  />
+                  {safeAvatar ? (
+                    <img
+                      src={safeAvatar}
+                      alt={displayName}
+                      className="w-7 h-7 rounded-full object-cover shrink-0 border border-rule"
+                    />
+                  ) : (
+                    <span className="w-7 h-7 rounded-full bg-ink text-paper text-[10px] font-semibold flex items-center justify-center shrink-0">
+                      {initials}
+                    </span>
+                  )}
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-ink truncate">
                       {displayName}
                     </div>
                     <div className="text-[10.5px] text-muted truncate">
-                      linkedin.com/in/{linkedinSlug}
+                      {linkedinConnected
+                        ? linkedinSlug
+                          ? `linkedin.com/in/${linkedinSlug}`
+                          : "Connected via bundle.social"
+                        : email || "Not connected yet"}
                     </div>
                   </div>
                 </div>
-                <span className="text-xs font-semibold text-ink shrink-0">
-                  ✓
-                </span>
+                {linkedinConnected ? (
+                  <span className="text-xs font-semibold text-ink shrink-0">
+                    ✓
+                  </span>
+                ) : null}
               </div>
               <div className="mt-1 pt-1 border-t border-rule px-2 space-y-0.5">
+                <a
+                  href={`/api/linkedin/connect?returnTo=${encodeURIComponent(pathname || "/brain")}`}
+                  className="block w-full text-left px-2 py-1.5 rounded-lg text-xs font-medium text-cobalt hover:bg-surface/70 transition-colors"
+                >
+                  {linkedinConnected ? "Reconnect LinkedIn →" : "Connect LinkedIn →"}
+                </a>
+                <Link
+                  href="/profile"
+                  onClick={() => setMenuOpen(false)}
+                  className="block w-full text-left px-2 py-1.5 rounded-lg text-xs text-ink-soft hover:text-ink hover:bg-surface/70 transition-colors"
+                >
+                  Profile &amp; Account →
+                </Link>
                 <Link
                   href="/brain"
                   onClick={() => setMenuOpen(false)}
@@ -154,6 +225,19 @@ export function WorkspaceSidebar({
                   className="w-full text-left px-2 py-1.5 rounded-lg text-[11px] text-muted hover:text-ink hover:bg-surface/70 transition-colors"
                 >
                   + Add another person (Team / Client)
+                </button>
+              </div>
+              <div className="mt-1 pt-1 border-t border-rule px-2">
+                <button
+                  type="button"
+                  disabled={isLoggingOut}
+                  onClick={() => void handleLogout()}
+                  className="w-full text-left px-2 py-1.5 rounded-lg text-xs font-medium text-red-700 hover:bg-red-50/80 transition-colors flex items-center gap-2 disabled:opacity-60"
+                >
+                  {isLoggingOut ? (
+                    <CircularProgressSpinner percent={76} size="xs" tone="dark" />
+                  ) : null}
+                  <span>{isLoggingOut ? "Signing out…" : "Log out"}</span>
                 </button>
               </div>
             </div>
@@ -374,6 +458,22 @@ export function WorkspaceSidebar({
                 </svg>
                 <span>Analytics &amp; MCP</span>
               </Link>
+              <Link
+                href="/profile"
+                className={`nav-item ${isActive("/profile") ? "active" : ""}`}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                >
+                  <circle cx="12" cy="12" r="9" />
+                  <circle cx="12" cy="10" r="3" />
+                  <path d="M7.5 19a5.5 5.5 0 0 1 9 0" />
+                </svg>
+                <span>Profile</span>
+              </Link>
             </div>
           </div>
         </nav>
@@ -397,7 +497,9 @@ export function WorkspaceSidebar({
           <div className="w-full h-1 bg-surface rounded-full overflow-hidden">
             <div
               className={`h-full rounded-full transition-all ${
-                usagePct >= 100 ? "bg-amber-600" : "bg-ink"
+                usagePct >= 100
+                  ? "bg-amber-600"
+                  : "bg-gradient-to-r from-[#0562EF] via-[#3B82F6] to-[#60A5FA]"
               }`}
               style={{ width: `${usagePct}%` }}
             />
@@ -443,7 +545,16 @@ export function WorkspaceSidebar({
           <Link href="/onboarding" className="hover:text-ink transition-colors">
             ← Onboarding
           </Link>
-          <span className="font-mono text-[10px]">bundle.social ✓</span>
+          {linkedinConnected ? (
+            <span className="font-mono text-[10px] text-emerald-700">LinkedIn ✓</span>
+          ) : (
+            <a
+              href={`/api/linkedin/connect?returnTo=${encodeURIComponent(pathname || "/brain")}`}
+              className="font-medium text-[10px] text-cobalt hover:underline"
+            >
+              Connect LinkedIn →
+            </a>
+          )}
         </div>
       </div>
 

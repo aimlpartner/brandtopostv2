@@ -2,8 +2,11 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   computePkceS256Challenge,
+  getExistingWorkspaceCoreState,
+  getOrCreateWorkspaceCoreState,
   getWorkspaceMonthlyUsageSummary,
   updateVoiceAndTeamState,
+  updateWorkspaceCoreState,
   verifyMcpAccessToken,
 } from "@brandtopost/db";
 import {
@@ -327,5 +330,55 @@ describe("Phase 6 Core Workflows: OAuth 2.1 PKCE, Remote MCP Tiers, Stripe & usa
     });
     expect(imported.ok).toBe(true);
     expect(imported.state.followedSlugs).toContain("sahilbloom");
+  });
+
+  it("reconcileStripeWebhookEventWorkflow updates hydrated core plan without touching brand and skips unhydrated core creation", () => {
+    const hydratedWsId = randomUUID();
+    getOrCreateWorkspaceCoreState({
+      workspaceId: hydratedWsId,
+      ownerUserId: randomUUID(),
+      fullName: "Design Business",
+    });
+    updateWorkspaceCoreState(hydratedWsId, (draft) => {
+      draft.brand.brandName = "MINIM";
+      draft.brand.websiteUrl = "https://weareminim.com";
+      draft.brand.crawlStatus = "ready";
+    });
+
+    const resHydrated = reconcileStripeWebhookEventWorkflow({
+      id: `evt_hydrated_${hydratedWsId}`,
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          client_reference_id: hydratedWsId,
+          customer: "cus_1",
+          subscription: "sub_1",
+          metadata: { workspaceId: hydratedWsId, plan: "pro" },
+        },
+      },
+    });
+    expect(resHydrated.resultingPlan).toBe("pro");
+    const coreAfter = getExistingWorkspaceCoreState(hydratedWsId);
+    expect(coreAfter?.plan).toBe("pro");
+    expect(coreAfter?.visualsLimit).toBe(20);
+    expect(coreAfter?.brand.brandName).toBe("MINIM");
+    expect(coreAfter?.brand.websiteUrl).toBe("https://weareminim.com");
+
+    const unhydratedWsId = randomUUID();
+    expect(getExistingWorkspaceCoreState(unhydratedWsId)).toBeUndefined();
+    const resUnhydrated = reconcileStripeWebhookEventWorkflow({
+      id: `evt_unhydrated_${unhydratedWsId}`,
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          client_reference_id: unhydratedWsId,
+          customer: "cus_2",
+          subscription: "sub_2",
+          metadata: { workspaceId: unhydratedWsId, plan: "pro" },
+        },
+      },
+    });
+    expect(resUnhydrated.resultingPlan).toBe("pro");
+    expect(getExistingWorkspaceCoreState(unhydratedWsId)).toBeUndefined();
   });
 });

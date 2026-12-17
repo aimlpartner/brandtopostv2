@@ -22,7 +22,9 @@ export function Step4BrandScope({
 }: Step4BrandScopeProps) {
   const [hasWebsite, setHasWebsite] = useState(initialHasWebsite);
   const [websiteUrl, setWebsiteUrl] = useState(
-    initialWebsiteUrl || config.sitePlaceholder
+    initialWebsiteUrl && !initialWebsiteUrl.includes("brandtopost.com")
+      ? initialWebsiteUrl
+      : ""
   );
   const [isPending, startTransition] = useTransition();
 

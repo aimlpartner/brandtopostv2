@@ -6,10 +6,18 @@ import { HexColorSchema, TASK_IDS } from "@brandtopost/contracts";
 import {
   cleanDomainFromUrl,
   ensureFakeOnboardingJobRunnerRegistered,
+  extractCanonicalLinkedInSlug,
+  getAllIcpLibraryCreators,
   parseCreatorFromLinkedInInput,
+  refreshBrandMediaAssetsWorkflow,
 } from "@brandtopost/core";
 import {
+  buildCompiledVoiceFromSpec,
+  findGlobalCachedCreatorVoice,
+  flushPendingPostgresWrites,
+  getExistingOnboardingState,
   getOrCreateWorkspaceCoreState,
+  updateOnboardingState,
   updateWorkspaceCoreState,
   type BrainStoryCategory,
   type WorkspaceCoreState,
@@ -85,15 +93,15 @@ const CareerChapterRowSchema = z.object({
 
 const UpdateBrainIdentitySchema = z.object({
   displayName: z.string().trim().min(1).max(100),
-  headline: z.string().trim().min(1).max(260),
-  archetype: z.string().trim().min(1).max(80).optional(),
-  language: z.string().trim().min(1).max(60).optional(),
-  location: z.string().trim().min(1).max(80).optional(),
-  cadence: z.string().trim().min(1).max(60).optional(),
-  bio: z.string().trim().min(1).max(1200),
-  currentChapter: z.string().trim().min(1).max(1200),
+  headline: z.string().trim().max(260),
+  archetype: z.string().trim().max(80).optional(),
+  language: z.string().trim().max(60).optional(),
+  location: z.string().trim().max(80).optional(),
+  cadence: z.string().trim().max(60).optional(),
+  bio: z.string().trim().max(1200),
+  currentChapter: z.string().trim().max(1200),
   credentials: z.array(z.string().trim().min(1).max(240)).max(12),
-  activeGoals: z.array(z.string().trim().min(1).max(120)).min(1).max(8),
+  activeGoals: z.array(z.string().trim().min(1).max(120)).max(8),
   careerChapters: z.array(CareerChapterRowSchema).max(10),
 });
 
@@ -481,12 +489,18 @@ export async function syncLinkedInBrainAction(): Promise<WorkspaceCoreState> {
         ownerUserId: user.userId,
         fullName: user.fullName,
       });
+      const ob = getExistingOnboardingState(user.workspaceId);
+      const slug = ob?.linkedinAccount?.linkedinSlug || current.brain.linkedinSlug;
+
+      if (providers.mode === "live" && !ob?.linkedinAccount && !slug) {
+        return current;
+      }
 
       await providers.jobQueue.enqueue(
         TASK_IDS.onboardingScanLinkedin,
         {
           workspaceId: user.workspaceId,
-          linkedinSlug: current.brain.linkedinSlug,
+          ...(slug ? { linkedinProfileUrl: `https://www.linkedin.com/in/${slug}` } : {}),
           correlationId: getCorrelationId(),
         },
         {
@@ -494,17 +508,26 @@ export async function syncLinkedInBrainAction(): Promise<WorkspaceCoreState> {
         }
       );
 
-      const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
-        draft.brain.analyzedPostsCount += 2;
-        const ownStyle = draft.styles.find((s) => s.id === "own");
-        if (ownStyle) {
-          ownStyle.tag = `${draft.brain.analyzedPostsCount} posts synced`;
-        }
-      });
+      if (providers.mode === "fake") {
+        const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
+          draft.brain.analyzedPostsCount += 2;
+          const ownStyle = draft.styles.find((s) => s.id === "own");
+          if (ownStyle) {
+            ownStyle.tag = `${draft.brain.analyzedPostsCount} posts synced`;
+          }
+        });
+        revalidatePath("/brain");
+        revalidatePath("/styles");
+        return next;
+      }
 
       revalidatePath("/brain");
       revalidatePath("/styles");
-      return next;
+      return getOrCreateWorkspaceCoreState({
+        workspaceId: user.workspaceId,
+        ownerUserId: user.userId,
+        fullName: user.fullName,
+      });
     }
   );
 }
@@ -528,11 +551,14 @@ export async function toggleCompanyBrandAction(
     async () => {
       const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
         draft.brand.companyBrandEnabled = input.enabled;
+        draft.suggestedIdeas = null;
       });
+      await flushPendingPostgresWrites();
       revalidatePath("/company");
       revalidatePath("/brain");
       revalidatePath("/styles");
       revalidatePath("/posts");
+      revalidatePath("/", "layout");
       return next;
     }
   );
@@ -568,7 +594,18 @@ export async function recrawlBrandSiteAction(
         draft.brand.websiteUrl = normalizedUrl;
         draft.brand.brandName = brandName;
         draft.brand.crawlStatus = "crawling";
+        draft.suggestedIdeas = null;
       });
+      if (getExistingOnboardingState(user.workspaceId)) {
+        updateOnboardingState(user.workspaceId, (ob) => {
+          ob.hasCompanyBrand = true;
+          ob.websiteUrl = normalizedUrl;
+          ob.brandName = brandName;
+          ob.siteCrawlStatus = "running";
+        });
+      }
+
+      await flushPendingPostgresWrites();
 
       await providers.jobQueue.enqueue(
         TASK_IDS.onboardingCrawlBrandSite,
@@ -582,8 +619,11 @@ export async function recrawlBrandSiteAction(
         }
       );
 
+      await flushPendingPostgresWrites();
       revalidatePath("/company");
+      revalidatePath("/brain");
       revalidatePath("/posts");
+      revalidatePath("/", "layout");
       return next;
     }
   );
@@ -647,7 +687,9 @@ export async function addCrawledBrandPageAction(
         }
       );
 
+      await flushPendingPostgresWrites();
       revalidatePath("/company");
+      revalidatePath("/posts");
       return next;
     }
   );
@@ -655,12 +697,12 @@ export async function addCrawledBrandPageAction(
 
 const UpdateBrandOverviewSchema = z.object({
   brandName: z.string().trim().min(1).max(80).optional(),
-  categoryOneLiner: z.string().trim().min(3).max(600),
-  whyNow: z.string().trim().min(3).max(600),
-  elevatorPitch: z.string().trim().min(3).max(1000),
-  foundingOrigin: z.string().trim().min(3).max(1000),
-  softCtas: z.string().trim().min(1).max(800),
-  firstCommentCtas: z.string().trim().min(1).max(800),
+  categoryOneLiner: z.string().trim().max(600),
+  whyNow: z.string().trim().max(600),
+  elevatorPitch: z.string().trim().max(1000),
+  foundingOrigin: z.string().trim().max(1000),
+  softCtas: z.string().trim().max(800),
+  firstCommentCtas: z.string().trim().max(800),
 });
 
 export async function updateBrandOverviewAction(
@@ -680,9 +722,24 @@ export async function updateBrandOverviewAction(
         draft.brand.foundingOrigin = input.foundingOrigin;
         draft.brand.softCtas = input.softCtas;
         draft.brand.firstCommentCtas = input.firstCommentCtas;
+        draft.suggestedIdeas = null;
       });
+      if (getExistingOnboardingState(user.workspaceId)) {
+        updateOnboardingState(user.workspaceId, (ob) => {
+          if (input.brandName) ob.brandName = input.brandName;
+          if (input.categoryOneLiner.trim().length > 0) {
+            ob.extractedOfferSummary = input.categoryOneLiner.slice(0, 380);
+          }
+          if (next.brand.brandName || next.brand.websiteUrl) {
+            ob.hasCompanyBrand = true;
+          }
+        });
+      }
       await enqueueBrainChapterEmbed(user.workspaceId, "brand-overview");
+      await flushPendingPostgresWrites();
       revalidatePath("/company");
+      revalidatePath("/posts");
+      revalidatePath("/", "layout");
       return next;
     }
   );
@@ -704,6 +761,51 @@ export async function updateBrandPrimaryHexAction(
       const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
         draft.brand.primaryHex = input.primaryHex.toUpperCase();
       });
+      await flushPendingPostgresWrites();
+      revalidatePath("/company");
+      revalidatePath("/posts");
+      return next;
+    }
+  );
+}
+
+const UpdateBrandVisualKitSchema = z.object({
+  primaryHex: HexColorSchema,
+  secondaryHex: HexColorSchema,
+  paperHex: HexColorSchema,
+  inkHex: HexColorSchema,
+  displayFont: z.string().trim().min(1).max(64),
+  bodyFont: z.string().trim().min(1).max(64),
+});
+
+export async function updateBrandVisualKitAction(
+  rawInput: z.input<typeof UpdateBrandVisualKitSchema>
+): Promise<WorkspaceCoreState> {
+  const input = UpdateBrandVisualKitSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
+        draft.brand.primaryHex = input.primaryHex.toUpperCase();
+        draft.brand.secondaryHex = input.secondaryHex.toUpperCase();
+        draft.brand.paperHex = input.paperHex.toUpperCase();
+        draft.brand.inkHex = input.inkHex.toUpperCase();
+        draft.brand.extractedDisplayFont = input.displayFont;
+        draft.brand.extractedBodyFont = input.bodyFont;
+      });
+      if (getExistingOnboardingState(user.workspaceId)) {
+        updateOnboardingState(user.workspaceId, (ob) => {
+          ob.primaryHex = input.primaryHex.toUpperCase();
+          ob.secondaryHex = input.secondaryHex.toUpperCase();
+          ob.paperHex = input.paperHex.toUpperCase();
+          ob.inkHex = input.inkHex.toUpperCase();
+          ob.displayFont = input.displayFont;
+          ob.bodyFont = input.bodyFont;
+        });
+      }
+      await flushPendingPostgresWrites();
       revalidatePath("/company");
       revalidatePath("/posts");
       return next;
@@ -765,9 +867,163 @@ export async function uploadBrandLogoAction(
         draft.brand.logoDataUrl = input.dataUrl;
       });
 
+      await flushPendingPostgresWrites();
+      revalidatePath("/company");
+      revalidatePath("/posts");
+      revalidatePath("/", "layout");
+      return next;
+    }
+  );
+}
+
+const ToggleBrandMediaAssetSchema = z.object({
+  assetId: z.string().min(1).max(120),
+  enabled: z.boolean(),
+});
+
+export async function toggleBrandMediaAssetAction(
+  rawInput: z.input<typeof ToggleBrandMediaAssetSchema>
+): Promise<WorkspaceCoreState> {
+  const input = ToggleBrandMediaAssetSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
+        draft.brand.mediaAssets = (draft.brand.mediaAssets ?? []).map((item) =>
+          item.id === input.assetId ? { ...item, enabled: input.enabled } : item
+        );
+      });
+      if (getExistingOnboardingState(user.workspaceId)) {
+        updateOnboardingState(user.workspaceId, (ob) => {
+          ob.mediaAssets = structuredClone(next.brand.mediaAssets ?? []);
+        });
+      }
+      await flushPendingPostgresWrites();
       revalidatePath("/company");
       revalidatePath("/posts");
       return next;
+    }
+  );
+}
+
+const UpdateBrandMediaAssetLabelSchema = z.object({
+  assetId: z.string().min(1).max(120),
+  label: z.string().trim().min(1).max(80),
+});
+
+export async function updateBrandMediaAssetLabelAction(
+  rawInput: z.input<typeof UpdateBrandMediaAssetLabelSchema>
+): Promise<WorkspaceCoreState> {
+  const input = UpdateBrandMediaAssetLabelSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
+        draft.brand.mediaAssets = (draft.brand.mediaAssets ?? []).map((item) =>
+          item.id === input.assetId ? { ...item, label: input.label } : item
+        );
+      });
+      if (getExistingOnboardingState(user.workspaceId)) {
+        updateOnboardingState(user.workspaceId, (ob) => {
+          ob.mediaAssets = structuredClone(next.brand.mediaAssets ?? []);
+        });
+      }
+      await flushPendingPostgresWrites();
+      revalidatePath("/company");
+      revalidatePath("/posts");
+      return next;
+    }
+  );
+}
+
+const RemoveBrandMediaAssetSchema = z.object({
+  assetId: z.string().min(1).max(120),
+});
+
+export async function removeBrandMediaAssetAction(
+  rawInput: z.input<typeof RemoveBrandMediaAssetSchema>
+): Promise<WorkspaceCoreState> {
+  const input = RemoveBrandMediaAssetSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const providers = getProviders();
+      const current = getOrCreateWorkspaceCoreState({
+        workspaceId: user.workspaceId,
+        ownerUserId: user.userId,
+        fullName: user.fullName,
+      });
+      const existing = (current.brand.mediaAssets ?? []).find(
+        (item) => item.id === input.assetId
+      );
+      if (
+        existing?.r2Key &&
+        existing.r2Key.startsWith(`workspaces/${user.workspaceId}/`)
+      ) {
+        await providers.storage.deleteObject(existing.r2Key).catch(() => undefined);
+      }
+
+      const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
+        draft.brand.mediaAssets = (draft.brand.mediaAssets ?? []).filter(
+          (item) => item.id !== input.assetId
+        );
+      });
+      if (getExistingOnboardingState(user.workspaceId)) {
+        updateOnboardingState(user.workspaceId, (ob) => {
+          ob.mediaAssets = structuredClone(next.brand.mediaAssets ?? []);
+        });
+      }
+      await flushPendingPostgresWrites();
+      revalidatePath("/company");
+      revalidatePath("/posts");
+      return next;
+    }
+  );
+}
+
+const RefreshBrandMediaAssetsSchema = z.object({
+  websiteUrl: z.string().trim().max(260).optional(),
+});
+
+export async function refreshBrandMediaAssetsAction(
+  rawInput?: z.input<typeof RefreshBrandMediaAssetsSchema>
+): Promise<{
+  state: WorkspaceCoreState;
+  addedCount: number;
+  totalCount: number;
+  crawledUrl: string;
+  pagesCrawledCount: number;
+}> {
+  const input = RefreshBrandMediaAssetsSchema.parse(rawInput ?? {});
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const result = await refreshBrandMediaAssetsWorkflow({
+        workspaceId: user.workspaceId,
+        websiteUrl: input.websiteUrl || undefined,
+      });
+      revalidatePath("/company");
+      revalidatePath("/posts");
+      const state = getOrCreateWorkspaceCoreState({
+        workspaceId: user.workspaceId,
+        ownerUserId: user.userId,
+        fullName: user.fullName,
+      });
+      return {
+        state,
+        addedCount: result.addedCount,
+        totalCount: result.assets.length,
+        crawledUrl: result.crawledUrl,
+        pagesCrawledCount: result.pagesCrawledCount,
+      };
     }
   );
 }
@@ -792,9 +1048,12 @@ export async function addVerifiedBrandStatAction(
           metric: input.metric,
           context: input.context,
         });
+        draft.suggestedIdeas = null;
       });
       await enqueueBrainChapterEmbed(user.workspaceId, "brand-proof");
+      await flushPendingPostgresWrites();
       revalidatePath("/company");
+      revalidatePath("/posts");
       return next;
     }
   );
@@ -816,9 +1075,12 @@ export async function saveBrandKnowledgeDocAction(
     async () => {
       const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
         draft.brand.brandDocs[input.docKey] = input.content;
+        draft.suggestedIdeas = null;
       });
       await enqueueBrainChapterEmbed(user.workspaceId, input.docKey);
+      await flushPendingPostgresWrites();
       revalidatePath("/company");
+      revalidatePath("/posts");
       return next;
     }
   );
@@ -878,80 +1140,134 @@ export async function cloneWritingStyleFromUrlAction(
         };
       }
 
-      const styleId = `custom_${parsed.idSlug}`;
-      const avatarIndex = (parsed.name.length * 7) % 65 + 1;
-      const newStyle: WritingStyleEntry = {
-        id: styleId,
-        name: parsed.name,
-        initials: parsed.initials,
-        avatarBg: "#134E8E",
-        avatarUrl: `https://i.pravatar.cc/120?img=${avatarIndex}`,
-        tag: "Analyzing via Apify…",
-        type: "Custom",
-        status: providers.mode === "fake" ? "ready" : "analyzing",
-        sourceMeta: "Imported up to 250 LinkedIn posts via Apify · schema v6",
-        stats: {
-          avgChars: "830 chars",
-          oneLine: "63% 1-line",
-          hookMax: "< 54 chars",
-          clean: "0 emojis · 0 —",
-        },
-        hooks: [
-          `Open with ${parsed.name}'s signature 1-line pattern interrupt`,
-          "Anchor the premise in one concrete metric or test before line 3",
-          "Zero throat-clearing warm-up sentences",
-        ],
-        rhythm: [
-          "Short 1–2 line mobile blocks wrapped cleanly at 50 chars",
-          "Alternating crisp claim + plain-digit operator proof",
-          "Quiet 1-sentence grounded takeaway at the close",
-        ],
-        banned: [
-          "Never use em dashes (—)",
-          "Zero emojis & zero footer #hashtags",
-          'No "Delve", "Tapestry", or engagement-pod questions',
-        ],
-        moves: [
-          {
-            label: "Pattern-Interrupt Hook",
-            desc: `Drop straight into a sharp observation distilled from ${parsed.name}'s top 15% outlier posts.`,
-          },
-          {
-            label: "Concrete Proof Bridge",
-            desc: "Pair the claim immediately with real numbers instead of abstract adjectives.",
-          },
-          {
-            label: "Grounded Operator Close",
-            desc: "Land on one memorable principle without begging for likes or comments.",
-          },
-        ],
-        samplePost: `Most B2B teams overcomplicate LinkedIn.\n\nHere is the pattern extracted from ${parsed.name}'s top-performing posts:\n\n1. Cut the warm-up intro completely.\n2. Anchor every opinion in 1 real test (we saw 17 of 20 accounts lose reach on daily templates).\n3. Speak for 2 minutes right after a call — 6 demos in 7 days.\n\nClarity and real proof beat frequency every single week.`,
-      };
+      const linkedinSlug = extractCanonicalLinkedInSlug(parsed.normalizedUrl);
+      const embeddedMatch = getAllIcpLibraryCreators().find(
+        (c) => c.linkedinSlug === linkedinSlug
+      );
+      const cachedGlobal = embeddedMatch
+        ? {
+            creatorId: embeddedMatch.id,
+            linkedinSlug: embeddedMatch.linkedinSlug,
+            fullName: embeddedMatch.name,
+            initials: embeddedMatch.initials,
+            headline: embeddedMatch.headline,
+            avatarUrl: embeddedMatch.avatarUrl,
+            avatarBg: embeddedMatch.avatarBg,
+            followerCount: 0,
+            postsScrapedCount: embeddedMatch.postsAnalyzedCount,
+            styleMode: embeddedMatch.styleMode,
+            compiledVoice: buildCompiledVoiceFromSpec({
+              creatorName: embeddedMatch.name,
+              postsCount: embeddedMatch.postsAnalyzedCount,
+              avgChars: embeddedMatch.avgChars,
+              oneLinePct: embeddedMatch.oneLinePct,
+              voiceProfileV6: embeddedMatch.voiceProfileV6!,
+              topPostSample: embeddedMatch.samplePost,
+            }),
+            scrapedAtMs: Date.now(),
+          }
+        : await findGlobalCachedCreatorVoice(linkedinSlug);
+      const styleId = embeddedMatch ? embeddedMatch.id : `custom_${parsed.idSlug}`;
+      const newStyle: WritingStyleEntry = cachedGlobal
+        ? {
+            id: styleId,
+            name: cachedGlobal.fullName,
+            initials: cachedGlobal.initials,
+            avatarBg: cachedGlobal.avatarBg,
+            avatarUrl: cachedGlobal.avatarUrl,
+            tag: "Cached creator ✓",
+            type: "Custom",
+            status: "ready",
+            sourceMeta: cachedGlobal.compiledVoice.sourceMeta,
+            stats: cachedGlobal.compiledVoice.stats,
+            hooks: cachedGlobal.compiledVoice.hooks,
+            rhythm: cachedGlobal.compiledVoice.rhythm,
+            banned: cachedGlobal.compiledVoice.banned,
+            moves: cachedGlobal.compiledVoice.moves,
+            samplePost: cachedGlobal.compiledVoice.samplePost,
+          }
+        : {
+            id: styleId,
+            name: parsed.name,
+            initials: parsed.initials,
+            avatarBg: "#134E8E",
+            avatarUrl: "",
+            tag:
+              providers.mode === "fake"
+                ? "Cloned via Apify ✓"
+                : "Analyzing via Apify…",
+            type: "Custom",
+            status: providers.mode === "fake" ? "ready" : "analyzing",
+            sourceMeta: "Importing LinkedIn posts via Apify · schema v6",
+            stats: {
+              avgChars: "830 chars",
+              oneLine: "63% 1-line",
+              hookMax: "< 54 chars",
+              clean: "0 emojis · 0 —",
+            },
+            hooks: [
+              `Open with ${parsed.name}'s signature 1-line pattern interrupt`,
+              "Anchor the premise in one concrete metric or test before line 3",
+              "Zero throat-clearing warm-up sentences",
+            ],
+            rhythm: [
+              "Short 1–2 line mobile blocks wrapped cleanly at 50 chars",
+              "Alternating crisp claim + plain-digit operator proof",
+              "Quiet 1-sentence grounded takeaway at the close",
+            ],
+            banned: [
+              "Never use em dashes (—)",
+              "Zero emojis & zero footer #hashtags",
+              'No "Delve", "Tapestry", or engagement-pod questions',
+            ],
+            moves: [
+              {
+                label: "Pattern-Interrupt Hook",
+                desc: `Drop straight into a sharp observation distilled from ${parsed.name}'s top outlier posts.`,
+              },
+              {
+                label: "Concrete Proof Bridge",
+                desc: "Pair the claim immediately with real numbers instead of abstract adjectives.",
+              },
+              {
+                label: "Grounded Operator Close",
+                desc: "Land on one memorable principle without begging for likes or comments.",
+              },
+            ],
+            samplePost: `Most B2B teams overcomplicate LinkedIn.\n\nHere is the pattern extracted from ${parsed.name}'s top-performing posts:\n\n1. Cut the warm-up intro completely.\n2. Anchor every opinion in 1 real test (we saw 17 of 20 accounts lose reach on daily templates).\n3. Speak for 2 minutes right after a call — 6 demos in 7 days.\n\nClarity and real proof beat frequency every single week.`,
+          };
 
-      const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
+      let next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
         draft.styles.push(newStyle);
         draft.activeStyleId = styleId;
       });
 
-      await providers.jobQueue.enqueue(
-        TASK_IDS.styleCloneFromUrl,
-        {
+      if (!cachedGlobal) {
+        await providers.jobQueue.enqueue(
+          TASK_IDS.styleCloneFromUrl,
+          {
+            workspaceId: user.workspaceId,
+            styleId,
+            linkedinProfileUrl: parsed.normalizedUrl,
+            correlationId: getCorrelationId(),
+          },
+          {
+            idempotencyKey: `style-clone:${user.workspaceId}:${styleId}`,
+          }
+        );
+        next = getOrCreateWorkspaceCoreState({
           workspaceId: user.workspaceId,
-          styleId,
-          linkedinProfileUrl: parsed.normalizedUrl,
-          correlationId: getCorrelationId(),
-        },
-        {
-          idempotencyKey: `style-clone:${user.workspaceId}:${styleId}`,
-        }
-      );
+          ownerUserId: user.userId,
+          fullName: user.fullName,
+        });
+      }
 
       broadcastWorkspaceRealtimeEvent({
         workspaceId: user.workspaceId,
         table: "writing_styles",
         payload: {
           styleId,
-          status: newStyle.status,
+          status: cachedGlobal ? "ready" : newStyle.status,
         },
       });
 
@@ -961,6 +1277,71 @@ export async function cloneWritingStyleFromUrlAction(
         state: next,
         styleId,
         alreadyExisted: false,
+      };
+    }
+  );
+}
+
+const ActivateIcpLibraryCreatorSchema = z.object({
+  creatorId: z.string().min(2).max(120),
+});
+
+export async function activateIcpLibraryCreatorAction(
+  rawInput: z.input<typeof ActivateIcpLibraryCreatorSchema>
+): Promise<{
+  state: WorkspaceCoreState;
+  styleId: string;
+}> {
+  const input = ActivateIcpLibraryCreatorSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const creator = getAllIcpLibraryCreators().find(
+        (c) => c.id === input.creatorId
+      );
+      if (!creator || !creator.voiceProfileV6) {
+        throw new Error("Creator voice not found in ICP library");
+      }
+
+      const compiled = buildCompiledVoiceFromSpec({
+        creatorName: creator.name,
+        postsCount: creator.postsAnalyzedCount,
+        avgChars: creator.avgChars,
+        oneLinePct: creator.oneLinePct,
+        voiceProfileV6: creator.voiceProfileV6,
+        topPostSample: creator.samplePost,
+      });
+
+      const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
+        if (!draft.styles.some((s) => s.id === creator.id)) {
+          draft.styles.push({
+            id: creator.id,
+            name: creator.name,
+            initials: creator.initials,
+            avatarBg: creator.avatarBg,
+            avatarUrl: creator.avatarUrl,
+            tag: creator.shortTag,
+            type: "Custom",
+            status: "ready",
+            sourceMeta: compiled.sourceMeta,
+            stats: compiled.stats,
+            hooks: compiled.hooks,
+            rhythm: compiled.rhythm,
+            banned: compiled.banned,
+            moves: compiled.moves,
+            samplePost: compiled.samplePost,
+          });
+        }
+        draft.activeStyleId = creator.id;
+      });
+
+      revalidatePath("/styles");
+      revalidatePath("/posts");
+      return {
+        state: next,
+        styleId: creator.id,
       };
     }
   );

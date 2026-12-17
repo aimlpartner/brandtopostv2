@@ -10,16 +10,25 @@ import {
 import {
   buildStarterPostCardsForState,
   ensureFakeOnboardingJobRunnerRegistered,
+  extractCanonicalLinkedInSlug,
   getAllCuratedCreators,
+  getAllIcpLibraryCreators,
   ICP_CATALOG,
   parseCreatorFromLinkedInInput,
+  runGenerateStarterPostsWorkflow,
+  runRegenerateStarterCardVisualWorkflow,
   searchCuratedCreators,
   transitionPostStatus,
   type CuratedCreatorVoice,
 } from "@brandtopost/core";
 import {
+  buildCompiledVoiceFromSpec,
+  findGlobalCachedCreatorVoice,
+  flushPendingPostgresWrites,
   getOrCreateOnboardingState,
+  getOrCreateWorkspaceCoreState,
   getOrCreateWorkspacePosts,
+  listGlobalCachedCreatorVoices,
   prependWorkspacePost,
   updateOnboardingState,
   updateWorkspaceCoreState,
@@ -63,7 +72,10 @@ export async function saveOnboardingIcpAction(
 
         if (icpChanged) {
           draft.hasCompanyBrand = cfg.defaultWebsite;
-          draft.websiteUrl = cfg.sitePlaceholder;
+          draft.websiteUrl =
+            getProviders().mode === "live" || !cfg.defaultWebsite
+              ? ""
+              : cfg.sitePlaceholder;
           const defaultGoals = cfg.defaultWebsite
             ? cfg.goalsWebsite
             : cfg.goalsPersonal;
@@ -113,11 +125,13 @@ export async function connectLinkedInOneClickAction(): Promise<OnboardingWorkspa
       const env = getEnv();
 
       if (providers.mode === "live") {
-        const { url } = await providers.socialPublisher.createAuthUrl({
+        // Live UI routes directly to /api/linkedin/connect via <a> navigation;
+        // never call Next.js Server Action redirect() to an external OAuth origin.
+        return getOrCreateOnboardingState({
           workspaceId: user.workspaceId,
-          redirectUri: `${env.NEXT_PUBLIC_APP_URL}/api/linkedin/callback`,
+          ownerUserId: user.userId,
+          fullName: user.fullName,
         });
-        redirect(url);
       }
 
       const authStart = await providers.socialPublisher.createAuthUrl({
@@ -178,22 +192,40 @@ export async function saveBrandScopeAction(
   return withCorrelationContext(
     { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
     async () => {
-      const normalizedUrl = input.websiteUrl?.trim()
-        ? input.websiteUrl.trim().startsWith("http")
-          ? input.websiteUrl.trim()
-          : `https://${input.websiteUrl.trim()}`
-        : "https://brandtopost.com";
+      const providers = getProviders();
+      const rawUrl = input.websiteUrl?.trim() ?? "";
+      const normalizedUrl = !input.hasCompanyBrand
+        ? ""
+        : rawUrl
+          ? rawUrl.startsWith("http")
+            ? rawUrl
+            : `https://${rawUrl}`
+          : providers.mode === "live"
+            ? ""
+            : "https://brandtopost.com";
 
       const nextState = updateOnboardingState(user.workspaceId, (draft) => {
+        const urlChanged =
+          draft.websiteUrl.trim().toLowerCase() !== normalizedUrl.toLowerCase();
         draft.hasCompanyBrand = input.hasCompanyBrand;
         draft.websiteUrl = normalizedUrl;
-        draft.siteCrawlStatus = input.hasCompanyBrand ? "running" : "skipped";
+        if (!input.hasCompanyBrand) {
+          draft.brandName = "";
+          draft.logoUrl = "";
+          draft.extractedOfferSummary = "";
+          draft.siteCrawlStatus = "skipped";
+        } else {
+          if (urlChanged || draft.siteCrawlStatus !== "ready") {
+            draft.extractedOfferSummary = "";
+          }
+          draft.siteCrawlStatus = normalizedUrl ? "running" : "skipped";
+        }
         draft.onboardingStep = 5;
       });
 
-      if (input.hasCompanyBrand) {
+      if (input.hasCompanyBrand && normalizedUrl) {
         ensureFakeOnboardingJobRunnerRegistered();
-        await getProviders().jobQueue.enqueue(
+        await providers.jobQueue.enqueue(
           TASK_IDS.onboardingCrawlBrandSite,
           {
             workspaceId: user.workspaceId,
@@ -201,11 +233,12 @@ export async function saveBrandScopeAction(
             correlationId: getCorrelationId(),
           },
           {
-            idempotencyKey: `onboarding_crawl:${user.workspaceId}:${normalizedUrl}`,
+            idempotencyKey: `onboarding_crawl:${user.workspaceId}:${normalizedUrl}:v${nextState.version}`,
           }
         );
       }
 
+      await flushPendingPostgresWrites();
       return nextState;
     }
   );
@@ -283,7 +316,31 @@ export async function searchCreatorLibraryAction(
     sourceUrl: s.sourceUrl,
   }));
 
-  return searchCuratedCreators(input.query, customVoices);
+  const globalCachedVoices: CuratedCreatorVoice[] =
+    listGlobalCachedCreatorVoices().map((c) => ({
+      id: `cached_${c.linkedinSlug}`,
+      name: c.fullName,
+      initials: c.initials,
+      avatarBg: c.avatarBg,
+      avatarUrl: c.avatarUrl,
+      shortTag: c.compiledVoice.voiceProfileV6.vibeLabel,
+      styleMode: c.styleMode,
+      niche: `${c.linkedinSlug} ${c.headline}`,
+      isCustomCloned: true,
+      sourceUrl: `https://www.linkedin.com/in/${c.linkedinSlug}`,
+      voiceProfileV6: c.compiledVoice.voiceProfileV6,
+    }));
+
+  const dedupedCustomAndGlobal = [...customVoices];
+  const seenNames = new Set(customVoices.map((v) => v.name.toLowerCase()));
+  for (const gVoice of globalCachedVoices) {
+    if (!seenNames.has(gVoice.name.toLowerCase())) {
+      seenNames.add(gVoice.name.toLowerCase());
+      dedupedCustomAndGlobal.push(gVoice);
+    }
+  }
+
+  return searchCuratedCreators(input.query, dedupedCustomAndGlobal);
 }
 
 const CloneCreatorStyleSchema = z.object({
@@ -329,8 +386,13 @@ export async function cloneCreatorStyleAction(
         };
       }
 
+      const linkedinSlug = extractCanonicalLinkedInSlug(
+        parsedCreator.normalizedUrl
+      );
       const existingCustom = currentState.clonedStyles.find(
-        (c) => c.name.toLowerCase() === parsedCreator.name.toLowerCase()
+        (c) =>
+          extractCanonicalLinkedInSlug(c.sourceUrl) === linkedinSlug ||
+          c.name.toLowerCase() === parsedCreator.name.toLowerCase()
       );
       if (existingCustom) {
         const nextState = updateOnboardingState(user.workspaceId, (draft) => {
@@ -343,9 +405,7 @@ export async function cloneCreatorStyleAction(
         };
       }
 
-      const libMatch = getAllCuratedCreators().find(
-        (c) => c.name.toLowerCase() === parsedCreator.name.toLowerCase()
-      );
+      const cachedGlobal = await findGlobalCachedCreatorVoice(linkedinSlug);
       const palette = ["#134E8E", "#1B4332", "#7C2D12", "#18181B"] as const;
       const modes = ["contrarian", "tactical", "storyteller"] as const;
       const hash = parsedCreator.name
@@ -354,30 +414,39 @@ export async function cloneCreatorStyleAction(
 
       const styleId = randomUUID();
       const chosenBg =
-        libMatch?.avatarBg ?? palette[hash % palette.length] ?? "#134E8E";
+        cachedGlobal?.avatarBg ?? palette[hash % palette.length] ?? "#134E8E";
       const chosenMode =
-        libMatch?.styleMode ?? modes[hash % modes.length] ?? "tactical";
+        cachedGlobal?.styleMode ?? modes[hash % modes.length] ?? "tactical";
+      const providers = getProviders();
 
       const nextState = updateOnboardingState(user.workspaceId, (draft) => {
         draft.clonedStyles.unshift({
           id: styleId,
           workspaceId: user.workspaceId,
-          name: libMatch ? libMatch.name : parsedCreator.name,
-          initials: libMatch ? libMatch.initials : parsedCreator.initials,
+          name: cachedGlobal ? cachedGlobal.fullName : parsedCreator.name,
+          initials: cachedGlobal
+            ? cachedGlobal.initials
+            : parsedCreator.initials,
           avatarBg: chosenBg,
-          avatarUrl: libMatch ? libMatch.avatarUrl : "",
-          shortTag: libMatch ? "Cached voice ✓" : "Added via link ✓",
-          styleMode: chosenMode === "own" ? "tactical" : chosenMode,
+          avatarUrl: cachedGlobal ? cachedGlobal.avatarUrl : "",
+          shortTag: cachedGlobal
+            ? cachedGlobal.compiledVoice.voiceProfileV6.vibeLabel
+            : providers.mode === "fake"
+              ? "Cloned via link ✓"
+              : "Cloning via Apify…",
+          styleMode: chosenMode,
           niche: parsedCreator.idSlug,
-          status: libMatch ? "ready" : "analyzing",
+          status:
+            cachedGlobal || providers.mode === "fake" ? "ready" : "analyzing",
           sourceUrl: parsedCreator.normalizedUrl,
+          compiledVoice: cachedGlobal?.compiledVoice,
         });
         draft.selectedVoiceId = styleId;
       });
 
-      if (!libMatch) {
+      if (!cachedGlobal) {
         ensureFakeOnboardingJobRunnerRegistered();
-        await getProviders().jobQueue.enqueue(
+        await providers.jobQueue.enqueue(
           TASK_IDS.styleCloneFromUrl,
           {
             workspaceId: user.workspaceId,
@@ -385,21 +454,36 @@ export async function cloneCreatorStyleAction(
             linkedinProfileUrl: parsedCreator.normalizedUrl,
             correlationId: getCorrelationId(),
           },
-          { idempotencyKey: `clone_style:${user.workspaceId}:${parsedCreator.idSlug}` }
+          {
+            idempotencyKey: `clone_style:${user.workspaceId}:${linkedinSlug || parsedCreator.idSlug}`,
+          }
         );
       }
 
+      const refreshedState = getOrCreateOnboardingState({
+        workspaceId: user.workspaceId,
+        ownerUserId: user.userId,
+        fullName: user.fullName,
+      });
+
       return {
         ok: true,
-        creatorName: libMatch ? libMatch.name : parsedCreator.name,
-        state: nextState,
+        creatorName: cachedGlobal ? cachedGlobal.fullName : parsedCreator.name,
+        state: refreshedState.version >= nextState.version ? refreshedState : nextState,
       };
     }
   );
 }
 
 const UpdateBrainSynthesisSchema = z.object({
+  brandName: z.string().max(120).optional(),
+  logoUrl: z.string().max(1_600_000).optional(),
   primaryHex: HexColorSchema.optional(),
+  secondaryHex: HexColorSchema.optional(),
+  paperHex: HexColorSchema.optional(),
+  inkHex: HexColorSchema.optional(),
+  displayFont: z.string().max(80).optional(),
+  bodyFont: z.string().max(80).optional(),
   visualTheme: z
     .enum([
       "Bold Brand Color",
@@ -413,26 +497,46 @@ const UpdateBrainSynthesisSchema = z.object({
   voiceTakeOverride: z.string().max(600).optional(),
 });
 
+export async function getOnboardingStatusAction(): Promise<OnboardingWorkspaceState> {
+  const user = await requireAuthenticatedUser();
+  return getOrCreateOnboardingState({
+    workspaceId: user.workspaceId,
+    ownerUserId: user.userId,
+    fullName: user.fullName,
+  });
+}
+
 export async function updateBrainSynthesisAction(
   rawInput: z.input<typeof UpdateBrainSynthesisSchema>
 ): Promise<OnboardingWorkspaceState> {
   const input = UpdateBrainSynthesisSchema.parse(rawInput);
   const user = await requireAuthenticatedUser();
 
-  return updateOnboardingState(user.workspaceId, (draft) => {
-    if (input.primaryHex) draft.primaryHex = input.primaryHex;
-    if (input.visualTheme) draft.visualTheme = input.visualTheme;
-    if (input.selectedVoiceId) draft.selectedVoiceId = input.selectedVoiceId;
-    if (input.extractedOfferSummary !== undefined) {
-      draft.extractedOfferSummary = input.extractedOfferSummary;
-    }
-    if (input.roleVibeOverride !== undefined) {
-      draft.roleVibeOverride = input.roleVibeOverride;
-    }
-    if (input.voiceTakeOverride !== undefined) {
-      draft.voiceTakeOverride = input.voiceTakeOverride;
-    }
-  });
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () =>
+      updateOnboardingState(user.workspaceId, (draft) => {
+        if (input.brandName !== undefined) draft.brandName = input.brandName.trim();
+        if (input.logoUrl !== undefined) draft.logoUrl = input.logoUrl.trim();
+        if (input.primaryHex) draft.primaryHex = input.primaryHex;
+        if (input.secondaryHex) draft.secondaryHex = input.secondaryHex;
+        if (input.paperHex) draft.paperHex = input.paperHex;
+        if (input.inkHex) draft.inkHex = input.inkHex;
+        if (input.displayFont !== undefined) draft.displayFont = input.displayFont.trim();
+        if (input.bodyFont !== undefined) draft.bodyFont = input.bodyFont.trim();
+        if (input.visualTheme) draft.visualTheme = input.visualTheme;
+        if (input.selectedVoiceId) draft.selectedVoiceId = input.selectedVoiceId;
+        if (input.extractedOfferSummary !== undefined) {
+          draft.extractedOfferSummary = input.extractedOfferSummary;
+        }
+        if (input.roleVibeOverride !== undefined) {
+          draft.roleVibeOverride = input.roleVibeOverride;
+        }
+        if (input.voiceTakeOverride !== undefined) {
+          draft.voiceTakeOverride = input.voiceTakeOverride;
+        }
+      })
+  );
 }
 
 export async function finalizeBrainAndGenerateStarterAction(
@@ -446,6 +550,17 @@ export async function finalizeBrainAndGenerateStarterAction(
   return withCorrelationContext(
     { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
     async () => {
+      const providers = getProviders();
+
+      if (providers.mode === "live") {
+        await runGenerateStarterPostsWorkflow({
+          workspaceId: user.workspaceId,
+        });
+        return updateOnboardingState(user.workspaceId, (draft) => {
+          draft.onboardingStep = 8;
+        });
+      }
+
       const initialCards = buildStarterPostCardsForState(user.workspaceId);
       const nextState = updateOnboardingState(user.workspaceId, (draft) => {
         draft.starterPosts = initialCards;
@@ -454,7 +569,7 @@ export async function finalizeBrainAndGenerateStarterAction(
       });
 
       ensureFakeOnboardingJobRunnerRegistered();
-      await getProviders().jobQueue.enqueue(
+      await providers.jobQueue.enqueue(
         TASK_IDS.onboardingGenerateStarterPosts,
         {
           workspaceId: user.workspaceId,
@@ -481,6 +596,13 @@ export async function retryStarterVisualAction(
     { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
     async () => {
       const providers = getProviders();
+      if (providers.mode === "live") {
+        return runRegenerateStarterCardVisualWorkflow({
+          workspaceId: user.workspaceId,
+          postId: input.postId,
+        });
+      }
+
       const pngBuf = await providers.browserRun.renderHtmlToPng(
         "<html><body>Retried Visual</body></html>",
         { width: 1080, height: 1350, deviceScaleFactor: 2 }
@@ -513,14 +635,18 @@ export async function setOnboardingStepAction(
 
   return withCorrelationContext(
     { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
-    async () =>
-      updateOnboardingState(user.workspaceId, (draft) => {
+    async () => {
+      const isLive = getProviders().mode === "live";
+      const next = updateOnboardingState(user.workspaceId, (draft) => {
         draft.onboardingStep = input.step;
-        if (input.step === 8 && draft.starterPosts.length === 0) {
+        if (input.step === 8 && draft.starterPosts.length === 0 && !isLive) {
           draft.starterPosts = buildStarterPostCardsForState(user.workspaceId);
           draft.starterPostsStatus = "ready";
         }
-      })
+      });
+      await flushPendingPostgresWrites();
+      return next;
+    }
   );
 }
 
@@ -534,15 +660,17 @@ export async function completeOnboardingAction(
 ): Promise<void> {
   const input = CompleteOnboardingSchema.parse(rawInput);
   const user = await requireAuthenticatedUser();
+  let redirectTarget = "/posts";
 
   await withCorrelationContext(
     { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
     async () => {
       const providers = getProviders();
       const env = getEnv();
+      const isLive = providers.mode === "live";
 
       const updatedState = updateOnboardingState(user.workspaceId, (draft) => {
-        if (input.selectedPostId && input.mode === "schedule") {
+        if (input.selectedPostId && input.mode === "schedule" && !isLive) {
           const target = draft.starterPosts.find(
             (p) => p.id === input.selectedPostId
           );
@@ -564,23 +692,173 @@ export async function completeOnboardingAction(
         draft.onboardingStep = 8;
       });
 
-      // Sync onboarding answers + starter posts into workspace core & posts store
+      // Sync onboarding answers + starter posts + chosen creator voice into workspace core & posts store
+      const selectedIcpCreator = getAllIcpLibraryCreators().find(
+        (c) => c.id === updatedState.selectedVoiceId
+      );
+      const selectedArchetype = getAllCuratedCreators().find(
+        (c) => c.id === updatedState.selectedVoiceId
+      );
+      const selectedCustomClone = updatedState.clonedStyles.find(
+        (c) => c.id === updatedState.selectedVoiceId
+      );
+      const resolvedVoiceName =
+        selectedIcpCreator?.name ??
+        selectedCustomClone?.name ??
+        selectedArchetype?.name ??
+        "My own voice";
+
+      getOrCreateWorkspaceCoreState({
+        workspaceId: user.workspaceId,
+        ownerUserId: user.userId,
+        fullName: updatedState.linkedinAccount?.displayName ?? user.fullName,
+      });
+
       updateWorkspaceCoreState(user.workspaceId, (ws) => {
+        // Materialize any custom cloned voices from onboarding
+        for (const cloned of updatedState.clonedStyles) {
+          if (!ws.styles.some((s) => s.id === cloned.id) && cloned.compiledVoice) {
+            ws.styles.push({
+              id: cloned.id,
+              name: cloned.name,
+              initials: cloned.initials,
+              avatarBg: cloned.avatarBg,
+              avatarUrl: cloned.avatarUrl,
+              tag: cloned.shortTag || "Cloned creator ✓",
+              type: "Custom",
+              status: cloned.status,
+              sourceMeta: cloned.compiledVoice.sourceMeta,
+              stats: cloned.compiledVoice.stats,
+              hooks: cloned.compiledVoice.hooks,
+              rhythm: cloned.compiledVoice.rhythm,
+              banned: cloned.compiledVoice.banned,
+              moves: cloned.compiledVoice.moves,
+              samplePost: cloned.compiledVoice.samplePost,
+            });
+          }
+        }
+
+        // Materialize chosen ICP library creator into workspace styles
+        if (
+          selectedIcpCreator &&
+          selectedIcpCreator.voiceProfileV6 &&
+          !ws.styles.some((s) => s.id === selectedIcpCreator.id)
+        ) {
+          const compiled = buildCompiledVoiceFromSpec({
+            creatorName: selectedIcpCreator.name,
+            postsCount: selectedIcpCreator.postsAnalyzedCount,
+            avgChars: selectedIcpCreator.avgChars,
+            oneLinePct: selectedIcpCreator.oneLinePct,
+            voiceProfileV6: selectedIcpCreator.voiceProfileV6,
+            topPostSample: selectedIcpCreator.samplePost,
+          });
+          ws.styles.push({
+            id: selectedIcpCreator.id,
+            name: selectedIcpCreator.name,
+            initials: selectedIcpCreator.initials,
+            avatarBg: selectedIcpCreator.avatarBg,
+            avatarUrl: selectedIcpCreator.avatarUrl,
+            tag: selectedIcpCreator.shortTag,
+            type: "Custom",
+            status: "ready",
+            sourceMeta: compiled.sourceMeta,
+            stats: compiled.stats,
+            hooks: compiled.hooks,
+            rhythm: compiled.rhythm,
+            banned: compiled.banned,
+            moves: compiled.moves,
+            samplePost: compiled.samplePost,
+          });
+        }
+
         ws.activeStyleId = updatedState.selectedVoiceId || "own";
+        ws.linkedinConnected = Boolean(updatedState.linkedinAccount);
         ws.brain.displayName =
-          updatedState.linkedinAccount?.displayName ?? updatedState.fullName;
+          updatedState.linkedinAccount?.displayName ??
+          (updatedState.fullName && updatedState.fullName !== "Arjun Mehta"
+            ? updatedState.fullName
+            : user.fullName);
         if (updatedState.linkedinAccount?.linkedinSlug) {
           ws.brain.linkedinSlug = updatedState.linkedinAccount.linkedinSlug;
         }
         if (updatedState.linkedinAccount?.avatarUrl) {
           ws.brain.avatarUrl = updatedState.linkedinAccount.avatarUrl;
         }
+        if (updatedState.linkedinAccount?.headline && !ws.brain.headline) {
+          ws.brain.headline = updatedState.linkedinAccount.headline;
+        }
+        if (updatedState.linkedinAccount) {
+          ws.brain.analyzedPostsCount = updatedState.analyzedPostsCount;
+        }
         if (updatedState.selectedGoals.length > 0) {
           ws.brain.activeGoals = [...updatedState.selectedGoals];
         }
         ws.brand.companyBrandEnabled = updatedState.hasCompanyBrand;
-        if (updatedState.websiteUrl) {
-          ws.brand.websiteUrl = updatedState.websiteUrl;
+        if (updatedState.hasCompanyBrand) {
+          const staleDefaultUrl =
+            isLive &&
+            /brandtopost\.com/i.test(updatedState.websiteUrl) &&
+            updatedState.siteCrawlStatus !== "ready";
+          if (updatedState.brandName?.trim()) {
+            ws.brand.brandName = updatedState.brandName.trim();
+          }
+          if (updatedState.logoUrl?.trim() && !ws.brand.logoSvgR2Key) {
+            ws.brand.logoDataUrl = updatedState.logoUrl.trim();
+          }
+          if (updatedState.displayFont?.trim()) {
+            ws.brand.extractedDisplayFont = updatedState.displayFont.trim();
+          }
+          if (updatedState.bodyFont?.trim()) {
+            ws.brand.extractedBodyFont = updatedState.bodyFont.trim();
+          }
+          if (updatedState.fontCssUrls?.length) {
+            ws.brand.extractedFontCssUrls = [...updatedState.fontCssUrls];
+          }
+          if (updatedState.fontFaceCss) {
+            ws.brand.extractedFontFaceCss = updatedState.fontFaceCss;
+          }
+          if (updatedState.secondaryHex) {
+            ws.brand.secondaryHex = updatedState.secondaryHex;
+          }
+          if (updatedState.paperHex) {
+            ws.brand.paperHex = updatedState.paperHex;
+          }
+          if (updatedState.inkHex) {
+            ws.brand.inkHex = updatedState.inkHex;
+          }
+          if (updatedState.paletteHexes?.length) {
+            ws.brand.paletteHexes = [...updatedState.paletteHexes];
+          }
+          if (updatedState.websiteUrl && !staleDefaultUrl) {
+            ws.brand.websiteUrl = updatedState.websiteUrl;
+            const cleanDom = updatedState.websiteUrl
+              .replace(/^https?:\/\//i, "")
+              .replace(/^(?:www|uat|staging|stage|dev|app|beta)\./i, "")
+              .replace(/\/.*$/, "");
+            const root = cleanDom.split(".")[0] ?? "";
+            if (root.length > 1 && !ws.brand.brandName) {
+              ws.brand.brandName = root.charAt(0).toUpperCase() + root.slice(1);
+            }
+          }
+          if (updatedState.extractedOfferSummary && !ws.brand.categoryOneLiner) {
+            ws.brand.categoryOneLiner = updatedState.extractedOfferSummary;
+          }
+          ws.brand.crawlStatus =
+            updatedState.siteCrawlStatus === "running"
+              ? "crawling"
+              : updatedState.siteCrawlStatus === "ready"
+                ? "ready"
+                : updatedState.siteCrawlStatus === "failed"
+                  ? "failed"
+                  : "idle";
+        } else if (isLive) {
+          if (/brandtopost\.com/i.test(ws.brand.websiteUrl)) {
+            ws.brand.websiteUrl = "";
+          }
+          if (ws.brand.brandName.toLowerCase() === "brandtopost") {
+            ws.brand.brandName = "";
+          }
+          ws.brand.crawlStatus = "idle";
         }
         if (updatedState.primaryHex) {
           ws.brand.primaryHex = updatedState.primaryHex;
@@ -590,7 +868,20 @@ export async function completeOnboardingAction(
       const existingPosts = getOrCreateWorkspacePosts(user.workspaceId);
       if (existingPosts.length === 0 && updatedState.starterPosts.length > 0) {
         const nowIso = new Date().toISOString();
-        for (const sp of [...updatedState.starterPosts].reverse()) {
+        const hasValidBrandWebsite =
+          updatedState.hasCompanyBrand &&
+          Boolean(updatedState.websiteUrl.trim()) &&
+          !(isLive && /brandtopost\.com/i.test(updatedState.websiteUrl));
+
+        for (let i = updatedState.starterPosts.length - 1; i >= 0; i -= 1) {
+          const sp = updatedState.starterPosts[i]!;
+          const postType = i === 0 ? "contrarian" : i === 2 ? "howto" : "story";
+          const resolvedAssetKey = isLive
+            ? (sp.finalAssetR2Key ?? null)
+            : (sp.finalAssetR2Key ??
+              (sp.visualStatus === "ready"
+                ? R2_KEYS.postFinalPng(user.workspaceId, sp.id, sp.version || 1)
+                : null));
           prependWorkspacePost(user.workspaceId, {
             id: sp.id,
             workspaceId: user.workspaceId,
@@ -598,30 +889,31 @@ export async function completeOnboardingAction(
             statusLabel:
               sp.status === "scheduled" ? "Scheduled" : "Starter Draft",
             sourceKind: "onboarding",
-            postType: "story",
+            postType,
             topic: sp.lines[0] ?? sp.tag,
             proof: updatedState.spokenAnswer1 || sp.tag,
             voiceStyleId: updatedState.selectedVoiceId || "own",
-            voiceName: "My own voice",
+            voiceName: resolvedVoiceName,
             brandBlendUsed: updatedState.hasCompanyBrand,
             bodyText: sp.bodyText,
-            firstCommentText:
-              updatedState.hasCompanyBrand && updatedState.websiteUrl
-                ? `Learn more: ${updatedState.websiteUrl}`
-                : "",
-            autoFirstComment: updatedState.hasCompanyBrand,
+            firstCommentText: hasValidBrandWebsite
+              ? `Learn more: ${updatedState.websiteUrl}`
+              : "",
+            autoFirstComment: hasValidBrandWebsite,
             scheduledForIso: null,
             visualFormat: sp.visualFormat,
-            visualStatus: sp.visualStatus,
-            visualSpec: null,
+            visualStatus:
+              resolvedAssetKey || sp.cleanPlateR2Key
+                ? sp.visualStatus
+                : isLive
+                  ? "degraded_text_only"
+                  : sp.visualStatus,
+            visualSpec: sp.visualSpec ?? null,
             visualConceptLabel: sp.tag,
             customArtDirection: "",
             uploadedMediaDataUrl: null,
-            finalAssetR2Key:
-              sp.visualStatus === "ready"
-                ? R2_KEYS.postFinalPng(user.workspaceId, sp.id, 1)
-                : null,
-            qcScore: sp.visualStatus === "ready" ? 9 : null,
+            finalAssetR2Key: resolvedAssetKey,
+            qcScore: sp.qcScore ?? (resolvedAssetKey ? 9 : null),
             version: sp.version,
             createdAtIso: nowIso,
             updatedAtIso: nowIso,
@@ -629,7 +921,7 @@ export async function completeOnboardingAction(
         }
       }
 
-      if (input.selectedPostId && input.mode === "schedule") {
+      if (input.selectedPostId && input.mode === "schedule" && !isLive) {
         const scheduledPost = updatedState.starterPosts.find(
           (p) => p.id === input.selectedPostId
         );
@@ -648,6 +940,14 @@ export async function completeOnboardingAction(
           );
         }
       }
+
+      if (input.selectedPostId && input.mode === "edit") {
+        redirectTarget = `/posts?edit=${encodeURIComponent(input.selectedPostId)}`;
+      } else if (input.selectedPostId && input.mode === "schedule" && isLive) {
+        redirectTarget = `/posts?schedule=${encodeURIComponent(input.selectedPostId)}`;
+      }
+
+      await flushPendingPostgresWrites();
 
       const refreshedToken = await providers.auth.issueSessionTokenForUser({
         ...user,
@@ -669,5 +969,5 @@ export async function completeOnboardingAction(
     }
   );
 
-  redirect("/posts");
+  redirect(redirectTarget);
 }

@@ -11,14 +11,23 @@ import {
   type FormEvent,
 } from "react";
 import {
+  CircularProgressSpinner,
+  useTimedStageProgress,
+} from "../../../_components/progress-spinner";
+import {
   addCrawledBrandPageAction,
   addVerifiedBrandStatAction,
   getWorkspaceCoreStateAction,
   recrawlBrandSiteAction,
+  refreshBrandMediaAssetsAction,
+  removeBrandMediaAssetAction,
   saveBrandKnowledgeDocAction,
+  toggleBrandMediaAssetAction,
   toggleCompanyBrandAction,
+  updateBrandMediaAssetLabelAction,
   updateBrandOverviewAction,
   updateBrandPrimaryHexAction,
+  updateBrandVisualKitAction,
   uploadBrandLogoAction,
 } from "../../actions";
 
@@ -33,7 +42,7 @@ type BrandDnaPageKey =
 
 const BRAND_CHAPTERS: Array<{ key: BrandDnaPageKey; label: string }> = [
   { key: "overview", label: "01 · Overview & Positioning" },
-  { key: "visual", label: "02 · Visual Identity & Kit" },
+  { key: "visual", label: "02 · Visual Identity & Assets" },
   { key: "offers", label: "03 · Products & Pricing" },
   { key: "icps", label: "04 · ICPs & Anti-Audience" },
   { key: "proof", label: "05 · Proof & Case Studies" },
@@ -50,16 +59,34 @@ const PRIMARY_SWATCHES = [
 
 export function CompanyBrandStudio({
   initialState,
+  initialPage,
 }: {
   initialState: WorkspaceCoreState;
+  initialPage?: BrandDnaPageKey;
 }) {
   const router = useRouter();
   const [ws, setWs] = useState<WorkspaceCoreState>(initialState);
-  const [activePage, setActivePage] = useState<BrandDnaPageKey>("overview");
+  const [activePage, setActivePage] = useState<BrandDnaPageKey>(
+    initialPage ?? "overview"
+  );
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const [mediaFilter, setMediaFilter] = useState<"all" | "website" | "upload">(
+    "all"
+  );
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [fetchingSiteMedia, setFetchingSiteMedia] = useState(false);
+  const [dragOverMedia, setDragOverMedia] = useState(false);
+  const [mediaLabelDrafts, setMediaLabelDrafts] = useState<
+    Record<string, string>
+  >({});
+  const [previewMediaId, setPreviewMediaId] = useState<string | null>(null);
+  const [brokenMediaIds, setBrokenMediaIds] = useState<Record<string, boolean>>(
+    {}
+  );
 
   // Editable overview fields
   const [categoryOneLiner, setCategoryOneLiner] = useState(
@@ -74,17 +101,33 @@ export function CompanyBrandStudio({
   );
 
   // Crawl URL & Empty State URL
+  const [siteUrlDraft, setSiteUrlDraft] = useState(
+    ws.brand.websiteUrl || ""
+  );
   const [extraCrawlUrl, setExtraCrawlUrl] = useState("");
   const [emptyStateUrl, setEmptyStateUrl] = useState(
-    ws.brand.websiteUrl || "https://brandtopost.com"
+    ws.brand.websiteUrl || ""
   );
   const [customHexInput, setCustomHexInput] = useState(ws.brand.primaryHex);
+  const [secondaryHexDraft, setSecondaryHexDraft] = useState(
+    ws.brand.secondaryHex || ws.brand.primaryHex
+  );
+  const [paperHexDraft, setPaperHexDraft] = useState(
+    ws.brand.paperHex || "#F7F6F2"
+  );
+  const [inkHexDraft, setInkHexDraft] = useState(ws.brand.inkHex || "#121210");
+  const [displayFontDraft, setDisplayFontDraft] = useState(
+    ws.brand.extractedDisplayFont || "Instrument Serif"
+  );
+  const [bodyFontDraft, setBodyFontDraft] = useState(
+    ws.brand.extractedBodyFont || "Inter"
+  );
 
   // Proof stat form
   const [statMetric, setStatMetric] = useState("");
   const [statContext, setStatContext] = useState("");
 
-  // Raw Brand Docs (.md)
+  // Raw Brand Docs (.md) & section editors
   const docKeys = Object.keys(ws.brand.brandDocs);
   const [activeDocKey, setActiveDocKey] = useState<string>(
     docKeys[0] ?? "brand/overview.md"
@@ -92,8 +135,129 @@ export function CompanyBrandStudio({
   const [docContent, setDocContent] = useState<string>(
     ws.brand.brandDocs[docKeys[0] ?? "brand/overview.md"] ?? ""
   );
+  const [offersDocDraft, setOffersDocDraft] = useState<string>(
+    ws.brand.brandDocs["brand/offers.md"] ?? ""
+  );
+  const [icpsDocDraft, setIcpsDocDraft] = useState<string>(
+    ws.brand.brandDocs["brand/icps.md"] ?? ""
+  );
+  const [competitorsDocDraft, setCompetitorsDocDraft] = useState<string>(
+    ws.brand.brandDocs["brand/competitors.md"] ?? ""
+  );
+
+  const syncFromWorkspace = (fresh: WorkspaceCoreState) => {
+    setWs(fresh);
+    setSiteUrlDraft(fresh.brand.websiteUrl || "");
+    setEmptyStateUrl(fresh.brand.websiteUrl || "");
+    setCustomHexInput(fresh.brand.primaryHex);
+    setSecondaryHexDraft(fresh.brand.secondaryHex || fresh.brand.primaryHex);
+    setPaperHexDraft(fresh.brand.paperHex || "#F7F6F2");
+    setInkHexDraft(fresh.brand.inkHex || "#121210");
+    setDisplayFontDraft(
+      fresh.brand.extractedDisplayFont || "Instrument Serif"
+    );
+    setBodyFontDraft(fresh.brand.extractedBodyFont || "Inter");
+    setCategoryOneLiner(fresh.brand.categoryOneLiner);
+    setWhyNow(fresh.brand.whyNow);
+    setElevatorPitch(fresh.brand.elevatorPitch);
+    setFoundingOrigin(fresh.brand.foundingOrigin);
+    setSoftCtas(fresh.brand.softCtas);
+    setFirstCommentCtas(fresh.brand.firstCommentCtas);
+    setOffersDocDraft(fresh.brand.brandDocs["brand/offers.md"] ?? "");
+    setIcpsDocDraft(fresh.brand.brandDocs["brand/icps.md"] ?? "");
+    setCompetitorsDocDraft(fresh.brand.brandDocs["brand/competitors.md"] ?? "");
+    const nextKeys = Object.keys(fresh.brand.brandDocs);
+    const chosenKey =
+      activeDocKey && fresh.brand.brandDocs[activeDocKey] !== undefined
+        ? activeDocKey
+        : nextKeys[0] ?? "brand/overview.md";
+    setActiveDocKey(chosenKey);
+    setDocContent(fresh.brand.brandDocs[chosenKey] ?? "");
+  };
 
   const showToast = (msg: string) => setToastMsg(msg);
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.location.hash === "#brand-assets") {
+      setActivePage("visual");
+      window.setTimeout(() => {
+        document.getElementById("brand-assets")?.scrollIntoView({ behavior: "smooth" });
+      }, 80);
+    }
+  }, []);
+
+  const uploadBrandMediaFiles = async (files: FileList | File[]) => {
+    const arr = Array.from(files);
+    if (arr.length === 0) return;
+    setUploadingMedia(true);
+    try {
+      const formData = new FormData();
+      for (const f of arr) {
+        formData.append("files", f);
+      }
+      const res = await fetch("/api/brand/assets", {
+        method: "POST",
+        body: formData,
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        added?: Array<{ id: string }>;
+        ws?: WorkspaceCoreState;
+      };
+      if (!res.ok || !json.ws) {
+        showToast(json.error || "Could not upload brand images.");
+        return;
+      }
+      syncFromWorkspace(json.ws);
+      router.refresh();
+      const n = json.added?.length ?? arr.length;
+      showToast(`Uploaded ${n} brand ${n === 1 ? "image" : "images"} to library!`);
+    } catch {
+      showToast("Upload failed — please check file type (PNG/JPG/WebP, <= 5MB).");
+    } finally {
+      setUploadingMedia(false);
+    }
+  };
+
+  const handleRefreshSiteMedia = () => {
+    const targetUrl = (siteUrlDraft || ws.brand.websiteUrl || "").trim();
+    if (!targetUrl) {
+      showToast("Enter your website URL first to fetch images.");
+      return;
+    }
+    setFetchingSiteMedia(true);
+    startTransition(async () => {
+      try {
+        const res = await refreshBrandMediaAssetsAction({ websiteUrl: targetUrl });
+        syncFromWorkspace(res.state);
+        setBrokenMediaIds({});
+        router.refresh();
+        showToast(
+          res.totalCount > 0
+            ? `Scanned ${res.pagesCrawledCount} pages · ${res.totalCount} brand images (${res.addedCount} new)`
+            : `Scanned ${res.pagesCrawledCount} pages — upload custom photos below.`
+        );
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : "Could not fetch website images right now."
+        );
+      } finally {
+        setFetchingSiteMedia(false);
+      }
+    });
+  };
+
+  const mediaAssets = ws.brand.mediaAssets ?? [];
+  const websiteAssetsCount = mediaAssets.filter((a) => a.source === "website").length;
+  const uploadAssetsCount = mediaAssets.filter((a) => a.source === "upload").length;
+  const filteredMediaAssets = mediaAssets.filter((a) =>
+    mediaFilter === "all" ? true : a.source === mediaFilter
+  );
+  const previewMediaAsset = previewMediaId
+    ? mediaAssets.find((a) => a.id === previewMediaId) ?? null
+    : null;
 
   useEffect(() => {
     if (!toastMsg) return;
@@ -112,8 +276,7 @@ export function CompanyBrandStudio({
         if (parsed.table === "onboarding_runs") {
           startTransition(async () => {
             const fresh = await getWorkspaceCoreStateAction();
-            setWs(fresh);
-            setCustomHexInput(fresh.brand.primaryHex);
+            syncFromWorkspace(fresh);
             router.refresh();
           });
         }
@@ -123,6 +286,36 @@ export function CompanyBrandStudio({
     };
     return () => es.close();
   }, [router]);
+
+  // Serverless-safe Postgres poll while crawlStatus === "crawling"
+  useEffect(() => {
+    if (ws.brand.crawlStatus !== "crawling") return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const fresh = await getWorkspaceCoreStateAction();
+        if (cancelled) return;
+        if (fresh.brand.crawlStatus !== "crawling") {
+          syncFromWorkspace(fresh);
+          if (fresh.brand.crawlStatus === "ready") {
+            showToast(`Synced ${fresh.brand.brandName || "website"} Brand DNA!`);
+          } else if (fresh.brand.crawlStatus === "failed") {
+            showToast("Website crawl failed — check URL or edit fields inline.");
+          }
+          router.refresh();
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+    };
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [ws.brand.crawlStatus, router]);
 
   const switchPage = (key: BrandDnaPageKey) => {
     setActivePage(key);
@@ -145,15 +338,31 @@ export function CompanyBrandStudio({
     });
   };
 
+  const scanProgress = useTimedStageProgress([
+    { upToPercent: 40, label: "Crawling website…" },
+    { upToPercent: 78, label: "Extracting colors & fonts…" },
+    { upToPercent: 95, label: "Indexing Brand DNA…" },
+  ]);
+
   const handleRescanSite = (urlToCrawl?: string) => {
-    const targetUrl = urlToCrawl ?? ws.brand.websiteUrl;
-    startTransition(async () => {
-      const updated = await recrawlBrandSiteAction({ websiteUrl: targetUrl });
-      setWs(updated);
-      router.refresh();
-      showToast(
-        `Crawling ${updated.brand.websiteUrl} via Cloudflare Browser Run / Firecrawl…`
-      );
+    const targetUrl = (urlToCrawl ?? siteUrlDraft ?? ws.brand.websiteUrl).trim();
+    if (!targetUrl) {
+      showToast("Enter a website URL first (e.g., https://yourcompany.com)");
+      return;
+    }
+    void scanProgress.runWithProgress(async () => {
+      try {
+        const updated = await recrawlBrandSiteAction({ websiteUrl: targetUrl });
+        syncFromWorkspace(updated);
+        router.refresh();
+        showToast(`Scanning ${updated.brand.websiteUrl}…`);
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : "Could not scan website right now — try again."
+        );
+      }
     });
   };
 
@@ -175,6 +384,7 @@ export function CompanyBrandStudio({
         firstCommentCtas,
       });
       setWs(updated);
+      router.refresh();
       showToast("Saved Brand DNA positioning & re-indexed embeddings");
     });
   };
@@ -192,6 +402,28 @@ export function CompanyBrandStudio({
     });
   };
 
+  useEffect(() => {
+    const fontsToLoad = [displayFontDraft.trim(), bodyFontDraft.trim()].filter(
+      (f) => f && !/^(?:sans-serif|serif|system-ui|inter|instrument serif)$/i.test(f)
+    );
+    if (fontsToLoad.length === 0) return;
+    const links: HTMLLinkElement[] = [];
+    for (const fam of fontsToLoad) {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(
+        fam
+      ).replace(/%20/g, "+")}&display=swap`;
+      document.head.appendChild(link);
+      links.push(link);
+    }
+    return () => {
+      for (const link of links) {
+        link.remove();
+      }
+    };
+  }, [displayFontDraft, bodyFontDraft]);
+
   const handleApplyHex = (hex: string) => {
     const normalized = hex.startsWith("#") ? hex : `#${hex}`;
     if (!/^#[0-9A-Fa-f]{6}$/.test(normalized)) {
@@ -205,6 +437,43 @@ export function CompanyBrandStudio({
       });
       setWs(updated);
       showToast(`Locked primary brand color to ${normalized.toUpperCase()}`);
+    });
+  };
+
+  const handleSaveVisualKit = () => {
+    const normHex = (val: string, label: string): string | null => {
+      const withHash = val.trim().startsWith("#") ? val.trim() : `#${val.trim()}`;
+      if (!/^#[0-9A-Fa-f]{6}$/.test(withHash)) {
+        showToast(`Enter a valid 6-digit hex for ${label}`);
+        return null;
+      }
+      return withHash.toUpperCase();
+    };
+    const primary = normHex(customHexInput, "Primary Color");
+    const secondary = normHex(secondaryHexDraft, "Secondary Accent");
+    const paper = normHex(paperHexDraft, "Background / Paper");
+    const ink = normHex(inkHexDraft, "Text / Ink");
+    if (!primary || !secondary || !paper || !ink) return;
+    if (!displayFontDraft.trim() || !bodyFontDraft.trim()) {
+      showToast("Enter both Display Font and Body Font names");
+      return;
+    }
+    setCustomHexInput(primary);
+    setSecondaryHexDraft(secondary);
+    setPaperHexDraft(paper);
+    setInkHexDraft(ink);
+    startTransition(async () => {
+      const updated = await updateBrandVisualKitAction({
+        primaryHex: primary,
+        secondaryHex: secondary,
+        paperHex: paper,
+        inkHex: ink,
+        displayFont: displayFontDraft.trim(),
+        bodyFont: bodyFontDraft.trim(),
+      });
+      setWs(updated);
+      router.refresh();
+      showToast("Saved exact brand colors & fonts for all visuals");
     });
   };
 
@@ -283,7 +552,18 @@ export function CompanyBrandStudio({
     .replace(/^www\./i, "")
     .replace(/\/.*$/, "");
 
-  const brandInitial = ws.brand.brandName.charAt(0).toUpperCase() || "B";
+  const brandInitial =
+    (ws.brand.brandName || cleanDomain || "B").charAt(0).toUpperCase();
+
+  const dnaFieldsPopulated = [
+    Boolean(ws.brand.websiteUrl),
+    Boolean(ws.brand.categoryOneLiner),
+    Boolean(ws.brand.whyNow),
+    Boolean(ws.brand.elevatorPitch),
+    ws.brand.crawledPages.length > 0,
+    Object.keys(ws.brand.brandDocs).length > 0,
+  ].filter(Boolean).length;
+  const dnaCompletenessPct = Math.round((dnaFieldsPopulated / 6) * 100);
 
   return (
     <section className="flex flex-col h-full overflow-hidden relative">
@@ -294,22 +574,50 @@ export function CompanyBrandStudio({
           </h1>
           <span className="text-xs text-muted truncate">
             {ws.brand.companyBrandEnabled
-              ? `${cleanDomain} · ${ws.brand.crawledPages.length + 6} pages indexed · 7 chapters`
+              ? cleanDomain
+                ? `${cleanDomain} · ${ws.brand.crawledPages.length} pages indexed · 7 chapters`
+                : "No website scanned yet · 7 chapters"
               : "Personal-Only mode active · Company Brand optional"}
           </span>
         </div>
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           {ws.brand.companyBrandEnabled && (
-            <button
-              type="button"
-              disabled={isPending}
-              onClick={() => handleRescanSite()}
-              className="px-3 py-1.5 bg-paper border border-rule hover:border-ink text-xs font-medium rounded-lg text-ink transition-colors disabled:opacity-60"
-            >
-              {ws.brand.crawlStatus === "crawling"
-                ? "Scanning…"
-                : "Re-scan website"}
-            </button>
+            <>
+              <input
+                type="url"
+                value={siteUrlDraft}
+                onChange={(e) => setSiteUrlDraft(e.target.value)}
+                placeholder="https://yourcompany.com"
+                className="clean-input rounded-lg px-2.5 py-1 text-xs text-ink w-44 hidden sm:block"
+              />
+              <button
+                type="button"
+                disabled={
+                  isPending ||
+                  scanProgress.isRunning ||
+                  ws.brand.crawlStatus === "crawling"
+                }
+                onClick={() => handleRescanSite()}
+                className="px-3 py-1.5 bg-paper border border-rule hover:border-ink text-xs font-medium rounded-lg text-ink transition-colors disabled:opacity-75 inline-flex items-center gap-1.5"
+              >
+                {scanProgress.isRunning ? (
+                  <>
+                    <CircularProgressSpinner
+                      percent={scanProgress.progress.percent}
+                      size="xs"
+                      tone="dark"
+                    />
+                    <span>Scanning…</span>
+                  </>
+                ) : ws.brand.crawlStatus === "crawling" ? (
+                  "Scanning…"
+                ) : cleanDomain ? (
+                  "Re-scan website"
+                ) : (
+                  "Scan website"
+                )}
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -347,10 +655,10 @@ export function CompanyBrandStudio({
                 </div>
                 <div className="min-w-0">
                   <div className="text-[13px] font-semibold text-ink truncate">
-                    {ws.brand.brandName}
+                    {ws.brand.brandName || cleanDomain || "Company Brand"}
                   </div>
                   <div className="font-mono text-[10px] text-emerald-700 truncate">
-                    DNA Completeness: 94%
+                    DNA Completeness: {dnaCompletenessPct}%
                   </div>
                 </div>
               </div>
@@ -383,7 +691,13 @@ export function CompanyBrandStudio({
               <div className="flex justify-between">
                 <span>Crawled pages</span>
                 <span className="font-mono text-ink">
-                  {ws.brand.crawledPages.length + 6}
+                  {ws.brand.crawledPages.length}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Brand images</span>
+                <span className="font-mono text-ink">
+                  {mediaAssets.length}
                 </span>
               </div>
               <div className="flex justify-between">
@@ -395,7 +709,13 @@ export function CompanyBrandStudio({
               <div className="flex justify-between">
                 <span>Last sync</span>
                 <span className="font-mono text-ink">
-                  {ws.brand.crawlStatus === "crawling" ? "Syncing…" : "2h ago"}
+                  {ws.brand.crawlStatus === "crawling"
+                    ? "Scanning…"
+                    : ws.brand.crawlStatus === "failed"
+                      ? "Failed"
+                      : ws.brand.lastSyncedAtIso
+                        ? "Synced ✓"
+                        : "Not scanned"}
                 </span>
               </div>
             </div>
@@ -425,8 +745,22 @@ export function CompanyBrandStudio({
                       </p>
                     </div>
                     <div className="flex items-center gap-3">
-                      <span className="text-[11px] font-medium text-emerald-700">
-                        Auto-synced from {cleanDomain}
+                      <span
+                        className={`text-[11px] font-medium ${
+                          ws.brand.crawlStatus === "failed"
+                            ? "text-amber-700"
+                            : "text-emerald-700"
+                        }`}
+                      >
+                        {ws.brand.crawlStatus === "crawling"
+                          ? `Scanning ${cleanDomain || "website"}…`
+                          : ws.brand.crawlStatus === "failed"
+                            ? "Scan failed — retry or edit inline"
+                            : ws.brand.lastSyncedAtIso && cleanDomain
+                              ? `Synced from ${cleanDomain}`
+                              : cleanDomain
+                                ? `Target: ${cleanDomain}`
+                                : "Enter website URL to scan"}
                       </span>
                       <button
                         type="button"
@@ -450,7 +784,8 @@ export function CompanyBrandStudio({
                         value={categoryOneLiner}
                         onChange={(e) => setCategoryOneLiner(e.target.value)}
                         onBlur={handleSaveOverview}
-                        className="w-full text-[14px] text-ink font-medium leading-relaxed bg-transparent border-b border-transparent focus:border-ink focus:outline-none resize-none"
+                        placeholder="Summarize what your company builds and who it helps..."
+                        className="w-full text-[14px] text-ink font-medium leading-relaxed bg-transparent border-b border-rule/60 focus:border-ink focus:outline-none resize-none"
                       />
                     </div>
                     <div className="space-y-1.5">
@@ -462,7 +797,8 @@ export function CompanyBrandStudio({
                         value={whyNow}
                         onChange={(e) => setWhyNow(e.target.value)}
                         onBlur={handleSaveOverview}
-                        className="w-full text-[13.5px] text-ink-soft leading-relaxed bg-transparent border-b border-transparent focus:border-ink focus:outline-none resize-none"
+                        placeholder="What market shift makes your product urgent right now?"
+                        className="w-full text-[13.5px] text-ink-soft leading-relaxed bg-transparent border-b border-rule/60 focus:border-ink focus:outline-none resize-none"
                       />
                     </div>
                     <div className="space-y-1.5">
@@ -474,98 +810,22 @@ export function CompanyBrandStudio({
                         value={elevatorPitch}
                         onChange={(e) => setElevatorPitch(e.target.value)}
                         onBlur={handleSaveOverview}
-                        className="w-full text-[13.5px] text-ink-soft leading-relaxed bg-transparent border-b border-transparent focus:border-ink focus:outline-none resize-none"
+                        placeholder="Explain your product and key differentiator in 2–3 crisp sentences..."
+                        className="w-full text-[13.5px] text-ink-soft leading-relaxed bg-transparent border-b border-rule/60 focus:border-ink focus:outline-none resize-none"
                       />
                     </div>
                     <div className="space-y-1.5">
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                        Founding Origin Story
+                        Founding Origin Story / Proof Summary
                       </div>
                       <textarea
                         rows={4}
                         value={foundingOrigin}
                         onChange={(e) => setFoundingOrigin(e.target.value)}
                         onBlur={handleSaveOverview}
-                        className="w-full text-[13.5px] text-ink-soft leading-relaxed bg-transparent border-b border-transparent focus:border-ink focus:outline-none resize-none"
+                        placeholder="Why was this company started, or what key proof stands behind it?"
+                        className="w-full text-[13.5px] text-ink-soft leading-relaxed bg-transparent border-b border-rule/60 focus:border-ink focus:outline-none resize-none"
                       />
-                    </div>
-                  </div>
-
-                  {/* Strategic Narrative Table */}
-                  <div className="pt-6 border-t border-rule space-y-3">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                      Strategic Narrative (Old Game vs. Our Shift)
-                    </div>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs border-collapse">
-                        <thead>
-                          <tr className="border-b border-rule text-muted">
-                            <th className="py-2.5 pr-4 font-medium w-1/4">
-                              Dimension
-                            </th>
-                            <th className="py-2.5 px-4 font-medium w-3/8">
-                              Old Broken Way
-                            </th>
-                            <th className="py-2.5 pl-4 font-medium text-ink w-3/8">
-                              The {ws.brand.brandName} Shift
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-rule/70 text-[13px]">
-                          <tr>
-                            <td className="py-3 pr-4 font-medium text-ink">
-                              Ideation &amp; Capture
-                            </td>
-                            <td className="py-3 px-4 text-muted">
-                              Staring at blank prompt boxes or recycling viral
-                              templates
-                            </td>
-                            <td className="py-3 pl-4 text-ink">
-                              Unlimited $0 voice interviews + 2-min no-login
-                              exec phone links
-                            </td>
-                          </tr>
-                          <tr>
-                            <td className="py-3 pr-4 font-medium text-ink">
-                              Voice Quality
-                            </td>
-                            <td className="py-3 px-4 text-muted">
-                              Robotic ChatGPT essays packed with em dashes,
-                              emojis &amp; &ldquo;Delve&rdquo;
-                            </td>
-                            <td className="py-3 pl-4 text-ink">
-                              Dual-DNA separation + compiled style specs + 12
-                              deterministic anti-slop rules
-                            </td>
-                          </tr>
-                          <tr>
-                            <td className="py-3 pr-4 font-medium text-ink">
-                              LinkedIn Visuals
-                            </td>
-                            <td className="py-3 px-4 text-muted">
-                              Raw AI image-gen with misspelled text and
-                              off-brand colors
-                            </td>
-                            <td className="py-3 pl-4 text-ink">
-                              Autonomous 4:5 clean plates + deterministic
-                              HTML-to-PDF vector carousels
-                            </td>
-                          </tr>
-                          <tr>
-                            <td className="py-3 pr-4 font-medium text-ink">
-                              Publishing Safety
-                            </td>
-                            <td className="py-3 px-4 text-muted">
-                              Risky Chrome scraping extensions &amp; accidental
-                              auto-publishing
-                            </td>
-                            <td className="py-3 pl-4 text-ink">
-                              Official API via bundle.social + inert Planned vs.
-                              live Scheduled states + MCP confirm gate
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
                     </div>
                   </div>
 
@@ -602,26 +862,105 @@ export function CompanyBrandStudio({
                       </form>
                     </div>
                     <div className="divide-y divide-rule/70 border-y border-rule text-xs">
-                      {ws.brand.crawledPages.map((page) => (
-                        <div
-                          key={page.path}
-                          className="py-2.5 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
-                        >
-                          <span className="sm:col-span-3 font-mono text-ink font-medium">
-                            {page.path}
-                          </span>
-                          <span className="sm:col-span-5 text-ink-soft">
-                            {page.scope}
-                          </span>
-                          <span className="sm:col-span-2 font-mono text-muted">
-                            {page.tokens} tok
-                          </span>
-                          <span className="sm:col-span-2 font-mono text-emerald-700 sm:text-right">
-                            {page.status}
-                          </span>
+                      {ws.brand.crawledPages.length === 0 ? (
+                        <div className="py-6 text-center text-muted">
+                          No pages indexed yet. Click{" "}
+                          <strong>{cleanDomain ? "Re-scan website" : "Scan website"}</strong>{" "}
+                          above or crawl a specific URL on the right.
                         </div>
-                      ))}
+                      ) : (
+                        ws.brand.crawledPages.map((page) => (
+                          <div
+                            key={page.path}
+                            className="py-2.5 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center"
+                          >
+                            <span className="sm:col-span-3 font-mono text-ink font-medium">
+                              {page.path}
+                            </span>
+                            <span className="sm:col-span-5 text-ink-soft">
+                              {page.scope}
+                            </span>
+                            <span className="sm:col-span-2 font-mono text-muted">
+                              {page.tokens} tok
+                            </span>
+                            <span className="sm:col-span-2 font-mono text-emerald-700 sm:text-right">
+                              {page.status}
+                            </span>
+                          </div>
+                        ))
+                      )}
                     </div>
+                  </div>
+
+                  {/* Compact Brand Media Preview Strip on Overview */}
+                  <div className="bg-white border border-rule rounded-xl p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                          Website &amp; Uploaded Brand Images
+                        </div>
+                        <p className="text-xs text-muted mt-0.5">
+                          {mediaAssets.length > 0
+                            ? `${websiteAssetsCount} fetched from site · ${uploadAssetsCount} uploaded — selectable directly inside Posts.`
+                            : "Fetch photos from your site or upload custom brand visuals to reuse in LinkedIn posts."}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={fetchingSiteMedia || isPending}
+                          onClick={handleRefreshSiteMedia}
+                          className="cursor-pointer active:scale-[0.98] px-3 py-1.5 rounded-lg border border-rule bg-white hover:bg-surface text-xs font-medium text-ink transition-colors disabled:opacity-60"
+                        >
+                          {fetchingSiteMedia ? "Scanning pages…" : "↻ Fetch site images"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActivePage("visual");
+                            window.setTimeout(() => {
+                              document
+                                .getElementById("brand-assets")
+                                ?.scrollIntoView({ behavior: "smooth" });
+                            }, 80);
+                          }}
+                          className="cursor-pointer active:scale-[0.98] px-3 py-1.5 rounded-lg border border-rule bg-paper hover:bg-surface text-xs font-medium text-ink transition-colors"
+                        >
+                          Manage &amp; upload images →
+                        </button>
+                      </div>
+                    </div>
+                    {mediaAssets.length > 0 && (
+                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
+                        {mediaAssets.slice(0, 6).map((asset) => (
+                          <button
+                            key={asset.id}
+                            type="button"
+                            onClick={() => setPreviewMediaId(asset.id)}
+                            className="cursor-pointer active:scale-[0.98] relative aspect-[4/3] rounded-lg overflow-hidden border border-rule bg-surface group"
+                            title={asset.label}
+                          >
+                            {!brokenMediaIds[asset.id] ? (
+                              <img
+                                src={`/api/brand/assets/${encodeURIComponent(asset.id)}`}
+                                alt={asset.label}
+                                onError={() =>
+                                  setBrokenMediaIds((p) => ({
+                                    ...p,
+                                    [asset.id]: true,
+                                  }))
+                                }
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                              />
+                            ) : (
+                              <span className="text-[10px] font-mono text-muted px-1">
+                                Img
+                              </span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="pt-4 flex justify-end">
@@ -630,7 +969,7 @@ export function CompanyBrandStudio({
                       onClick={() => switchPage("visual")}
                       className="text-xs font-medium text-ink hover:text-cobalt"
                     >
-                      Next: 02 · Visual Identity &amp; Kit →
+                      Next: 02 · Visual Identity &amp; Assets →
                     </button>
                   </div>
                 </div>
@@ -772,109 +1111,153 @@ export function CompanyBrandStudio({
                   </div>
 
                   {/* Complete Color Token System */}
-                  <div className="pt-6 border-t border-rule space-y-3">
+                  <div className="pt-6 border-t border-rule space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                        Brand Color Tokens (Click Primary Swatches to Test Live)
+                        Brand Color Tokens (Locked on Mention {ws.brand.brandName || "Brand"} Posts)
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] text-muted">
-                          Primary Accent:
-                        </span>
-                        {PRIMARY_SWATCHES.map((sw) => {
-                          const selected =
-                            ws.brand.primaryHex.toUpperCase() === sw.hex;
-                          return (
-                            <button
-                              key={sw.hex}
-                              type="button"
-                              onClick={() => handleApplyHex(sw.hex)}
-                              title={sw.label}
-                              className={`w-5 h-5 rounded-full transition-all ${
-                                selected
-                                  ? "ring-2 ring-offset-1 ring-ink"
-                                  : "opacity-85 hover:opacity-100"
-                              }`}
-                              style={{ backgroundColor: sw.hex }}
-                            />
-                          );
-                        })}
-                        <input
-                          type="text"
-                          value={customHexInput}
-                          onChange={(e) => setCustomHexInput(e.target.value)}
-                          onBlur={() => handleApplyHex(customHexInput)}
-                          maxLength={7}
-                          className="clean-input rounded px-2 py-0.5 font-mono text-[11px] w-20 text-ink"
-                        />
-                      </div>
+                      <button
+                        type="button"
+                        disabled={isPending}
+                        onClick={handleSaveVisualKit}
+                        className="px-3.5 py-1.5 rounded-lg bg-ink text-paper text-xs font-medium hover:bg-ink/90 disabled:opacity-60"
+                      >
+                        Save Visual Kit
+                      </button>
                     </div>
 
+                    {ws.brand.paletteHexes && ws.brand.paletteHexes.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="text-muted">Detected on site:</span>
+                        {ws.brand.paletteHexes.map((hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            onClick={() => handleApplyHex(hex)}
+                            title={`Set ${hex} as Primary Brand color`}
+                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-rule bg-white hover:border-ink/40 font-mono text-[10.5px] text-ink"
+                          >
+                            <span
+                              className="w-3 h-3 rounded-full border border-black/15"
+                              style={{ backgroundColor: hex }}
+                            />
+                            {hex}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
                     <div className="divide-y divide-rule/70 border-y border-rule text-xs">
-                      <div className="py-2.5 flex items-center justify-between gap-4">
+                      <div className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <span
-                            className="w-5 h-5 rounded-md shrink-0"
-                            style={{ backgroundColor: ws.brand.primaryHex }}
+                          <input
+                            type="color"
+                            value={/^#[0-9A-Fa-f]{6}$/.test(customHexInput) ? customHexInput : ws.brand.primaryHex}
+                            onChange={(e) => setCustomHexInput(e.target.value.toUpperCase())}
+                            aria-label="Primary Brand Color"
+                            className="w-6 h-6 rounded border border-rule cursor-pointer bg-transparent"
                           />
-                          <span className="font-medium text-ink">
-                            Primary Brand
-                          </span>
+                          <div>
+                            <div className="font-medium text-ink">Primary Brand</div>
+                            <div className="text-[11px] text-muted">Main signature brand &amp; accent color</div>
+                          </div>
                         </div>
-                        <span className="font-mono text-muted">
-                          {ws.brand.primaryHex}
-                        </span>
-                        <span className="text-ink-soft text-right">
-                          Carousel cover backgrounds, primary visual accents
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={customHexInput}
+                            onChange={(e) => setCustomHexInput(e.target.value.toUpperCase())}
+                            maxLength={7}
+                            className="clean-input rounded px-2 py-1 font-mono text-[11px] w-24 text-ink"
+                          />
+                          {PRIMARY_SWATCHES.map((sw) => {
+                            const selected =
+                              customHexInput.toUpperCase() === sw.hex;
+                            return (
+                              <button
+                                key={sw.hex}
+                                type="button"
+                                onClick={() => handleApplyHex(sw.hex)}
+                                title={sw.label}
+                                className={`w-4 h-4 rounded-full transition-all ${
+                                  selected
+                                    ? "ring-2 ring-offset-1 ring-ink"
+                                    : "opacity-80 hover:opacity-100"
+                                }`}
+                                style={{ backgroundColor: sw.hex }}
+                              />
+                            );
+                          })}
+                        </div>
                       </div>
-                      <div className="py-2.5 flex items-center justify-between gap-4">
+
+                      <div className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <span className="w-5 h-5 rounded-md shrink-0 bg-ink" />
-                          <span className="font-medium text-ink">
-                            Primary Ink / Obsidian
-                          </span>
+                          <input
+                            type="color"
+                            value={/^#[0-9A-Fa-f]{6}$/.test(secondaryHexDraft) ? secondaryHexDraft : "#134E8E"}
+                            onChange={(e) => setSecondaryHexDraft(e.target.value.toUpperCase())}
+                            aria-label="Secondary Accent Color"
+                            className="w-6 h-6 rounded border border-rule cursor-pointer bg-transparent"
+                          />
+                          <div>
+                            <div className="font-medium text-ink">Secondary Accent</div>
+                            <div className="text-[11px] text-muted">Highlight rules, badges &amp; secondary tones</div>
+                          </div>
                         </div>
-                        <span className="font-mono text-muted">#121210</span>
-                        <span className="text-ink-soft text-right">
-                          Headlines, dark comparison cards, crisp buttons
-                        </span>
+                        <input
+                          type="text"
+                          value={secondaryHexDraft}
+                          onChange={(e) => setSecondaryHexDraft(e.target.value.toUpperCase())}
+                          maxLength={7}
+                          className="clean-input rounded px-2 py-1 font-mono text-[11px] w-24 text-ink"
+                        />
                       </div>
-                      <div className="py-2.5 flex items-center justify-between gap-4">
+
+                      <div className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <span className="w-5 h-5 rounded-md shrink-0 bg-paper border border-rule" />
-                          <span className="font-medium text-ink">
-                            Editorial Paper
-                          </span>
+                          <input
+                            type="color"
+                            value={/^#[0-9A-Fa-f]{6}$/.test(paperHexDraft) ? paperHexDraft : "#F7F6F2"}
+                            onChange={(e) => setPaperHexDraft(e.target.value.toUpperCase())}
+                            aria-label="Background Paper Color"
+                            className="w-6 h-6 rounded border border-rule cursor-pointer bg-transparent"
+                          />
+                          <div>
+                            <div className="font-medium text-ink">Background / Paper</div>
+                            <div className="text-[11px] text-muted">Site surface tone extracted from canvas</div>
+                          </div>
                         </div>
-                        <span className="font-mono text-muted">#F7F6F2</span>
-                        <span className="text-ink-soft text-right">
-                          Light quote cards, breathing negative space
-                        </span>
+                        <input
+                          type="text"
+                          value={paperHexDraft}
+                          onChange={(e) => setPaperHexDraft(e.target.value.toUpperCase())}
+                          maxLength={7}
+                          className="clean-input rounded px-2 py-1 font-mono text-[11px] w-24 text-ink"
+                        />
                       </div>
-                      <div className="py-2.5 flex items-center justify-between gap-4">
+
+                      <div className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <span className="w-5 h-5 rounded-md shrink-0 bg-surface border border-rule" />
-                          <span className="font-medium text-ink">
-                            Secondary Surface
-                          </span>
+                          <input
+                            type="color"
+                            value={/^#[0-9A-Fa-f]{6}$/.test(inkHexDraft) ? inkHexDraft : "#121210"}
+                            onChange={(e) => setInkHexDraft(e.target.value.toUpperCase())}
+                            aria-label="Text Ink Color"
+                            className="w-6 h-6 rounded border border-rule cursor-pointer bg-transparent"
+                          />
+                          <div>
+                            <div className="font-medium text-ink">Text / Ink</div>
+                            <div className="text-[11px] text-muted">Primary headline &amp; typography contrast ink</div>
+                          </div>
                         </div>
-                        <span className="font-mono text-muted">#EAE8E1</span>
-                        <span className="text-ink-soft text-right">
-                          Diagram comparison boxes, subtle framing
-                        </span>
-                      </div>
-                      <div className="py-2.5 flex items-center justify-between gap-4">
-                        <div className="flex items-center gap-3">
-                          <span className="w-5 h-5 rounded-md shrink-0 bg-emerald-700" />
-                          <span className="font-medium text-ink">
-                            Proof Positive
-                          </span>
-                        </div>
-                        <span className="font-mono text-muted">#047857</span>
-                        <span className="text-ink-soft text-right">
-                          Outlier breakout badges, verified wins, New Way
-                        </span>
+                        <input
+                          type="text"
+                          value={inkHexDraft}
+                          onChange={(e) => setInkHexDraft(e.target.value.toUpperCase())}
+                          maxLength={7}
+                          className="clean-input rounded px-2 py-1 font-mono text-[11px] w-24 text-ink"
+                        />
                       </div>
                     </div>
                   </div>
@@ -883,24 +1266,47 @@ export function CompanyBrandStudio({
                   <div className="pt-6 border-t border-rule grid grid-cols-1 md:grid-cols-2 gap-8">
                     <div className="space-y-3">
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                        Typography System
+                        Typography System (Editable)
                       </div>
                       <div className="space-y-3">
                         <div className="pb-3 border-b border-rule/70">
-                          <div className="text-[11px] font-mono text-muted">
-                            DISPLAY SERIF · INSTRUMENT SERIF
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-mono text-muted uppercase">
+                              Display Font
+                            </span>
+                            <input
+                              type="text"
+                              value={displayFontDraft}
+                              onChange={(e) => setDisplayFontDraft(e.target.value)}
+                              className="clean-input rounded px-2 py-1 text-xs font-medium text-ink w-48"
+                              placeholder="e.g., Instrument Serif"
+                            />
                           </div>
-                          <div className="serif-display text-2xl text-ink mt-1">
-                            Two honest stories beat 30 templates.
+                          <div
+                            className="text-2xl text-ink mt-1.5"
+                            style={{ fontFamily: `'${displayFontDraft}', 'Instrument Serif', Georgia, serif` }}
+                          >
+                            {ws.brand.brandName || cleanDomain || "Editorial Display"}
                           </div>
                         </div>
                         <div className="pb-3 border-b border-rule/70">
-                          <div className="text-[11px] font-mono text-muted">
-                            BODY &amp; UI · INTER
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-mono text-muted uppercase">
+                              Body Font
+                            </span>
+                            <input
+                              type="text"
+                              value={bodyFontDraft}
+                              onChange={(e) => setBodyFontDraft(e.target.value)}
+                              className="clean-input rounded px-2 py-1 text-xs font-medium text-ink w-48"
+                              placeholder="e.g., Inter"
+                            />
                           </div>
-                          <div className="text-[13.5px] text-ink mt-1">
-                            Crisp, neutral sans-serif for slide explanations and
-                            comparison tables.
+                          <div
+                            className="text-[13.5px] text-ink mt-1.5"
+                            style={{ fontFamily: `'${bodyFontDraft}', 'Inter', sans-serif` }}
+                          >
+                            Clean typography for supporting lines, captions, and carousel body slides.
                           </div>
                         </div>
                         <div>
@@ -948,6 +1354,259 @@ export function CompanyBrandStudio({
                     </div>
                   </div>
 
+                  {/* Unified Website & Uploaded Brand Media Library (Full Width) */}
+                  <div
+                    id="brand-assets"
+                    className="pt-6 border-t border-rule space-y-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                          Website &amp; Uploaded Brand Images ({mediaAssets.length})
+                        </div>
+                        <p className="text-xs text-muted mt-0.5">
+                          {websiteAssetsCount} fetched across your site pages · {uploadAssetsCount} uploaded. Enable photos you want available inside the Posts visual picker.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          ref={mediaUploadInputRef}
+                          type="file"
+                          multiple
+                          accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                          onChange={(e) => {
+                            if (e.target.files) {
+                              void uploadBrandMediaFiles(e.target.files);
+                            }
+                            e.target.value = "";
+                          }}
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          disabled={fetchingSiteMedia || isPending}
+                          onClick={handleRefreshSiteMedia}
+                          className="cursor-pointer active:scale-[0.98] px-3 py-1.5 rounded-lg border border-rule bg-white hover:bg-surface text-xs font-medium text-ink transition-colors disabled:opacity-60"
+                        >
+                          {fetchingSiteMedia ? "Scanning pages…" : "↻ Re-fetch from site"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={uploadingMedia}
+                          onClick={() => mediaUploadInputRef.current?.click()}
+                          className="cursor-pointer active:scale-[0.98] px-3.5 py-1.5 rounded-lg bg-ink hover:bg-cobalt text-paper text-xs font-medium transition-colors disabled:opacity-60"
+                        >
+                          {uploadingMedia ? "Uploading…" : "+ Upload images"}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Filter Tabs + Drag & Drop Uploader */}
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-surface border border-rule">
+                        {(
+                          [
+                            { id: "all", label: `All (${mediaAssets.length})` },
+                            { id: "website", label: `Website (${websiteAssetsCount})` },
+                            { id: "upload", label: `Uploaded (${uploadAssetsCount})` },
+                          ] as const
+                        ).map((tab) => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setMediaFilter(tab.id)}
+                            className={`cursor-pointer px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                              mediaFilter === tab.id
+                                ? "bg-white text-ink shadow-sm"
+                                : "text-muted hover:text-ink"
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDragOverMedia(true);
+                      }}
+                      onDragLeave={() => setDragOverMedia(false)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDragOverMedia(false);
+                        if (e.dataTransfer.files?.length) {
+                          void uploadBrandMediaFiles(e.dataTransfer.files);
+                        }
+                      }}
+                      onClick={() => mediaUploadInputRef.current?.click()}
+                      className={`cursor-pointer rounded-xl border border-dashed px-4 py-4 text-center transition-colors ${
+                        dragOverMedia
+                          ? "border-cobalt bg-cobalt/5"
+                          : "border-rule bg-white/60 hover:bg-white"
+                      }`}
+                    >
+                      <div className="text-xs font-medium text-ink">
+                        Drop PNG, JPEG, or WebP images here (or click to browse)
+                      </div>
+                      <div className="text-[11px] text-muted mt-0.5">
+                        Product shots, team photos, UI screenshots, event photos · up to 5MB each
+                      </div>
+                    </div>
+
+                    {filteredMediaAssets.length === 0 ? (
+                      <div className="py-8 px-4 rounded-xl border border-rule bg-white text-center text-xs text-muted">
+                        {mediaAssets.length === 0
+                          ? "No brand images yet. Click “Re-fetch from site” or drop photos above to build your library."
+                          : "No images match this filter."}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                        {filteredMediaAssets.map((asset) => {
+                          const draftLabel =
+                            mediaLabelDrafts[asset.id] ?? asset.label;
+                          const sourcePathBadge = (() => {
+                            if (asset.source === "upload") return "Upload";
+                            if (!asset.sourcePageUrl) return "Site";
+                            try {
+                              const p = new URL(asset.sourcePageUrl).pathname;
+                              return p && p !== "/" ? `Site · ${p}` : "Site";
+                            } catch {
+                              return "Site";
+                            }
+                          })();
+                          return (
+                            <div
+                              key={asset.id}
+                              className={`rounded-xl border border-rule bg-white overflow-hidden flex flex-col transition-opacity ${
+                                asset.enabled ? "" : "opacity-60"
+                              }`}
+                            >
+                              <div className="relative aspect-[4/3] bg-surface overflow-hidden group">
+                                {!brokenMediaIds[asset.id] ? (
+                                  <img
+                                    src={`/api/brand/assets/${encodeURIComponent(asset.id)}`}
+                                    alt={asset.label}
+                                    onError={() =>
+                                      setBrokenMediaIds((prev) => ({
+                                        ...prev,
+                                        [asset.id]: true,
+                                      }))
+                                    }
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <div className="w-full h-full flex items-center justify-center text-[11px] text-muted px-2 text-center">
+                                    Preview unavailable
+                                  </div>
+                                )}
+                                <span
+                                  title={asset.sourcePageUrl ?? undefined}
+                                  className={`absolute top-2 left-2 max-w-[160px] truncate px-1.5 py-0.5 rounded text-[10px] font-mono font-medium ${
+                                    asset.source === "upload"
+                                      ? "bg-ink text-paper"
+                                      : "bg-white/95 text-ink border border-rule"
+                                  }`}
+                                >
+                                  {sourcePathBadge}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewMediaId(asset.id)}
+                                  className="cursor-pointer active:scale-[0.97] absolute top-2 right-2 px-2 py-0.5 rounded bg-ink/80 hover:bg-ink text-paper text-[10px] font-medium opacity-0 group-hover:opacity-100 transition-opacity"
+                                >
+                                  Inspect
+                                </button>
+                              </div>
+
+                              <div className="p-3 space-y-2.5 flex-1 flex flex-col justify-between">
+                                <input
+                                  type="text"
+                                  value={draftLabel}
+                                  onChange={(e) =>
+                                    setMediaLabelDrafts((prev) => ({
+                                      ...prev,
+                                      [asset.id]: e.target.value,
+                                    }))
+                                  }
+                                  onBlur={() => {
+                                    const trimmed = draftLabel.trim();
+                                    if (trimmed && trimmed !== asset.label) {
+                                      startTransition(async () => {
+                                        const updated =
+                                          await updateBrandMediaAssetLabelAction({
+                                            assetId: asset.id,
+                                            label: trimmed,
+                                          });
+                                        setWs(updated);
+                                        showToast("Updated image label");
+                                      });
+                                    }
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.currentTarget.blur();
+                                    }
+                                  }}
+                                  aria-label="Brand image label"
+                                  className="w-full text-[12px] font-medium text-ink bg-transparent border-b border-transparent focus:border-rule focus:outline-none pb-0.5 truncate"
+                                />
+
+                                <div className="flex items-center justify-between gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    disabled={isPending}
+                                    onClick={() => {
+                                      startTransition(async () => {
+                                        const updated =
+                                          await toggleBrandMediaAssetAction({
+                                            assetId: asset.id,
+                                            enabled: !asset.enabled,
+                                          });
+                                        setWs(updated);
+                                        showToast(
+                                          !asset.enabled
+                                            ? "Enabled image for Posts"
+                                            : "Hidden image from Auto pick"
+                                        );
+                                      });
+                                    }}
+                                    className={`cursor-pointer active:scale-[0.98] whitespace-nowrap shrink-0 px-2.5 py-1 rounded text-[11px] font-medium border transition-colors ${
+                                      asset.enabled
+                                        ? "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100"
+                                        : "bg-surface border-rule text-muted hover:text-ink"
+                                    }`}
+                                  >
+                                    {asset.enabled ? "✓ Use in posts" : "Hidden"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isPending}
+                                    onClick={() => {
+                                      startTransition(async () => {
+                                        const updated =
+                                          await removeBrandMediaAssetAction({
+                                            assetId: asset.id,
+                                          });
+                                        setWs(updated);
+                                        router.refresh();
+                                        showToast("Removed brand image");
+                                      });
+                                    }}
+                                    className="cursor-pointer active:scale-[0.98] whitespace-nowrap shrink-0 px-2 py-1 rounded text-[11px] font-medium text-red-700 hover:bg-red-50 transition-colors"
+                                  >
+                                    Remove
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
                   <div className="pt-4 flex justify-between">
                     <button
                       type="button"
@@ -970,153 +1629,50 @@ export function CompanyBrandStudio({
               {/* PAGE 03: PRODUCTS, OFFERS & PRICING */}
               {activePage === "offers" && (
                 <div className="space-y-8">
-                  <div className="pb-5 border-b border-rule">
-                    <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
-                      Page 03 / 07
+                  <div className="pb-5 border-b border-rule flex flex-wrap items-end justify-between gap-4">
+                    <div>
+                      <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
+                        Page 03 / 07
+                      </div>
+                      <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                        Products, Offers &amp; Pricing Truth
+                      </h2>
+                      <p className="text-xs text-muted mt-1">
+                        Ground truth for commercial claims when &ldquo;Mention{" "}
+                        {ws.brand.brandName || cleanDomain || "Brand"}&rdquo; is enabled — prevents
+                        hallucinated features or wrong prices.
+                      </p>
                     </div>
-                    <h2 className="serif-display text-3xl font-medium text-ink mt-1">
-                      Products, Offers &amp; Pricing Truth
-                    </h2>
-                    <p className="text-xs text-muted mt-1">
-                      Ground truth for commercial claims when &ldquo;Mention{" "}
-                      {ws.brand.brandName}&rdquo; is enabled — prevents
-                      hallucinated features or wrong prices.
-                    </p>
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => {
+                        startTransition(async () => {
+                          const updated = await saveBrandKnowledgeDocAction({
+                            docKey: "brand/offers.md",
+                            content: offersDocDraft,
+                          });
+                          syncFromWorkspace(updated);
+                          showToast("Saved Offers & Pricing doc");
+                        });
+                      }}
+                      className="px-3 py-1 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors"
+                    >
+                      Save offers
+                    </button>
                   </div>
 
-                  <div className="space-y-3">
+                  <div className="space-y-2">
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                      Pricing Tiers
+                      Products, Services &amp; Pricing Notes (brand/offers.md)
                     </div>
-                    <table className="w-full text-left text-xs border-collapse">
-                      <thead>
-                        <tr className="border-b border-rule text-muted">
-                          <th className="py-2 pr-4 font-medium">Plan</th>
-                          <th className="py-2 px-4 font-medium">Price</th>
-                          <th className="py-2 px-4 font-medium">
-                            Included Allowances
-                          </th>
-                          <th className="py-2 pl-4 font-medium">
-                            Primary Wedge
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-rule/70 text-[13px]">
-                        <tr>
-                          <td className="py-3 pr-4 font-semibold text-ink">
-                            Free Starter
-                          </td>
-                          <td className="py-3 px-4 font-mono">$0 / mo</td>
-                          <td className="py-3 px-4 text-ink-soft">
-                            Unlimited live voice interviews, Free Remote MCP
-                            server, 5 visuals/mo
-                          </td>
-                          <td className="py-3 pl-4 text-ink-soft">
-                            Zero-friction habit &amp; Claude/ChatGPT
-                            distribution
-                          </td>
-                        </tr>
-                        <tr>
-                          <td className="py-3 pr-4 font-semibold text-ink">
-                            Pro Solo
-                          </td>
-                          <td className="py-3 px-4 font-mono">$39 / mo</td>
-                          <td className="py-3 px-4 text-ink-soft">
-                            Unlimited LinkedIn posts, 20 brand visuals/mo, 30
-                            followed creators, Style Cloner
-                          </td>
-                          <td className="py-3 pl-4 text-ink-soft">
-                            Founders &amp; solo consultants shipping 3–5×/week
-                          </td>
-                        </tr>
-                        <tr>
-                          <td className="py-3 pr-4 font-semibold text-ink">
-                            Team &amp; Agency
-                          </td>
-                          <td className="py-3 px-4 font-mono">$99 / mo</td>
-                          <td className="py-3 px-4 text-ink-soft">
-                            5 workspaces, 1-to-N Team Posts, No-Login Exec Voice
-                            &amp; Review Links
-                          </td>
-                          <td className="py-3 pl-4 text-ink-soft">
-                            Agencies &amp; B2B marketing teams scaling execs
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-
-                  <div className="pt-6 border-t border-rule space-y-3">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                      Core Feature → Mechanism → Buyer Outcome
-                    </div>
-                    <div className="divide-y divide-rule/70 border-y border-rule text-[13px]">
-                      <div className="py-3 grid grid-cols-1 md:grid-cols-12 gap-3">
-                        <div className="md:col-span-3 font-semibold text-ink">
-                          10-Min Voice Interviews
-                        </div>
-                        <div className="md:col-span-4 text-ink-soft">
-                          Live browser AI interviewer asks 3–5 probing
-                          follow-ups (0 credits)
-                        </div>
-                        <div className="md:col-span-5 text-ink">
-                          Turns 1 raw call into 6 grounded posts packed with
-                          real anecdotes
-                        </div>
-                      </div>
-                      <div className="py-3 grid grid-cols-1 md:grid-cols-12 gap-3">
-                        <div className="md:col-span-3 font-semibold text-ink">
-                          2-Min No-Login Exec Links
-                        </div>
-                        <div className="md:col-span-4 text-ink-soft">
-                          Signed mobile audio link → R2 → Deepgram Nova-3
-                          filler-free transcript
-                        </div>
-                        <div className="md:col-span-5 text-ink">
-                          Busy executives record on phone in 120s without ever
-                          creating a password
-                        </div>
-                      </div>
-                      <div className="py-3 grid grid-cols-1 md:grid-cols-12 gap-3">
-                        <div className="md:col-span-3 font-semibold text-ink">
-                          Dual-DNA Brand Blend
-                        </div>
-                        <div className="md:col-span-4 text-ink-soft">
-                          Separates My Brain (Founder voice) from Company Brand
-                          DNA (offers/proof)
-                        </div>
-                        <div className="md:col-span-5 text-ink">
-                          Founders promote products in their real tone without
-                          sounding like an ad
-                        </div>
-                      </div>
-                      <div className="py-3 grid grid-cols-1 md:grid-cols-12 gap-3">
-                        <div className="md:col-span-3 font-semibold text-ink">
-                          HTML-to-PDF Carousels
-                        </div>
-                        <div className="md:col-span-4 text-ink-soft">
-                          Deterministic CSS renderer locked to confirmed hex
-                          palette + R2 brand logo
-                        </div>
-                        <div className="md:col-span-5 text-ink">
-                          Typo-free, swipeable LinkedIn PDF carousels ready in
-                          seconds
-                        </div>
-                      </div>
-                      <div className="py-3 grid grid-cols-1 md:grid-cols-12 gap-3">
-                        <div className="md:col-span-3 font-semibold text-ink">
-                          LinkedIn Outlier Finder
-                        </div>
-                        <div className="md:col-span-4 text-ink-soft">
-                          Daily creator sync scored by post engagement ÷ creator
-                          baseline median
-                        </div>
-                        <div className="md:col-span-5 text-ink">
-                          Spots repeatable 3×–5× breakout structures from niche
-                          practitioners
-                        </div>
-                      </div>
-                    </div>
+                    <textarea
+                      rows={8}
+                      value={offersDocDraft}
+                      onChange={(e) => setOffersDocDraft(e.target.value)}
+                      placeholder="Scan your website or write your core products, plans, and pricing here..."
+                      className="clean-input w-full rounded-xl p-4 font-mono text-xs leading-relaxed text-ink resize-y"
+                    />
                   </div>
 
                   {/* Approved CTAs */}
@@ -1134,7 +1690,8 @@ export function CompanyBrandStudio({
                           value={softCtas}
                           onChange={(e) => setSoftCtas(e.target.value)}
                           onBlur={handleSaveOverview}
-                          className="w-full text-ink-soft leading-relaxed bg-transparent border-b border-transparent focus:border-ink focus:outline-none resize-none"
+                          placeholder="Add subtle conversational closing questions..."
+                          className="w-full text-ink-soft leading-relaxed bg-transparent border-b border-rule/60 focus:border-ink focus:outline-none resize-none"
                         />
                       </div>
                       <div className="space-y-1.5">
@@ -1146,7 +1703,12 @@ export function CompanyBrandStudio({
                           value={firstCommentCtas}
                           onChange={(e) => setFirstCommentCtas(e.target.value)}
                           onBlur={handleSaveOverview}
-                          className="w-full text-ink-soft leading-relaxed bg-transparent border-b border-transparent focus:border-ink focus:outline-none resize-none"
+                          placeholder={
+                            cleanDomain
+                              ? `e.g., Learn more: https://${cleanDomain}`
+                              : "Add your first-comment link CTA..."
+                          }
+                          className="w-full text-ink-soft leading-relaxed bg-transparent border-b border-rule/60 focus:border-ink focus:outline-none resize-none"
                         />
                       </div>
                     </div>
@@ -1174,187 +1736,48 @@ export function CompanyBrandStudio({
               {/* PAGE 04: ICP PERSONAS & ANTI-AUDIENCE */}
               {activePage === "icps" && (
                 <div className="space-y-8">
-                  <div className="pb-5 border-b border-rule">
-                    <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
-                      Page 04 / 07
+                  <div className="pb-5 border-b border-rule flex flex-wrap items-end justify-between gap-4">
+                    <div>
+                      <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
+                        Page 04 / 07
+                      </div>
+                      <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                        ICP Personas &amp; Anti-Audience
+                      </h2>
+                      <p className="text-xs text-muted mt-1">
+                        Exact buyers you write for and who your brand avoids attracting.
+                      </p>
                     </div>
-                    <h2 className="serif-display text-3xl font-medium text-ink mt-1">
-                      ICP Personas &amp; Anti-Audience
-                    </h2>
-                    <p className="text-xs text-muted mt-1">
-                      Exact language our buyers use on calls, plus explicit
-                      exclusions so generated copy never attracts the wrong
-                      crowd.
-                    </p>
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => {
+                        startTransition(async () => {
+                          const updated = await saveBrandKnowledgeDocAction({
+                            docKey: "brand/icps.md",
+                            content: icpsDocDraft,
+                          });
+                          syncFromWorkspace(updated);
+                          showToast("Saved ICP Personas doc");
+                        });
+                      }}
+                      className="px-3 py-1 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors"
+                    >
+                      Save ICPs
+                    </button>
                   </div>
 
-                  <div className="divide-y divide-rule space-y-6">
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <div className="text-[15px] font-semibold text-ink">
-                          Persona 1 · B2B SaaS Founder ($500K–$15M ARR)
-                        </div>
-                        <span className="text-[11px] font-mono text-cobalt">
-                          Primary Buyer · 55% of MRR
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-5 text-[13px]">
-                        <div>
-                          <div className="text-[11px] uppercase text-muted font-medium mb-1">
-                            Core Pain
-                          </div>
-                          <p className="text-ink-soft leading-relaxed">
-                            Knows LinkedIn drives inbound pipeline, has 10 sharp
-                            stories weekly on customer calls, but freezes in
-                            front of a blank doc and hates how ChatGPT makes
-                            them sound.
-                          </p>
-                        </div>
-                        <div>
-                          <div className="text-[11px] uppercase text-muted font-medium mb-1">
-                            Verbatim Quotes They Say
-                          </div>
-                          <p className="text-ink italic leading-relaxed">
-                            &ldquo;I have 14 AI drafts I&apos;m too embarrassed
-                            to post.&rdquo;
-                            <br />
-                            &ldquo;I just want to talk for 2 minutes after a
-                            demo.&rdquo;
-                          </p>
-                        </div>
-                        <div>
-                          <div className="text-[11px] uppercase text-muted font-medium mb-1">
-                            Buying Trigger
-                          </div>
-                          <p className="text-ink-soft leading-relaxed">
-                            Paid ads CAC spiked; sees a competitor founder
-                            booking warm inbound demos from LinkedIn posts.
-                          </p>
-                        </div>
-                      </div>
+                  <div className="space-y-2">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                      Target Buyers &amp; Exclusions (brand/icps.md)
                     </div>
-
-                    <div className="pt-6 space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <div className="text-[15px] font-semibold text-ink">
-                          Persona 2 · LinkedIn Ghostwriting Agency / Strategist
-                        </div>
-                        <span className="text-[11px] font-mono text-cobalt">
-                          Expansion · High LTV
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-5 text-[13px]">
-                        <div>
-                          <div className="text-[11px] uppercase text-muted font-medium mb-1">
-                            Core Pain
-                          </div>
-                          <p className="text-ink-soft leading-relaxed">
-                            Busy CEO clients ignore 40-page onboarding docs and
-                            miss weekly Zoom calls; maintaining 10 distinct
-                            client voices without sounding identical takes
-                            hours.
-                          </p>
-                        </div>
-                        <div>
-                          <div className="text-[11px] uppercase text-muted font-medium mb-1">
-                            Verbatim Quotes They Say
-                          </div>
-                          <p className="text-ink italic leading-relaxed">
-                            &ldquo;My clients won&apos;t log into another SaaS
-                            app.&rdquo;
-                            <br />
-                            &ldquo;Every review happens in messy Slack
-                            threads.&rdquo;
-                          </p>
-                        </div>
-                        <div>
-                          <div className="text-[11px] uppercase text-muted font-medium mb-1">
-                            Buying Trigger
-                          </div>
-                          <p className="text-ink-soft leading-relaxed">
-                            Signs client #5 and hits operational bottleneck
-                            sending drafts, approvals, and carousels.
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="pt-6 space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <div className="text-[15px] font-semibold text-ink">
-                          Persona 3 · Solo Consultant / Fractional Executive
-                        </div>
-                        <span className="text-[11px] font-mono text-muted">
-                          Self-Serve Pro
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-5 text-[13px]">
-                        <div>
-                          <div className="text-[11px] uppercase text-muted font-medium mb-1">
-                            Core Pain
-                          </div>
-                          <p className="text-ink-soft leading-relaxed">
-                            Feast-or-famine pipeline; hates cold DM spam and
-                            wants 2–3 authoritative breakdown posts a week to
-                            keep inbound retainers warm.
-                          </p>
-                        </div>
-                        <div>
-                          <div className="text-[11px] uppercase text-muted font-medium mb-1">
-                            Verbatim Quotes They Say
-                          </div>
-                          <p className="text-ink italic leading-relaxed">
-                            &ldquo;I don&apos;t want viral likes from interns —
-                            I want 2 VP DMs a month.&rdquo;
-                          </p>
-                        </div>
-                        <div>
-                          <div className="text-[11px] uppercase text-muted font-medium mb-1">
-                            Buying Trigger
-                          </div>
-                          <p className="text-ink-soft leading-relaxed">
-                            A major client retainer ends and they realize they
-                            haven&apos;t posted in 4 months.
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="pt-6 border-t border-rule space-y-2.5">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-red-800">
-                      ✕ Anti-Audience (Who We Explicitly Do NOT Write For)
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[13px] text-ink-soft">
-                      <div className="py-2 border-b border-rule/70">
-                        <strong className="text-ink">
-                          ✕ Engagement-Pod &amp; Auto-Comment Chasers
-                        </strong>{" "}
-                        — We never automate fake comments or put LinkedIn
-                        accounts at ban risk.
-                      </div>
-                      <div className="py-2 border-b border-rule/70">
-                        <strong className="text-ink">
-                          ✕ 1-Click Mass AI Slop Farms
-                        </strong>{" "}
-                        — We require real voice, proof, or human angles rather
-                        than spamming 100 generic posts.
-                      </div>
-                      <div className="py-2 border-b border-rule/70">
-                        <strong className="text-ink">
-                          ✕ Cold DM Automation Spammers
-                        </strong>{" "}
-                        — {ws.brand.brandName} builds warm inbound authority,
-                        not automated inbox spam.
-                      </div>
-                      <div className="py-2 border-b border-rule/70">
-                        <strong className="text-ink">
-                          ✕ Vanity-Follower Hobbyists
-                        </strong>{" "}
-                        — Optimizing for buyer trust &amp; saves, never empty
-                        &ldquo;Comment YES&rdquo; bait.
-                      </div>
-                    </div>
+                    <textarea
+                      rows={10}
+                      value={icpsDocDraft}
+                      onChange={(e) => setIcpsDocDraft(e.target.value)}
+                      placeholder="Scan your website or describe your ideal customers, pains, and anti-audience here..."
+                      className="clean-input w-full rounded-xl p-4 font-mono text-xs leading-relaxed text-ink resize-y"
+                    />
                   </div>
 
                   <div className="pt-4 flex justify-between">
@@ -1427,75 +1850,25 @@ export function CompanyBrandStudio({
                       </form>
                     </div>
                     <div className="divide-y divide-rule/70 border-y border-rule text-[13px]">
-                      {ws.brand.verifiedStats.map((stat) => (
-                        <div
-                          key={stat.id}
-                          className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                        >
-                          <span className="font-mono text-xs font-semibold text-emerald-700">
-                            {stat.metric}
-                          </span>
-                          <span className="text-ink-soft sm:text-right">
-                            {stat.context}
-                          </span>
+                      {ws.brand.verifiedStats.length === 0 ? (
+                        <div className="py-8 text-center text-xs text-muted">
+                          No verified metrics added yet. Add real company proof points above so AI drafts only cite verified numbers.
                         </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="pt-6 border-t border-rule space-y-5">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                      Customer Case Studies (Before → Turning Point → Outcome)
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8 text-[13px]">
-                      <div className="space-y-2 pb-4 border-b border-rule/70">
-                        <div className="flex items-center justify-between">
-                          <span className="font-semibold text-ink">
-                            B2B SaaS Seed Founder (DevTools)
-                          </span>
-                          <span className="font-mono text-xs text-emerald-700">
-                            6 inbound demos / 7d
-                          </span>
-                        </div>
-                        <p className="text-ink-soft">
-                          <strong className="text-ink">Before:</strong> 14
-                          unused ChatGPT drafts; hadn&apos;t posted in 6 weeks.
-                        </p>
-                        <p className="text-ink-soft">
-                          <strong className="text-ink">Turning Point:</strong>{" "}
-                          Recorded one 2-minute raw voice rant right after a
-                          lost deal call.
-                        </p>
-                        <p className="text-ink italic">
-                          &ldquo;First post I ever published that actually
-                          sounded like me — booked 6 real founder demos that
-                          week.&rdquo;
-                        </p>
-                      </div>
-                      <div className="space-y-2 pb-4 border-b border-rule/70">
-                        <div className="flex items-center justify-between">
-                          <span className="font-semibold text-ink">
-                            8-Client Ghostwriting Agency
-                          </span>
-                          <span className="font-mono text-xs text-emerald-700">
-                            6 hrs saved / client
-                          </span>
-                        </div>
-                        <p className="text-ink-soft">
-                          <strong className="text-ink">Before:</strong> Chasing
-                          CEOs on Slack every Thursday for weekly story
-                          approvals.
-                        </p>
-                        <p className="text-ink-soft">
-                          <strong className="text-ink">Turning Point:</strong>{" "}
-                          Texted 2-minute no-login phone links every Monday
-                          morning.
-                        </p>
-                        <p className="text-ink italic">
-                          &ldquo;CEOs answer on their walk to coffee and never
-                          ask for a password reset.&rdquo;
-                        </p>
-                      </div>
+                      ) : (
+                        ws.brand.verifiedStats.map((stat) => (
+                          <div
+                            key={stat.id}
+                            className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                          >
+                            <span className="font-mono text-xs font-semibold text-emerald-700">
+                              {stat.metric}
+                            </span>
+                            <span className="text-ink-soft sm:text-right">
+                              {stat.context}
+                            </span>
+                          </div>
+                        ))
+                      )}
                     </div>
                   </div>
 
@@ -1521,135 +1894,48 @@ export function CompanyBrandStudio({
               {/* PAGE 06: COMPETITIVE BATTLECARDS & OBJECTIONS */}
               {activePage === "competitors" && (
                 <div className="space-y-8">
-                  <div className="pb-5 border-b border-rule">
-                    <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
-                      Page 06 / 07
+                  <div className="pb-5 border-b border-rule flex flex-wrap items-end justify-between gap-4">
+                    <div>
+                      <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
+                        Page 06 / 07
+                      </div>
+                      <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                        Competitive Battlecards &amp; Objections
+                      </h2>
+                      <p className="text-xs text-muted mt-1">
+                        How your brand differentiates cleanly and answers common buyer questions.
+                      </p>
                     </div>
-                    <h2 className="serif-display text-3xl font-medium text-ink mt-1">
-                      Competitive Battlecards &amp; Objections
-                    </h2>
-                    <p className="text-xs text-muted mt-1">
-                      How we position cleanly against alternatives — confident
-                      and factual, never petty.
-                    </p>
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => {
+                        startTransition(async () => {
+                          const updated = await saveBrandKnowledgeDocAction({
+                            docKey: "brand/competitors.md",
+                            content: competitorsDocDraft,
+                          });
+                          syncFromWorkspace(updated);
+                          showToast("Saved Competitors & Objections doc");
+                        });
+                      }}
+                      className="px-3 py-1 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors"
+                    >
+                      Save positioning
+                    </button>
                   </div>
 
-                  <div className="space-y-3">
+                  <div className="space-y-2">
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                      Competitor Matrix
+                      Differentiation &amp; Buyer Objections (brand/competitors.md)
                     </div>
-                    <table className="w-full text-left text-xs border-collapse">
-                      <thead>
-                        <tr className="border-b border-rule text-muted">
-                          <th className="py-2.5 pr-4 font-medium">
-                            Alternative
-                          </th>
-                          <th className="py-2.5 px-4 font-medium">
-                            Where It Breaks
-                          </th>
-                          <th className="py-2.5 pl-4 font-medium text-ink">
-                            {ws.brand.brandName} Advantage
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-rule/70 text-[13px]">
-                        <tr>
-                          <td className="py-3 pr-4 font-semibold text-ink">
-                            Raw ChatGPT / Claude
-                          </td>
-                          <td className="py-3 px-4 text-ink-soft">
-                            Blank-doc amnesia, AI clichés, no LinkedIn
-                            scheduling, no brand carousels
-                          </td>
-                          <td className="py-3 pl-4 text-ink">
-                            Persistent Dual-DNA + anti-slop enforcement + direct
-                            free MCP bridge
-                          </td>
-                        </tr>
-                        <tr>
-                          <td className="py-3 pr-4 font-semibold text-ink">
-                            Kleo / Taplio
-                          </td>
-                          <td className="py-3 px-4 text-ink-soft">
-                            Text-prompt first; weak brand-locked PDF visuals; no
-                            no-login exec links
-                          </td>
-                          <td className="py-3 pl-4 text-ink">
-                            Unlimited voice-first capture + deterministic
-                            HTML-to-PDF carousels + Team Posts
-                          </td>
-                        </tr>
-                        <tr>
-                          <td className="py-3 pr-4 font-semibold text-ink">
-                            HeyBono
-                          </td>
-                          <td className="py-3 px-4 text-ink-soft">
-                            No LinkedIn outlier swipe engine, no 1-link creator
-                            style cloner, no MCP
-                          </td>
-                          <td className="py-3 pl-4 text-ink">
-                            Voice capture + LinkedIn Outlier engine + URL style
-                            cloning + Free MCP in one workspace
-                          </td>
-                        </tr>
-                        <tr>
-                          <td className="py-3 pr-4 font-semibold text-ink">
-                            $5K/mo Ghostwriters
-                          </td>
-                          <td className="py-3 px-4 text-ink-soft">
-                            Expensive, slow revision cycles, clients end up
-                            sounding like the agency
-                          </td>
-                          <td className="py-3 pl-4 text-ink">
-                            $39/mo self-serve OR empowers agencies to scale 5×
-                            faster without losing client voice
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-
-                  <div className="pt-6 border-t border-rule space-y-3">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                      Top Buyer Objections &amp; Approved Rebuttals
-                    </div>
-                    <div className="divide-y divide-rule/70 border-y border-rule text-[13px]">
-                      <div className="py-3">
-                        <div className="font-semibold text-ink">
-                          &ldquo;Won&apos;t connecting a LinkedIn tool put my
-                          account at risk?&rdquo;
-                        </div>
-                        <div className="text-ink-soft mt-1">
-                          Never. Publishing runs strictly through
-                          LinkedIn&apos;s official API via bundle.social — zero
-                          browser cookie hijacking, zero engagement pods, and
-                          zero auto-DM spam.
-                        </div>
-                      </div>
-                      <div className="py-3">
-                        <div className="font-semibold text-ink">
-                          &ldquo;Will my posts still sound like AI wrote
-                          them?&rdquo;
-                        </div>
-                        <div className="text-ink-soft mt-1">
-                          No. Every post starts from your spoken words or lived
-                          detail, uses your compiled voice profile, and passes a
-                          deterministic 12-rule anti-slop filter (zero em
-                          dashes, emojis, or buzzwords).
-                        </div>
-                      </div>
-                      <div className="py-3">
-                        <div className="font-semibold text-ink">
-                          &ldquo;I don&apos;t have time to log into another tool
-                          every day.&rdquo;
-                        </div>
-                        <div className="text-ink-soft mt-1">
-                          Record one 2-minute phone voice note once a week — or
-                          manage your drafts directly inside ChatGPT / Claude
-                          via our free MCP server.
-                        </div>
-                      </div>
-                    </div>
+                    <textarea
+                      rows={10}
+                      value={competitorsDocDraft}
+                      onChange={(e) => setCompetitorsDocDraft(e.target.value)}
+                      placeholder="Scan your website or document alternatives and common buyer objections here..."
+                      className="clean-input w-full rounded-xl p-4 font-mono text-xs leading-relaxed text-ink resize-y"
+                    />
                   </div>
 
                   <div className="pt-4 flex justify-between">
@@ -1682,130 +1968,12 @@ export function CompanyBrandStudio({
                       Brand Voice, Lexicon &amp; Knowledge Docs
                     </h2>
                     <p className="text-xs text-muted mt-1">
-                      Exact vocabulary rules, compliance boundaries, and raw
-                      Brand Markdown documents injected into the AI.
+                      Raw Brand Markdown documents extracted from your website or edited directly for your AI Co-Writer.
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                    <div className="space-y-3.5">
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                        Brand Tone Calibration
-                      </div>
-                      <div className="space-y-3 text-xs">
-                        <div>
-                          <div className="flex justify-between text-ink-soft mb-1">
-                            <span>Formal / Academic</span>
-                            <span className="font-medium text-ink">
-                              Conversational Operator
-                            </span>
-                          </div>
-                          <div className="h-1.5 bg-surface rounded-full overflow-hidden">
-                            <div className="h-full bg-ink w-[82%]" />
-                          </div>
-                        </div>
-                        <div>
-                          <div className="flex justify-between text-ink-soft mb-1">
-                            <span>Hype / Buzzwordy</span>
-                            <span className="font-medium text-ink">
-                              Evidence &amp; Metric-Led
-                            </span>
-                          </div>
-                          <div className="h-1.5 bg-surface rounded-full overflow-hidden">
-                            <div className="h-full bg-ink w-[90%]" />
-                          </div>
-                        </div>
-                        <div>
-                          <div className="flex justify-between text-ink-soft mb-1">
-                            <span>Safe Consensus</span>
-                            <span className="font-medium text-ink">
-                              Grounded Contrarian
-                            </span>
-                          </div>
-                          <div className="h-1.5 bg-surface rounded-full overflow-hidden">
-                            <div className="h-full bg-ink w-[72%]" />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="space-y-3">
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                        Compliance &amp; Claim Boundaries
-                      </div>
-                      <ul className="space-y-2 text-[13px] text-ink-soft">
-                        <li>
-                          <strong className="text-ink">
-                            Locked launch facts:
-                          </strong>{" "}
-                          {cleanDomain} · Official bundle.social API · Free MCP
-                          on $0 plan.
-                        </li>
-                        <li>
-                          <strong className="text-red-800">Never claim:</strong>{" "}
-                          Guaranteed viral reach, follower counts, or automated
-                          LinkedIn growth hacks.
-                        </li>
-                        <li>
-                          <strong className="text-red-800">
-                            Never invent:
-                          </strong>{" "}
-                          Unverified customer names, revenue metrics, or
-                          unshipped integrations.
-                        </li>
-                      </ul>
-                    </div>
-                  </div>
-
-                  <div className="pt-6 border-t border-rule grid grid-cols-1 md:grid-cols-2 gap-8">
-                    <div className="space-y-2">
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-800">
-                        Words &amp; Concepts We Own
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {[
-                          "Dual-DNA",
-                          "Capture Problem",
-                          "Anti-Slop",
-                          "Planned vs. Scheduled",
-                          "No-Login Voice Links",
-                          "Outlier Score",
-                        ].map((term) => (
-                          <span
-                            key={term}
-                            className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs"
-                          >
-                            {term}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="space-y-2">
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-red-800">
-                        Strictly Banned Brand Words
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {[
-                          "Delve",
-                          "Game-changer",
-                          "Unlock potential",
-                          "Thrilled to announce",
-                          "Em dashes (—)",
-                          "Keyword #hashtags",
-                        ].map((term) => (
-                          <span
-                            key={term}
-                            className="px-2.5 py-1 rounded-full bg-red-50 border border-red-200 text-red-800 text-xs"
-                          >
-                            {term}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
                   {/* Editable Raw Brand Markdown Knowledge Files */}
-                  <div className="pt-6 border-t border-rule space-y-3">
+                  <div className="space-y-3">
                     <div className="flex items-center justify-between">
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
                         Raw Company Brand Knowledge Docs (.md)
@@ -1820,7 +1988,10 @@ export function CompanyBrandStudio({
                       </button>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {Object.keys(ws.brand.brandDocs).map((key) => {
+                      {(Object.keys(ws.brand.brandDocs).length > 0
+                        ? Object.keys(ws.brand.brandDocs)
+                        : ["brand/overview.md"]
+                      ).map((key) => {
                         const active = key === activeDocKey;
                         return (
                           <button
@@ -1839,9 +2010,10 @@ export function CompanyBrandStudio({
                       })}
                     </div>
                     <textarea
-                      rows={8}
+                      rows={10}
                       value={docContent}
                       onChange={(e) => setDocContent(e.target.value)}
+                      placeholder="Scan your website or write Markdown brand context here..."
                       className="clean-input w-full rounded-xl p-4 font-mono text-xs leading-relaxed text-ink resize-none"
                     />
                   </div>
@@ -1896,6 +2068,45 @@ export function CompanyBrandStudio({
                 Scan Website
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {previewMediaAsset && (
+        <div
+          onClick={() => setPreviewMediaId(null)}
+          className="fixed inset-0 z-50 bg-ink/70 backdrop-blur-[2px] flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-paper border border-rule rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl"
+          >
+            <div className="px-4 py-3 border-b border-rule flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-ink truncate">
+                  {previewMediaAsset.label}
+                </div>
+                {previewMediaAsset.sourceUrl && (
+                  <div className="text-[10.5px] font-mono text-muted truncate">
+                    {previewMediaAsset.sourceUrl}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewMediaId(null)}
+                className="cursor-pointer active:scale-[0.98] px-3 py-1 rounded-lg border border-rule text-xs font-medium text-ink hover:bg-surface"
+              >
+                Close
+              </button>
+            </div>
+            <div className="bg-surface/60 p-4 flex items-center justify-center max-h-[70vh] overflow-auto">
+              <img
+                src={`/api/brand/assets/${encodeURIComponent(previewMediaAsset.id)}`}
+                alt={previewMediaAsset.label}
+                className="max-h-[62vh] max-w-full rounded-lg object-contain"
+              />
+            </div>
           </div>
         </div>
       )}

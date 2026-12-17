@@ -30,21 +30,27 @@ export function Step6VoiceKickoff({
   const [answer2, setAnswer2] = useState(initialAnswer2);
   const [showFollowUp, setShowFollowUp] = useState(Boolean(initialAnswer1));
   const [orbLabel, setOrbLabel] = useState(
-    initialAnswer2 ? "Done ✓" : initialAnswer1 ? "Tap to Reply" : "Tap to Talk"
+    initialAnswer2
+      ? "Captured ✓"
+      : initialAnswer1
+        ? "Tap to reply"
+        : "Tap to speak"
   );
   const [orbHelper, setOrbHelper] = useState(
     initialAnswer2
-      ? "Story captured & background scan 100% finished!"
-      : "Speak for 25 seconds — your AI Ghostwriter will ask 1 smart follow-up."
+      ? "Ready to combine into your Brand Brain."
+      : "25 seconds is plenty."
   );
   const [isSaving, startSave] = useTransition();
-  const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
   const feedRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     return () => {
-      if (streamTimerRef.current) {
-        clearInterval(streamTimerRef.current);
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore
       }
     };
   }, []);
@@ -55,41 +61,72 @@ export function Step6VoiceKickoff({
     }
   }
 
-  function streamSpokenWords(
-    fullText: string,
-    setter: (val: string) => void,
-    onComplete: () => void
-  ) {
-    const words = fullText.split(" ");
-    let index = 0;
-    setter("");
-
-    if (streamTimerRef.current) {
-      clearInterval(streamTimerRef.current);
+  function stopMicCapture() {
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // ignore
     }
-
-    streamTimerRef.current = setInterval(() => {
-      if (index >= words.length) {
-        if (streamTimerRef.current) {
-          clearInterval(streamTimerRef.current);
-          streamTimerRef.current = null;
-        }
-        onComplete();
-        return;
+    recognitionRef.current = null;
+    setIsListening(false);
+    if (turn === 1) {
+      if (answer1.trim().length > 0) {
+        setShowFollowUp(true);
+        setTurn(2);
+        setOrbLabel("Tap to speak");
+        setOrbHelper("Add one quick proof point—or type below.");
+      } else {
+        setOrbLabel("Tap to speak");
+        setOrbHelper("25 seconds is plenty, or type your answer below.");
       }
-      const nextWord = words[index] ?? "";
-      index += 1;
-      setter(words.slice(0, index).join(" "));
-      void nextWord;
-      scrollFeedToBottom();
-    }, 60);
+    } else {
+      setOrbLabel(answer2.trim().length > 0 ? "Captured ✓" : "Tap to reply");
+      setOrbHelper(
+        answer2.trim().length > 0
+          ? "Ready to combine into your Brand Brain."
+          : "Add one quick proof point—or type below."
+      );
+    }
   }
 
   async function handleOrbTap() {
-    if (isListening) return;
+    if (isListening) {
+      stopMicCapture();
+      return;
+    }
+
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onresult: ((event: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0?: { transcript?: string } }> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onresult: ((event: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0?: { transcript?: string } }> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+
+    const SpeechCtor = win.SpeechRecognition ?? win.webkitSpeechRecognition;
+    if (!SpeechCtor) {
+      onToast("Browser mic transcription unavailable here — type your story below.");
+      return;
+    }
+
     setIsListening(true);
-    setOrbLabel("Listening...");
-    setOrbHelper("Speak naturally—your ghostwriter is listening...");
+    setOrbLabel("Listening… (tap to stop)");
+    setOrbHelper("Speak naturally—your words appear live below.");
 
     try {
       await fetch("/api/voice/onboarding-token", {
@@ -100,28 +137,44 @@ export function Step6VoiceKickoff({
         }),
       });
     } catch {
-      // Graceful fallback to local capture if offline
+      // Optional LiveKit token prefetch
     }
 
-    if (turn === 1) {
-      streamSpokenWords(interview.a1, setAnswer1, () => {
-        setIsListening(false);
-        setOrbHelper("AI Ghostwriter is asking 1 quick follow-up...");
-        setTimeout(() => {
-          setShowFollowUp(true);
-          setTurn(2);
-          setOrbLabel("Tap to Reply");
-          setOrbHelper("Tap the circle to answer the AI’s follow-up question.");
+    try {
+      const rec = new SpeechCtor();
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.lang = "en-US";
+      rec.onresult = (event) => {
+        let transcript = "";
+        for (let i = 0; i < event.results.length; i += 1) {
+          const piece = event.results[i]?.[0]?.transcript ?? "";
+          if (piece) transcript += `${piece} `;
+        }
+        const cleaned = transcript.trim();
+        if (cleaned) {
+          if (turn === 1) {
+            setAnswer1(cleaned);
+          } else {
+            setAnswer2(cleaned);
+          }
           scrollFeedToBottom();
-        }, 380);
-      });
-    } else {
-      streamSpokenWords(interview.a2, setAnswer2, () => {
+        }
+      };
+      rec.onerror = () => {
         setIsListening(false);
-        setOrbLabel("Done ✓");
-        setOrbHelper("Story captured & background scan 100% finished!");
-        onToast('Story captured — click "Bring Everything Together →"');
-      });
+        setOrbLabel("Tap to speak");
+        setOrbHelper("Mic permission needed, or type your answer below.");
+      };
+      rec.onend = () => {
+        setIsListening(false);
+      };
+      rec.start();
+      recognitionRef.current = rec;
+    } catch {
+      setIsListening(false);
+      setOrbLabel("Tap to speak");
+      onToast("Could not start microphone — type your story below.");
     }
   }
 
@@ -132,14 +185,14 @@ export function Step6VoiceKickoff({
       setTimeout(() => {
         setShowFollowUp(true);
         setTurn(2);
-        setOrbLabel("Tap to Reply");
-        setOrbHelper("Answer the follow-up question by voice—or tap below.");
+        setOrbLabel("Tap to reply");
+        setOrbHelper("Add one quick proof point—or tap a take below.");
         scrollFeedToBottom();
       }, 300);
     } else {
       setAnswer2(text);
-      setOrbLabel("Done ✓");
-      setOrbHelper("Story captured & scan finished! Click next below.");
+      setOrbLabel("Captured ✓");
+      setOrbHelper("Ready to combine into your Brand Brain.");
     }
   }
 
@@ -150,138 +203,191 @@ export function Step6VoiceKickoff({
   }
 
   const activePills = turn === 1 ? interview.pills1 : interview.pills2;
+  const activeQuestion = showFollowUp ? interview.q2 : interview.q1;
+  const shortRole = displayRole.split("/")[0]?.trim() || displayRole;
 
   return (
-    <section id="step-6" className="max-w-2xl mx-auto">
-      <div className="text-center mb-4">
-        <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-cobalt">
-          30-Second AI Ghostwriter
-        </span>
-        <h2 className="serif-heading text-3xl sm:text-[38px] leading-tight font-normal text-ink mt-1 mb-1">
-          Let’s pull out one real story while your scan wraps up.
-        </h2>
-        <p className="text-xs sm:text-sm text-ink-soft max-w-lg mx-auto">
-          Talk for 25 seconds (or tap a thought below) so your fetched profile,
-          brand context, and real story come together.
-        </p>
-      </div>
+    <section id="step-6" className="w-full max-w-5xl mx-auto">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        {/* Left Column: Editorial Context + Quick Takes */}
+        <div className="lg:col-span-5 flex flex-col justify-between py-1">
+          <div>
+            <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-muted">
+              Quick Story · Optional
+            </span>
+            <h2 className="serif-heading text-3xl sm:text-[42px] leading-[1.1] font-normal text-ink mt-1.5 mb-2.5">
+              Let’s pull out one real story.
+            </h2>
+            <p className="text-sm text-ink-soft leading-relaxed">
+              Speak naturally for 25 seconds so your drafts are grounded in your
+              lived experience—not generic templates.
+            </p>
+          </div>
 
-      <div className="bg-white border border-rule rounded-2xl p-5 space-y-4">
-        <div
-          ref={feedRef}
-          className="space-y-2.5 max-h-[190px] overflow-y-auto pr-1"
-        >
-          <div className="flex items-start gap-2.5">
-            <div className="w-7 h-7 rounded-full bg-cobalt text-paper text-[10px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
-              AI
+          <div className="mt-6 lg:mt-0 pt-4 border-t border-rule/80">
+            {!answer2 ? (
+              <>
+                <div className="text-xs font-medium text-ink-soft mb-2.5">
+                  Can’t talk right now? Pick a quick take:
+                </div>
+                <div className="space-y-2">
+                  {activePills.map((pill) => (
+                    <button
+                      key={pill}
+                      type="button"
+                      onClick={() => handleQuickPill(pill)}
+                      className="w-full text-left px-4 py-2.5 rounded-xl border border-rule bg-white/75 hover:bg-white hover:border-ink/40 text-xs text-ink-soft hover:text-ink transition-all cursor-pointer"
+                    >
+                      {pill}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 px-4 py-3 text-xs text-emerald-900">
+                <div className="font-semibold">✓ Story &amp; proof captured</div>
+                <p className="text-emerald-800/90 mt-0.5">
+                  Click “Bring Everything Together →” to review your Brand
+                  Brain.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right Column: Dedicated Voice Prompt & Mic Studio */}
+        <div className="lg:col-span-7 bg-white border border-rule rounded-2xl p-6 sm:p-7 shadow-[0_2px_14px_rgba(18,18,16,0.04)] flex flex-col justify-between min-h-[280px]">
+          <div>
+            <div className="flex items-center justify-between gap-2 text-[11px] text-muted mb-5">
+              <span className="inline-flex items-center gap-1.5 font-medium text-ink-soft">
+                <span className="w-1.5 h-1.5 rounded-full bg-cobalt" />
+                {showFollowUp ? "Follow-up · 2 of 2" : "Prompt · 1 of 2"}
+              </span>
+              <span className="truncate">
+                {shortRole} · {primaryVibe}
+              </span>
             </div>
-            <div className="bg-surface rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-xs sm:text-[13px] text-ink leading-relaxed">
-              “As a <strong>{displayRole}</strong> with a{" "}
-              <strong>{primaryVibe}</strong> voice, {interview.q1}”
+
+            <div ref={feedRef} className="space-y-3">
+              {answer1 && showFollowUp ? (
+                <div className="rounded-xl bg-paper/80 border border-rule/80 px-3.5 py-2 text-xs text-ink-soft flex items-start gap-2">
+                  <span className="text-emerald-700 font-semibold shrink-0 mt-0.5">
+                    ✓
+                  </span>
+                  <span className="line-clamp-2">{answer1}</span>
+                </div>
+              ) : null}
+
+              <p className="text-base sm:text-lg font-medium text-ink leading-relaxed text-center max-w-lg mx-auto py-1">
+                “{activeQuestion}”
+              </p>
+
+              {!showFollowUp ? (
+                <div className="mt-3">
+                  <textarea
+                    rows={2}
+                    value={answer1}
+                    onChange={(e) => setAnswer1(e.target.value)}
+                    placeholder="Or type your answer in 1–2 sentences…"
+                    className="clean-input w-full rounded-xl px-3.5 py-2 text-xs text-ink resize-none"
+                  />
+                  {answer1.trim().length > 0 ? (
+                    <div className="mt-1.5 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowFollowUp(true);
+                          setTurn(2);
+                          setOrbLabel("Tap to reply");
+                          setOrbHelper("Add one quick proof point—or type below.");
+                        }}
+                        className="text-[11px] font-medium text-cobalt hover:underline cursor-pointer"
+                      >
+                        Next follow-up question →
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="mt-3">
+                  <textarea
+                    rows={2}
+                    value={answer2}
+                    onChange={(e) => setAnswer2(e.target.value)}
+                    placeholder="Add one concrete number, quote, or takeaway…"
+                    className="clean-input w-full rounded-xl px-3.5 py-2 text-xs text-ink resize-none"
+                  />
+                </div>
+              )}
             </div>
           </div>
 
-          {answer1 ? (
-            <div className="flex items-start justify-end gap-2">
-              <div className="bg-ink text-paper rounded-2xl rounded-tr-sm px-3.5 py-2.5 text-xs sm:text-[13px] leading-relaxed max-w-md">
-                {answer1}
-              </div>
-            </div>
-          ) : null}
-
-          {showFollowUp ? (
-            <div className="flex items-start gap-2.5">
-              <div className="w-7 h-7 rounded-full bg-cobalt text-paper text-[10px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
-                AI
-              </div>
-              <div className="bg-surface rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-xs sm:text-[13px] text-ink leading-relaxed">
-                “{interview.q2}”
-              </div>
-            </div>
-          ) : null}
-
-          {answer2 ? (
-            <div className="flex items-start justify-end gap-2">
-              <div className="bg-ink text-paper rounded-2xl rounded-tr-sm px-3.5 py-2.5 text-xs sm:text-[13px] leading-relaxed max-w-md">
-                {answer2}
-              </div>
-            </div>
-          ) : null}
-        </div>
-
-        <div className="pt-3 border-t border-rule flex flex-col items-center">
-          <button
-            type="button"
-            onClick={handleOrbTap}
-            className="relative flex items-center justify-center w-24 h-24 mb-1.5 cursor-pointer"
-          >
-            <div className="absolute inset-0 rounded-full border border-cobalt/25" />
-            <div
-              className={`${
-                isListening ? "orb-user orb-listening" : "orb-ai"
-              } relative w-20 h-20 rounded-full flex flex-col items-center justify-center text-center text-paper transition-all`}
+          <div className="mt-6 flex flex-col items-center">
+            <button
+              type="button"
+              onClick={handleOrbTap}
+              aria-label={orbLabel}
+              className="group relative flex items-center justify-center w-16 h-16 cursor-pointer"
             >
-              <div className="flex items-center gap-1 h-3.5">
-                <span className="vbar w-1 h-2 bg-paper/90 rounded-full" />
-                <span className="vbar w-1 h-3.5 bg-paper rounded-full" />
-                <span className="vbar w-1 h-3.5 bg-paper rounded-full" />
-                <span className="vbar w-1 h-2.5 bg-paper/90 rounded-full" />
-              </div>
-              <span className="text-[9px] tracking-widest uppercase mt-1">
-                {orbLabel}
+              <span className="absolute inset-0 rounded-full border border-cobalt/20 group-hover:scale-105 transition-transform" />
+              <span
+                className={`${
+                  isListening
+                    ? "orb-user orb-listening"
+                    : answer2
+                      ? "bg-emerald-700"
+                      : "orb-ai"
+                } relative w-13 h-13 rounded-full flex items-center justify-center text-paper transition-all`}
+              >
+                {answer2 && !isListening ? (
+                  <span className="text-base font-semibold">✓</span>
+                ) : (
+                  <span className="flex items-center gap-1 h-4">
+                    <span className="vbar w-1 h-2 bg-paper/90 rounded-full" />
+                    <span className="vbar w-1 h-4 bg-paper rounded-full" />
+                    <span className="vbar w-1 h-4 bg-paper rounded-full" />
+                    <span className="vbar w-1 h-2.5 bg-paper/90 rounded-full" />
+                  </span>
+                )}
               </span>
-            </div>
-          </button>
+            </button>
 
-          <p className="text-[11px] text-muted text-center">{orbHelper}</p>
-
-          <div className="mt-3 w-full">
-            <div className="text-[11px] text-muted text-center mb-1.5">
-              Or tap a thought if you can’t talk right now:
-            </div>
-            <div className="flex flex-wrap justify-center gap-1.5">
-              {activePills.map((pill) => (
-                <button
-                  key={pill}
-                  type="button"
-                  onClick={() => handleQuickPill(pill)}
-                  className="px-3 py-1 rounded-full border border-rule bg-paper hover:border-ink text-[11px] text-ink transition-colors cursor-pointer"
-                >
-                  {pill}
-                </button>
-              ))}
-            </div>
+            <div className="text-xs font-medium text-ink mt-2">{orbLabel}</div>
+            <p className="text-[11px] text-muted text-center mt-0.5">
+              {orbHelper}
+            </p>
           </div>
         </div>
       </div>
 
       <div className="mt-5 flex flex-col sm:flex-row items-center justify-between gap-3">
-        <div className="flex items-center gap-4">
-          <button
-            type="button"
-            onClick={onBack}
-            className="text-xs text-muted hover:text-ink cursor-pointer"
-          >
-            ← Back
-          </button>
+        <button
+          type="button"
+          onClick={onBack}
+          className="text-xs text-muted hover:text-ink transition-colors cursor-pointer"
+        >
+          ← Back
+        </button>
+
+        <div className="flex items-center gap-4 w-full sm:w-auto justify-end">
           <button
             type="button"
             disabled={isSaving}
             onClick={() => handleAdvance(true)}
-            className="text-xs font-medium text-ink-soft hover:text-ink underline underline-offset-4 cursor-pointer"
+            className="text-xs text-muted hover:text-ink transition-colors cursor-pointer"
           >
-            Skip Voice → Combine My Profile
+            Skip story
+          </button>
+
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={() => handleAdvance(false)}
+            className="px-6 py-3 bg-ink hover:bg-cobalt disabled:opacity-60 text-paper text-sm font-medium rounded-xl transition-colors cursor-pointer"
+          >
+            {isSaving ? "Combining…" : "Bring Everything Together →"}
           </button>
         </div>
-
-        <button
-          type="button"
-          disabled={isSaving}
-          onClick={() => handleAdvance(false)}
-          className="w-full sm:w-auto px-6 py-3 bg-ink hover:bg-cobalt disabled:opacity-60 text-paper text-sm font-medium rounded-xl transition-colors cursor-pointer"
-        >
-          {isSaving ? "Combining…" : "Bring Everything Together →"}
-        </button>
       </div>
     </section>
   );

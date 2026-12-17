@@ -16,8 +16,6 @@ const LIVE_REQUIRED_KEYS = [
   "SUPABASE_SERVICE_ROLE_KEY",
   "DATABASE_URL",
   "DIRECT_DATABASE_URL",
-  "TRIGGER_SECRET_KEY",
-  "TRIGGER_PROJECT_ID",
   "BUNDLE_SOCIAL_API_KEY",
   "BUNDLE_SOCIAL_ORG_ID",
   "BUNDLE_SOCIAL_WEBHOOK_SECRET",
@@ -58,9 +56,17 @@ export const EnvSchema = z
     DATABASE_URL: optionalNonEmpty,
     DIRECT_DATABASE_URL: optionalNonEmpty,
 
-    // 2. Trigger.dev v3
-    TRIGGER_SECRET_KEY: optionalNonEmpty,
-    TRIGGER_PROJECT_ID: optionalNonEmpty,
+    // 2. Inngest v3 (Durable Background Jobs & Cron)
+    INNGEST_EVENT_KEY: optionalNonEmpty,
+    INNGEST_SIGNING_KEY: optionalNonEmpty,
+    INNGEST_APP_ID: z
+      .preprocess(
+        (val) =>
+          typeof val === "string" && val.trim() === "" ? undefined : val,
+        z.string().min(1).default("brandtopost")
+      ),
+    INNGEST_DEV: optionalNonEmpty,
+    INNGEST_BASE_URL: optionalUrl,
 
     // 3. bundle.social
     BUNDLE_SOCIAL_API_KEY: optionalNonEmpty,
@@ -95,6 +101,7 @@ export const EnvSchema = z
     LIVEKIT_API_SECRET: optionalNonEmpty,
     LIVEKIT_US_SIP_TRUNK_ID: optionalNonEmpty,
     LIVEKIT_WEBHOOK_SECRET: optionalNonEmpty,
+    LIVEKIT_AGENT_NAME: optionalNonEmpty,
 
     // 9. Deepgram
     DEEPGRAM_API_KEY: optionalNonEmpty,
@@ -105,7 +112,13 @@ export const EnvSchema = z
       .preprocess(
         (val) =>
           typeof val === "string" && val.trim() === "" ? undefined : val,
-        z.string().min(3).default("BrandToPost <hello@brandtopost.com>")
+        z.string().min(3).default("BrandToPost <hello@mail.brandtopost.com>")
+      ),
+    EMAIL_REPLY_TO: z
+      .preprocess(
+        (val) =>
+          typeof val === "string" && val.trim() === "" ? undefined : val,
+        z.string().min(3).default("support@brandtopost.com")
       ),
     STRIPE_SECRET_KEY: optionalNonEmpty,
     STRIPE_WEBHOOK_SECRET: optionalNonEmpty,

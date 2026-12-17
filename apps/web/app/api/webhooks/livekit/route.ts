@@ -3,6 +3,10 @@ import { getEnv } from "@brandtopost/config";
 import { LiveKitWebhookPayloadSchema } from "@brandtopost/contracts";
 import { reconcileLiveKitWebhookEvent } from "@brandtopost/core";
 import {
+  flushPendingPostgresWrites,
+  hydrateWorkspaceFromPostgres,
+} from "@brandtopost/db";
+import {
   createCorrelationId,
   createLogger,
   withCorrelationContext,
@@ -92,7 +96,12 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      if (validated.data.workspaceId) {
+        await hydrateWorkspaceFromPostgres(validated.data.workspaceId);
+      }
+
       const reconciled = await reconcileLiveKitWebhookEvent(validated.data);
+      await flushPendingPostgresWrites();
       logger.info(
         {
           event: validated.data.event,

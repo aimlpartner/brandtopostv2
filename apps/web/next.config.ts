@@ -3,13 +3,14 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
-  serverExternalPackages: ["postgres", "pino"],
+  serverExternalPackages: ["postgres", "pino", "inngest"],
   transpilePackages: [
     "@brandtopost/ai",
     "@brandtopost/config",
     "@brandtopost/contracts",
     "@brandtopost/core",
     "@brandtopost/db",
+    "@brandtopost/jobs",
     "@brandtopost/lint",
     "@brandtopost/observability",
     "@brandtopost/providers",

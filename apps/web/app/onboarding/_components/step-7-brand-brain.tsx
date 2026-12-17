@@ -2,30 +2,60 @@
 
 import {
   cleanDomainFromUrl,
-  CREATOR_STYLE_BY_ICP,
-  getAllCuratedCreators,
+  getAllIcpLibraryCreators,
+  getIcpCreatorsForRole,
   ICP_CATALOG,
   type CuratedCreatorVoice,
   type VisualThemeMood,
 } from "@brandtopost/core/catalog";
 import type { OnboardingWorkspaceState } from "@brandtopost/db";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
+import { CircularProgressSpinner } from "@/app/_components/progress-spinner";
 
-const HEX_SWATCHES = ["#134E8E", "#1B4332", "#9A3412", "#18181B"] as const;
+type ExpandedRow = "tone" | "brand" | "story" | null;
 
-const THEME_OPTIONS: ReadonlyArray<{
-  value: VisualThemeMood;
-  shortLabel: string;
-}> = [
-  { value: "Bold Brand Color", shortLabel: "Brand Color" },
-  { value: "Light Editorial Paper", shortLabel: "Light Paper" },
-  { value: "Dark Minimal Obsidian", shortLabel: "Dark Obsidian" },
-];
+function CreatorVoiceAvatar({
+  voice,
+  sizeClass = "w-8 h-8",
+}: {
+  voice: CuratedCreatorVoice;
+  sizeClass?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  if (voice.avatarUrl && !failed) {
+    return (
+      <img
+        src={voice.avatarUrl}
+        alt={voice.name}
+        onError={() => setFailed(true)}
+        className={`${sizeClass} rounded-full object-cover border border-rule shrink-0`}
+      />
+    );
+  }
+
+  return (
+    <span
+      className={`${sizeClass} rounded-full text-white text-[10px] font-semibold inline-flex items-center justify-center shrink-0`}
+      style={{ backgroundColor: voice.avatarBg }}
+    >
+      {voice.initials}
+    </span>
+  );
+}
 
 export interface Step7BrandBrainProps {
   state: OnboardingWorkspaceState;
+  isLiveMode?: boolean;
   onPatchSynthesis: (patch: {
+    brandName?: string;
+    logoUrl?: string;
     primaryHex?: string;
+    secondaryHex?: string;
+    paperHex?: string;
+    inkHex?: string;
+    displayFont?: string;
+    bodyFont?: string;
     visualTheme?: VisualThemeMood;
     selectedVoiceId?: string;
     extractedOfferSummary?: string;
@@ -34,14 +64,17 @@ export interface Step7BrandBrainProps {
   }) => Promise<void>;
   onCloneCreatorUrl: (linkedinUrl: string) => Promise<void>;
   onBack: () => void;
+  generateProgress?: { active: boolean; percent: number; label: string };
   onGenerateStarterPosts: () => Promise<void>;
 }
 
 export function Step7BrandBrain({
   state,
+  isLiveMode = false,
   onPatchSynthesis,
   onCloneCreatorUrl,
   onBack,
+  generateProgress,
   onGenerateStarterPosts,
 }: Step7BrandBrainProps) {
   const cfg = ICP_CATALOG[state.icpRole];
@@ -49,7 +82,21 @@ export function Step7BrandBrain({
     state.icpRole === "custom"
       ? state.customRoleLabel || "Independent Creator"
       : cfg.label;
-  const domain = cleanDomainFromUrl(state.websiteUrl, cfg.sitePlaceholder);
+  const domain = state.hasCompanyBrand
+    ? cleanDomainFromUrl(state.websiteUrl, isLiveMode ? "" : cfg.sitePlaceholder)
+    : "";
+  const strippedHost = domain.replace(
+    /^(?:www|uat|staging|stage|dev|app|beta)\./i,
+    ""
+  );
+  const derivedBrandName = state.hasCompanyBrand
+    ? state.brandName?.trim() ||
+      (strippedHost
+        ? (strippedHost.split(".")[0] ?? "Brand").replace(/^./, (c) =>
+            c.toUpperCase()
+          )
+        : "Brand")
+    : "";
 
   const defaultRoleVibe = `${displayRole} · ${
     state.selectedVibes.length > 0
@@ -59,20 +106,74 @@ export function Step7BrandBrain({
 
   const defaultOffer = state.hasCompanyBrand
     ? state.extractedOfferSummary ||
-      `Pulled from ${domain}: helping ${cfg.label.toLowerCase()} buyers get results with authentic operator voice.`
+      (isLiveMode
+        ? ""
+        : `Pulled from ${domain}: helping ${cfg.label.toLowerCase()} buyers get results with authentic operator voice.`)
     : state.selectedGoals.join(" · ") || (cfg.goalsPersonal[0] ?? "");
 
-  const defaultVoiceTake = `${state.spokenAnswer1 || cfg.interview.a1} → ${
-    state.spokenAnswer2 || cfg.interview.a2
-  }`;
+  const defaultVoiceTake = [state.spokenAnswer1, state.spokenAnswer2]
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join(" → ");
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [showAllCreators, setShowAllCreators] = useState(false);
+  const [expandedRow, setExpandedRow] = useState<ExpandedRow>(null);
+  const [voicePanelMode, setVoicePanelMode] = useState<"own" | "creator">(
+    state.selectedVoiceId === "own" ? "own" : "creator"
+  );
+  const [brandNameDraft, setBrandNameDraft] = useState(derivedBrandName);
+  const [displayFontDraft, setDisplayFontDraft] = useState(
+    state.displayFont || "Instrument Serif"
+  );
+  const [bodyFontDraft, setBodyFontDraft] = useState(
+    state.bodyFont || "Inter"
+  );
+  const [logoImgFailed, setLogoImgFailed] = useState(false);
+  const [roleVibeDraft, setRoleVibeDraft] = useState(
+    state.roleVibeOverride || defaultRoleVibe
+  );
+  const [offerDraft, setOfferDraft] = useState(defaultOffer);
+  const [offerEditedByUser, setOfferEditedByUser] = useState(false);
+  const [storyDraft, setStoryDraft] = useState(
+    state.voiceTakeOverride || defaultVoiceTake
+  );
+
+  // Sync newly extracted crawl offer summary & brand kit into the Brand Brain card when the background job completes
+  useEffect(() => {
+    if (!offerEditedByUser && state.extractedOfferSummary) {
+      setOfferDraft(state.extractedOfferSummary);
+    }
+    if (state.brandName) {
+      setBrandNameDraft(state.brandName);
+    }
+    if (state.displayFont) {
+      setDisplayFontDraft(state.displayFont);
+    }
+    if (state.bodyFont) {
+      setBodyFontDraft(state.bodyFont);
+    }
+    setLogoImgFailed(false);
+  }, [
+    offerEditedByUser,
+    state.extractedOfferSummary,
+    state.brandName,
+    state.displayFont,
+    state.bodyFont,
+    state.logoUrl,
+  ]);
+
+  const [voiceTab, setVoiceTab] = useState<"icp_creators" | "all_creators">(
+    "icp_creators"
+  );
+  const [voiceSearch, setVoiceSearch] = useState("");
   const [cloneUrl, setCloneUrl] = useState("");
   const [isCloning, startClone] = useTransition();
   const [isGenerating, startGenerate] = useTransition();
 
-  const allLibraryCreators = useMemo(() => getAllCuratedCreators(), []);
+  const icpCreators = useMemo(
+    () => getIcpCreatorsForRole(state.icpRole),
+    [state.icpRole]
+  );
+  const allIcpCreators = useMemo(() => getAllIcpLibraryCreators(), []);
 
   const customAsCreators: CuratedCreatorVoice[] = useMemo(
     () =>
@@ -82,7 +183,10 @@ export function Step7BrandBrain({
         initials: s.initials,
         avatarBg: s.avatarBg,
         avatarUrl: s.avatarUrl,
-        shortTag: s.shortTag,
+        shortTag:
+          s.status === "analyzing"
+            ? "Cloning via Apify…"
+            : s.shortTag || "Cloned via link ✓",
         styleMode: s.styleMode,
         niche: s.niche,
         isCustomCloned: true,
@@ -91,25 +195,16 @@ export function Step7BrandBrain({
     [state.clonedStyles]
   );
 
-  const visibleCreators = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (q) {
-      return [...customAsCreators, ...allLibraryCreators].filter((c) =>
-        `${c.name} ${c.shortTag} ${c.niche}`.toLowerCase().includes(q)
-      );
-    }
+  const visibleVoices = useMemo(() => {
+    const basePool: CuratedCreatorVoice[] =
+      voiceTab === "icp_creators" ? icpCreators : allIcpCreators;
 
-    if (showAllCreators) {
-      return [...customAsCreators, ...allLibraryCreators];
-    }
-
-    const matched = CREATOR_STYLE_BY_ICP[state.icpRole];
     const list: CuratedCreatorVoice[] = [...customAsCreators];
     const seenIds = new Set(list.map((c) => c.id));
     const seenNames = new Set(list.map((c) => c.name.toLowerCase()));
 
     if (state.selectedVoiceId !== "own") {
-      const chosen = allLibraryCreators.find(
+      const chosen = allIcpCreators.find(
         (c) => c.id === state.selectedVoiceId
       );
       if (
@@ -123,7 +218,7 @@ export function Step7BrandBrain({
       }
     }
 
-    for (const c of matched) {
+    for (const c of basePool) {
       if (!seenIds.has(c.id) && !seenNames.has(c.name.toLowerCase())) {
         list.push(c);
         seenIds.add(c.id);
@@ -131,23 +226,31 @@ export function Step7BrandBrain({
       }
     }
 
-    return list;
+    const q = voiceSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((c) =>
+      `${c.name} ${c.shortTag} ${c.niche}`.toLowerCase().includes(q)
+    );
   }, [
-    allLibraryCreators,
+    allIcpCreators,
     customAsCreators,
-    searchQuery,
-    showAllCreators,
-    state.icpRole,
+    icpCreators,
     state.selectedVoiceId,
+    voiceSearch,
+    voiceTab,
   ]);
 
-  const activeVoiceName = useMemo(() => {
+  const activeVoiceSelection = useMemo(() => {
     if (state.selectedVoiceId === "own") return null;
-    const found = [...customAsCreators, ...allLibraryCreators].find(
+    const found = [...customAsCreators, ...allIcpCreators].find(
       (c) => c.id === state.selectedVoiceId
     );
-    return found?.name ?? null;
-  }, [allLibraryCreators, customAsCreators, state.selectedVoiceId]);
+    return found ?? null;
+  }, [allIcpCreators, customAsCreators, state.selectedVoiceId]);
+
+  function toggleRow(row: Exclude<ExpandedRow, null>) {
+    setExpandedRow((prev) => (prev === row ? null : row));
+  }
 
   function handleCloneSubmit() {
     if (!cloneUrl.trim()) return;
@@ -155,358 +258,671 @@ export function Step7BrandBrain({
     startClone(async () => {
       await onCloneCreatorUrl(targetUrl);
       setCloneUrl("");
-      setSearchQuery("");
-      setShowAllCreators(false);
+      setVoicePanelMode("creator");
     });
   }
 
+  function handleLogoUpload(file: File | null) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setLogoImgFailed(false);
+        void onPatchSynthesis({ logoUrl: reader.result });
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
+  const brandPaletteDots = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          [
+            state.primaryHex,
+            state.secondaryHex,
+            state.paperHex,
+            state.inkHex,
+            ...(state.paletteHexes ?? []),
+          ].filter((x): x is string => Boolean(x))
+        )
+      ).slice(0, 5),
+    [
+      state.primaryHex,
+      state.secondaryHex,
+      state.paperHex,
+      state.inkHex,
+      state.paletteHexes,
+    ]
+  );
+
+  const quickPreviewCreators = icpCreators.slice(0, 3);
+
   return (
-    <section id="step-7" className="max-w-4xl mx-auto">
-      <div className="text-center mb-5">
-        <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-emerald-800">
-          ✓ Everything Synced &amp; Combined
+    <section id="step-7" className="w-full max-w-5xl mx-auto">
+      {/* Compact Widescreen Header */}
+      <div className="mb-5">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50/90 border border-emerald-200/80 text-[11px] font-medium text-emerald-800">
+          ✓ Ready to generate
         </span>
-        <h2 className="serif-heading text-4xl sm:text-[42px] leading-tight font-normal text-ink mt-1 mb-1">
-          Your complete Brand Brain is ready.
-        </h2>
-        <p className="text-sm text-ink-soft">
-          Your LinkedIn voice, brand colors, autonomous visuals, and spoken
-          story—all locked in one place. Click anything to tweak.
-        </p>
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mt-1.5">
+          <h2 className="serif-heading text-3xl sm:text-[40px] leading-[1.1] font-normal text-ink">
+            Your complete Brand Brain is ready.
+          </h2>
+          <p className="text-xs sm:text-sm text-ink-soft shrink-0">
+            Review your profile on the left · Pick your voice on the right
+          </p>
+        </div>
       </div>
 
-      {/* 2x2 Unified Synthesis Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-        {/* Pillar 1 */}
-        <div className="bg-white border border-rule rounded-2xl p-4 space-y-2.5">
-          <div className="flex items-center justify-between pb-2 border-b border-rule">
-            <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-800">
-              1 · LinkedIn Voice &amp; Guardrails
-            </span>
-            <span className="text-[11px] font-medium text-ink">
-              {state.linkedinAccount
-                ? `${state.linkedinAccount.displayName.split(" ")[0]} · ${state.analyzedPostsCount} posts analyzed ✓`
-                : "Voice profile calibrated ✓"}
-            </span>
-          </div>
-          <div className="text-xs">
-            <div className="text-[10px] uppercase tracking-wider text-muted mb-0.5">
-              Path &amp; Personality
-            </div>
-            <input
-              type="text"
-              defaultValue={state.roleVibeOverride || defaultRoleVibe}
-              onBlur={(e) =>
-                void onPatchSynthesis({ roleVibeOverride: e.target.value })
-              }
-              className="w-full text-ink font-semibold bg-transparent focus:outline-none focus:bg-paper/60 rounded px-1 -mx-1"
-            />
-          </div>
-          <div className="flex flex-wrap gap-1.5 pt-1">
-            {state.selectedPeeves.slice(0, 4).map((peeve) => (
-              <span
-                key={peeve}
-                className="px-2 py-0.5 bg-red-50 border border-red-200 text-red-800 rounded text-[10px] font-medium"
-              >
-                {peeve}
-              </span>
-            ))}
-          </div>
-        </div>
-
-        {/* Pillar 2 */}
-        <div className="bg-white border border-rule rounded-2xl p-4 space-y-2.5">
-          <div className="flex items-center justify-between pb-2 border-b border-rule">
-            <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cobalt">
-              {state.hasCompanyBrand
-                ? "2 · Fetched Website Brand Kit"
-                : "2 · Personal Brand Kit"}
-            </span>
-            <span className="text-[11px] font-medium text-ink">
-              {state.hasCompanyBrand
-                ? `${domain} · ${state.crawledPagesCount} pages ✓`
-                : "Pure Personal Mode ✓"}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div
-                className="w-8 h-8 rounded-lg text-paper font-serif text-sm font-semibold flex items-center justify-center transition-colors"
-                style={{ backgroundColor: state.primaryHex }}
-              >
-                {state.hasCompanyBrand
-                  ? domain.charAt(0).toUpperCase()
-                  : "ME"}
-              </div>
-              <div className="text-xs">
-                <div className="font-medium text-ink">Brand Palette</div>
-                <div className="font-mono text-[11px] text-muted">
-                  {state.primaryHex}
+      {/* Widescreen Side-by-Side Split: Left = Brand Profile (7 cols), Right = Writing Voice (5 cols) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        {/* Left Column: Cohesive 3-Row Brand Profile Card */}
+        <div className="lg:col-span-7 bg-white border border-rule rounded-2xl divide-y divide-rule/80 shadow-[0_2px_16px_rgba(18,18,16,0.03)] flex flex-col">
+          {/* Row 1: Tone & Guardrails */}
+          <div className="flex-1 flex flex-col justify-center p-4 sm:px-5 sm:py-4">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-4 min-w-0 flex-1">
+                <span className="text-xs font-medium text-muted sm:w-28 shrink-0">
+                  Tone &amp; Rules
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs sm:text-[13px] font-semibold text-ink">
+                    {roleVibeDraft}
+                  </div>
+                  <div className="text-xs text-muted mt-0.5">
+                    {state.linkedinAccount
+                      ? `${state.analyzedPostsCount} LinkedIn posts analyzed`
+                      : "Voice calibrated"}{" "}
+                    · {state.selectedPeeves.length} blocked phrase
+                    {state.selectedPeeves.length === 1 ? "" : "s"}
+                  </div>
                 </div>
               </div>
+
+              <button
+                type="button"
+                onClick={() => toggleRow("tone")}
+                className="text-xs font-medium text-muted hover:text-ink transition-colors shrink-0 cursor-pointer"
+              >
+                {expandedRow === "tone" ? "Done" : "Edit"}
+              </button>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              {HEX_SWATCHES.map((hex) => (
+            {expandedRow === "tone" ? (
+              <div className="mt-3 pt-3 border-t border-rule/60 sm:pl-32 space-y-2.5">
+                <div>
+                  <label className="block text-[11px] font-medium text-muted mb-1">
+                    Role &amp; Personality
+                  </label>
+                  <input
+                    type="text"
+                    value={roleVibeDraft}
+                    onChange={(e) => setRoleVibeDraft(e.target.value)}
+                    onBlur={(e) =>
+                      void onPatchSynthesis({
+                        roleVibeOverride: e.target.value,
+                      })
+                    }
+                    className="clean-input w-full rounded-xl px-3 py-1.5 text-xs text-ink"
+                  />
+                </div>
+
+                {state.selectedPeeves.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {state.selectedPeeves.map((peeve) => (
+                      <span
+                        key={peeve}
+                        className="px-2.5 py-0.5 bg-paper border border-rule text-ink-soft rounded-full text-[11px]"
+                      >
+                        {peeve}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
+          {/* Row 2: Brand & Visuals */}
+          <div className="flex-1 flex flex-col justify-center p-4 sm:px-5 sm:py-4">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4 min-w-0 flex-1">
+                <span className="text-xs font-medium text-muted sm:w-28 shrink-0">
+                  Brand Kit
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {state.logoUrl && !logoImgFailed ? (
+                      <img
+                        src={state.logoUrl}
+                        alt={derivedBrandName}
+                        onError={() => setLogoImgFailed(true)}
+                        className="w-6 h-6 rounded-md object-contain bg-surface border border-rule shrink-0"
+                      />
+                    ) : (
+                      <span
+                        className="w-6 h-6 rounded-md text-paper font-serif text-[11px] font-semibold inline-flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: state.primaryHex }}
+                      >
+                        {derivedBrandName.slice(0, 2).toUpperCase()}
+                      </span>
+                    )}
+                    <span className="text-xs sm:text-[13px] font-semibold text-ink truncate">
+                      {state.hasCompanyBrand ? derivedBrandName : "Personal Brand"}
+                    </span>
+                    {state.hasCompanyBrand && domain ? (
+                      <span className="text-[11px] text-muted truncate">
+                        {domain}
+                      </span>
+                    ) : null}
+                    {displayFontDraft ? (
+                      <span className="text-[11px] text-ink-soft hidden sm:inline shrink-0">
+                        · {displayFontDraft} / {bodyFontDraft}
+                      </span>
+                    ) : null}
+                    {state.hasCompanyBrand &&
+                    state.siteCrawlStatus === "running" ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-medium text-cobalt bg-cobalt/10 px-2 py-0.5 rounded-full shrink-0">
+                        <span className="w-1.5 h-1.5 rounded-full bg-cobalt animate-pulse" />
+                        Scanning site…
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="text-xs text-muted line-clamp-2 leading-relaxed mt-1">
+                    {offerDraft ||
+                      (state.siteCrawlStatus === "running"
+                        ? "Scanning your website for positioning, colors, fonts & logo…"
+                        : "Click Edit to add your positioning summary & brand kit.")}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="hidden sm:flex items-center gap-1">
+                  {brandPaletteDots.slice(0, 4).map((hex) => (
+                    <span
+                      key={hex}
+                      title={hex}
+                      className="w-3 h-3 rounded-full border border-black/15"
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
                 <button
-                  key={hex}
                   type="button"
-                  aria-label={`Select color ${hex}`}
-                  onClick={() => void onPatchSynthesis({ primaryHex: hex })}
-                  className={`w-6 h-6 rounded-full cursor-pointer ${
-                    state.primaryHex.toUpperCase() === hex.toUpperCase()
-                      ? "ring-2 ring-offset-1 ring-ink"
-                      : ""
-                  }`}
-                  style={{ backgroundColor: hex }}
-                />
-              ))}
-            </div>
-          </div>
-
-          <div className="text-xs pt-0.5">
-            <div className="text-[10px] uppercase tracking-wider text-muted mb-0.5">
-              {state.hasCompanyBrand
-                ? "Extracted Offer & Positioning"
-                : "Primary Personal Brand Focus"}
-            </div>
-            <input
-              type="text"
-              defaultValue={defaultOffer}
-              onBlur={(e) =>
-                void onPatchSynthesis({
-                  extractedOfferSummary: e.target.value,
-                })
-              }
-              className="w-full text-ink leading-snug bg-transparent focus:outline-none focus:bg-paper/60 rounded px-1 -mx-1"
-            />
-          </div>
-        </div>
-
-        {/* Pillar 3 */}
-        <div className="bg-white border border-rule rounded-2xl p-4 space-y-2">
-          <div className="flex items-center justify-between pb-2 border-b border-rule">
-            <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cobalt">
-              3 · Captured From Voice Interview
-            </span>
-            <span className="text-[11px] font-medium text-emerald-800">
-              ✓ Grounded in Your Words
-            </span>
-          </div>
-          <div className="text-xs">
-            <div className="text-[10px] uppercase tracking-wider text-muted mb-0.5">
-              Core Take &amp; Real Proof
-            </div>
-            <textarea
-              rows={2}
-              defaultValue={state.voiceTakeOverride || defaultVoiceTake}
-              onBlur={(e) =>
-                void onPatchSynthesis({ voiceTakeOverride: e.target.value })
-              }
-              className="w-full text-ink leading-relaxed italic bg-transparent resize-none focus:outline-none focus:bg-paper/60 rounded px-1 -mx-1"
-            />
-          </div>
-        </div>
-
-        {/* Pillar 4 */}
-        <div className="bg-white border border-rule rounded-2xl p-4 space-y-2">
-          <div className="flex items-center justify-between pb-2 border-b border-rule">
-            <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-purple-800">
-              4 · Autonomous Visual Engine
-            </span>
-            <span className="text-[11px] font-medium text-ink">
-              {state.visualTheme} · Auto 4:5 ✓
-            </span>
-          </div>
-          <div className="text-xs">
-            <div className="text-[10px] uppercase tracking-wider text-muted mb-1.5">
-              Post-Matched Graphics &amp; Default Backdrop
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {THEME_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() =>
-                    void onPatchSynthesis({ visualTheme: opt.value })
-                  }
-                  className={`tap-pill px-2.5 py-1 text-[11px] font-medium rounded-full border border-rule bg-paper ${
-                    state.visualTheme === opt.value ? "selected" : ""
-                  }`}
+                  onClick={() => toggleRow("brand")}
+                  className="text-xs font-medium text-muted hover:text-ink transition-colors cursor-pointer"
                 >
-                  {opt.shortLabel}
+                  {expandedRow === "brand" ? "Done" : "Edit"}
                 </button>
-              ))}
+              </div>
             </div>
-          </div>
-        </div>
-      </div>
 
-      {/* Writing Voice Picker */}
-      <div className="mt-3.5 bg-white border border-rule rounded-2xl p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <div>
-            <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cobalt">
-              Writing Voice
-            </span>
-            <div className="text-xs text-ink-soft mt-0.5">
-              Use your own voice, search {allLibraryCreators.length} creators in
-              our library, or add a LinkedIn link
+            {expandedRow === "brand" ? (
+              <div className="mt-3 pt-3 border-t border-rule/60 sm:pl-32 space-y-3">
+                {/* Brand Name + Logo Upload */}
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-2.5">
+                    {state.logoUrl && !logoImgFailed ? (
+                      <img
+                        src={state.logoUrl}
+                        alt={brandNameDraft}
+                        onError={() => setLogoImgFailed(true)}
+                        className="w-9 h-9 rounded-lg object-contain bg-surface border border-rule"
+                      />
+                    ) : (
+                      <span
+                        className="w-9 h-9 rounded-lg text-paper font-serif text-sm font-semibold inline-flex items-center justify-center"
+                        style={{ backgroundColor: state.primaryHex }}
+                      >
+                        {brandNameDraft.slice(0, 2).toUpperCase()}
+                      </span>
+                    )}
+                    <label className="px-2.5 py-1.5 rounded-lg border border-rule bg-paper hover:border-ink text-[11px] font-medium text-ink cursor-pointer transition-colors">
+                      Upload logo
+                      <input
+                        type="file"
+                        accept="image/svg+xml,image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        onChange={(e) =>
+                          handleLogoUpload(e.target.files?.[0] ?? null)
+                        }
+                      />
+                    </label>
+                  </div>
+
+                  <div className="flex-1 min-w-[160px]">
+                    <label className="block text-[10px] font-medium text-muted mb-0.5">
+                      Brand Name
+                    </label>
+                    <input
+                      type="text"
+                      value={brandNameDraft}
+                      onChange={(e) => setBrandNameDraft(e.target.value)}
+                      onBlur={(e) =>
+                        void onPatchSynthesis({ brandName: e.target.value })
+                      }
+                      className="clean-input w-full rounded-lg px-2.5 py-1 text-xs text-ink"
+                    />
+                  </div>
+                </div>
+
+                {/* Extracted Palette */}
+                <div>
+                  <div className="text-[11px] font-medium text-muted mb-1.5">
+                    Brand Color Palette
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {[
+                      {
+                        label: "Primary",
+                        val: state.primaryHex,
+                        key: "primaryHex" as const,
+                      },
+                      {
+                        label: "Accent",
+                        val: state.secondaryHex || state.primaryHex,
+                        key: "secondaryHex" as const,
+                      },
+                      {
+                        label: "Surface",
+                        val: state.paperHex || "#F7F6F2",
+                        key: "paperHex" as const,
+                      },
+                      {
+                        label: "Ink",
+                        val: state.inkHex || "#121210",
+                        key: "inkHex" as const,
+                      },
+                    ].map((swatch) => (
+                      <label
+                        key={swatch.key}
+                        className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-rule bg-paper text-[11px] cursor-pointer hover:border-ink/50"
+                      >
+                        <input
+                          type="color"
+                          value={swatch.val}
+                          onChange={(e) =>
+                            void onPatchSynthesis({
+                              [swatch.key]: e.target.value.toUpperCase(),
+                            })
+                          }
+                          className="w-4 h-4 rounded border-0 p-0 bg-transparent cursor-pointer"
+                        />
+                        <span className="text-muted">{swatch.label}</span>
+                        <span className="font-mono text-[10px] text-ink">
+                          {swatch.val}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Extracted Typography */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] font-medium text-muted mb-0.5">
+                      Display Font
+                    </label>
+                    <input
+                      type="text"
+                      value={displayFontDraft}
+                      onChange={(e) => setDisplayFontDraft(e.target.value)}
+                      onBlur={(e) =>
+                        void onPatchSynthesis({ displayFont: e.target.value })
+                      }
+                      className="clean-input w-full rounded-lg px-2.5 py-1 text-xs text-ink"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-medium text-muted mb-0.5">
+                      Body Font
+                    </label>
+                    <input
+                      type="text"
+                      value={bodyFontDraft}
+                      onChange={(e) => setBodyFontDraft(e.target.value)}
+                      onBlur={(e) =>
+                        void onPatchSynthesis({ bodyFont: e.target.value })
+                      }
+                      className="clean-input w-full rounded-lg px-2.5 py-1 text-xs text-ink"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-muted mb-1">
+                    {state.hasCompanyBrand
+                      ? "Offer & Positioning"
+                      : "Primary Brand Focus"}
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={offerDraft}
+                    onChange={(e) => {
+                      setOfferEditedByUser(true);
+                      setOfferDraft(e.target.value);
+                    }}
+                    onBlur={(e) =>
+                      void onPatchSynthesis({
+                        extractedOfferSummary: e.target.value,
+                      })
+                    }
+                    placeholder="What your company builds, who it serves, and why buyers trust it…"
+                    className="clean-input w-full rounded-xl px-3 py-2 text-xs text-ink leading-relaxed resize-none"
+                  />
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {/* Row 3: Core Story */}
+          <div className="flex-1 flex flex-col justify-center p-4 sm:px-5 sm:py-4">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-4 min-w-0 flex-1">
+                <span className="text-xs font-medium text-muted sm:w-28 shrink-0">
+                  Core Story
+                </span>
+                {storyDraft.trim() ? (
+                  <p className="text-xs text-ink-soft leading-relaxed line-clamp-2 italic min-w-0 flex-1">
+                    {storyDraft}
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted leading-relaxed min-w-0 flex-1">
+                    No personal story added yet — click Edit to add a contrarian
+                    take or proof point, or we’ll write posts directly from your
+                    site &amp; positioning.
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => toggleRow("story")}
+                className="text-xs font-medium text-muted hover:text-ink transition-colors shrink-0 cursor-pointer"
+              >
+                {expandedRow === "story" ? "Done" : "Edit"}
+              </button>
             </div>
-          </div>
 
-          <button
-            type="button"
-            onClick={() => void onPatchSynthesis({ selectedVoiceId: "own" })}
-            className={`tap-pill flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-rule bg-paper text-xs font-medium ${
-              state.selectedVoiceId === "own" ? "selected" : ""
-            }`}
-          >
-            <span className="w-5 h-5 rounded-full bg-cobalt text-white text-[9px] font-semibold flex items-center justify-center">
-              ME
-            </span>
-            <span>
-              {state.linkedinAccount
-                ? `My own voice (${state.analyzedPostsCount} posts)`
-                : "My own voice"}
-            </span>
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mb-3">
-          <div className="relative flex items-center">
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search creator library (Sahil, Elena, Hormozi...)"
-              className="clean-input w-full rounded-xl pl-3.5 pr-24 py-2 text-xs text-ink"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                if (searchQuery || showAllCreators) {
-                  setSearchQuery("");
-                  setShowAllCreators(false);
-                } else {
-                  setShowAllCreators(true);
-                }
-              }}
-              className="absolute right-2.5 text-[11px] font-medium text-cobalt hover:underline cursor-pointer"
-            >
-              {searchQuery || showAllCreators
-                ? "Clear"
-                : `Browse (${allLibraryCreators.length})`}
-            </button>
-          </div>
-
-          <div className="flex gap-1.5">
-            <input
-              type="url"
-              value={cloneUrl}
-              onChange={(e) => setCloneUrl(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  handleCloneSubmit();
-                }
-              }}
-              placeholder="Add via link: linkedin.com/in/creator..."
-              className="clean-input flex-1 min-w-0 rounded-xl px-3 py-2 text-xs text-ink"
-            />
-            <button
-              type="button"
-              disabled={isCloning}
-              onClick={handleCloneSubmit}
-              className="px-3.5 py-2 bg-ink hover:bg-cobalt disabled:opacity-60 text-paper text-xs font-medium rounded-xl transition-colors shrink-0 cursor-pointer"
-            >
-              {isCloning ? "Cloning..." : "+ Add voice"}
-            </button>
-          </div>
-        </div>
-
-        {searchQuery || showAllCreators ? (
-          <div className="flex items-center justify-between text-[11px] text-muted mb-2 px-0.5">
-            <span>
-              {searchQuery
-                ? `${visibleCreators.length} creator${visibleCreators.length === 1 ? "" : "s"} matching “${searchQuery}”`
-                : `Browsing full library (${visibleCreators.length} creators)`}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setSearchQuery("");
-                setShowAllCreators(false);
-              }}
-              className="text-cobalt hover:underline cursor-pointer"
-            >
-              Reset to top 4
-            </button>
-          </div>
-        ) : null}
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          {visibleCreators.length === 0 ? (
-            <div className="col-span-2 sm:col-span-4 py-4 px-4 rounded-xl border border-dashed border-rule bg-paper text-center text-xs text-muted">
-              No creator named “{searchQuery}” in library yet — paste their{" "}
-              <strong>linkedin.com/in/...</strong> link on the right to add
-              their voice!
-            </div>
-          ) : (
-            visibleCreators.map((creator) => {
-              const isSelected = state.selectedVoiceId === creator.id;
-              return (
-                <button
-                  key={creator.id}
-                  type="button"
-                  onClick={() =>
-                    void onPatchSynthesis({ selectedVoiceId: creator.id })
+            {expandedRow === "story" ? (
+              <div className="mt-3 pt-3 border-t border-rule/60 sm:pl-32">
+                <textarea
+                  rows={2}
+                  value={storyDraft}
+                  onChange={(e) => setStoryDraft(e.target.value)}
+                  onBlur={(e) =>
+                    void onPatchSynthesis({ voiceTakeOverride: e.target.value })
                   }
-                  className={`tap-card text-left px-3 py-2.5 rounded-xl border border-rule bg-paper flex items-center gap-2.5 ${
-                    isSelected ? "selected" : ""
+                  placeholder="Optional: paste a real conviction, customer story, or proof point…"
+                  className="clean-input w-full rounded-xl px-3 py-2 text-xs text-ink leading-relaxed resize-none"
+                />
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Right Column: Dedicated Writing Voice Panel */}
+        <div className="lg:col-span-5 bg-white border border-rule rounded-2xl p-5 shadow-[0_2px_16px_rgba(18,18,16,0.03)] flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-3.5">
+              <span className="text-xs font-semibold text-ink">
+                Writing Voice
+              </span>
+
+              <div className="inline-flex items-center p-1 rounded-xl bg-surface/90 border border-rule/80">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void onPatchSynthesis({ selectedVoiceId: "own" });
+                    setVoicePanelMode("own");
+                  }}
+                  className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
+                    voicePanelMode === "own"
+                      ? "bg-white text-ink shadow-xs"
+                      : "text-ink-soft hover:text-ink"
                   }`}
                 >
+                  {state.selectedVoiceId === "own" ? (
+                    <span className="text-emerald-700 text-[11px]">✓</span>
+                  ) : null}
+                  <span>My own voice</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setVoicePanelMode("creator")}
+                  className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${
+                    voicePanelMode === "creator"
+                      ? "bg-white text-ink shadow-xs"
+                      : "text-ink-soft hover:text-ink"
+                  }`}
+                >
+                  {activeVoiceSelection ? (
+                    <>
+                      <span className="text-emerald-700 text-[11px]">✓</span>
+                      <span className="max-w-[110px] truncate">
+                        {activeVoiceSelection.name}
+                      </span>
+                    </>
+                  ) : (
+                    <span>Creator style</span>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {voicePanelMode === "own" ? (
+              <div className="space-y-3.5">
+                <div className="rounded-xl bg-paper/75 border border-rule/80 p-3.5 flex items-start gap-3">
                   <span
-                    className="w-9 h-9 rounded-full text-white text-[11px] font-semibold inline-flex items-center justify-center shrink-0 overflow-hidden"
-                    style={{ backgroundColor: creator.avatarBg }}
+                    className="w-9 h-9 rounded-full text-paper text-xs font-semibold inline-flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: state.primaryHex }}
                   >
-                    {creator.initials}
+                    ME
                   </span>
                   <div className="min-w-0">
-                    <div className="text-xs font-semibold truncate">
-                      {creator.name}
+                    <div className="text-xs font-semibold text-ink">
+                      Writing in your calibrated voice
                     </div>
-                    <div className="sub text-[11px] text-muted truncate">
-                      {creator.shortTag}
-                    </div>
+                    <p className="text-xs text-muted leading-relaxed mt-0.5">
+                      {state.linkedinAccount
+                        ? `Trained on your ${state.analyzedPostsCount} past LinkedIn posts, chosen tone, and guardrails.`
+                        : "Grounded in your chosen tone, story, and anti-cringe guardrails."}
+                    </p>
                   </div>
-                </button>
-              );
-            })
-          )}
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-[11px] text-muted mb-2">
+                    <span>Or try a matched creator voice:</span>
+                    <button
+                      type="button"
+                      onClick={() => setVoicePanelMode("creator")}
+                      className="text-cobalt font-medium hover:underline cursor-pointer"
+                    >
+                      Browse all ({allIcpCreators.length}) →
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {quickPreviewCreators.map((creator) => (
+                      <button
+                        key={creator.id}
+                        type="button"
+                        onClick={() => {
+                          void onPatchSynthesis({
+                            selectedVoiceId: creator.id,
+                          });
+                          setVoicePanelMode("creator");
+                        }}
+                        className="text-left px-3 py-2 rounded-xl border border-rule/80 bg-paper/45 hover:bg-paper hover:border-muted/60 transition-colors flex items-center justify-between gap-2.5 cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <CreatorVoiceAvatar
+                            voice={creator}
+                            sizeClass="w-7 h-7"
+                          />
+                          <div className="min-w-0">
+                            <span className="text-xs font-medium text-ink truncate block">
+                              {creator.name}
+                            </span>
+                          </div>
+                        </div>
+                        <span className="text-[11px] text-muted truncate max-w-[140px]">
+                          {creator.shortTag}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="inline-flex items-center gap-1">
+                    {[
+                      {
+                        key: "icp_creators" as const,
+                        label: `Top (${icpCreators.length})`,
+                      },
+                      {
+                        key: "all_creators" as const,
+                        label: `All (${allIcpCreators.length})`,
+                      },
+                    ].map((tab) => (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        onClick={() => setVoiceTab(tab.key)}
+                        className={`px-2 py-1 text-[11px] font-medium rounded-lg transition-colors cursor-pointer ${
+                          voiceTab === tab.key
+                            ? "bg-ink text-paper"
+                            : "bg-paper text-ink-soft hover:text-ink border border-rule"
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <input
+                    type="search"
+                    value={voiceSearch}
+                    onChange={(e) => setVoiceSearch(e.target.value)}
+                    placeholder="Search…"
+                    className="clean-input rounded-lg px-2.5 py-1 text-xs text-ink w-28 sm:w-32"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-1.5 max-h-[154px] overflow-y-auto pr-1">
+                  {visibleVoices.map((voice) => {
+                    const isSelected = state.selectedVoiceId === voice.id;
+                    return (
+                      <button
+                        key={voice.id}
+                        type="button"
+                        onClick={() =>
+                          void onPatchSynthesis({ selectedVoiceId: voice.id })
+                        }
+                        className={`text-left px-3 py-2 rounded-xl border transition-colors flex items-center justify-between gap-2.5 cursor-pointer ${
+                          isSelected
+                            ? "bg-white border-ink shadow-xs"
+                            : "bg-paper/65 border-rule hover:bg-white hover:border-muted/60"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <CreatorVoiceAvatar
+                            voice={voice}
+                            sizeClass="w-7 h-7"
+                          />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-ink truncate">
+                              {voice.name}
+                            </div>
+                            <div className="text-[11px] text-muted truncate">
+                              {voice.shortTag}
+                            </div>
+                          </div>
+                        </div>
+
+                        {isSelected ? (
+                          <span className="w-4 h-4 rounded-full bg-ink text-paper text-[10px] flex items-center justify-center shrink-0">
+                            ✓
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="pt-2 border-t border-rule/60 flex gap-1.5">
+                  <input
+                    type="url"
+                    value={cloneUrl}
+                    onChange={(e) => setCloneUrl(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleCloneSubmit();
+                      }
+                    }}
+                    placeholder="Paste LinkedIn URL to clone…"
+                    className="clean-input flex-1 min-w-0 rounded-xl px-2.5 py-1.5 text-xs text-ink"
+                  />
+                  <button
+                    type="button"
+                    disabled={isCloning}
+                    onClick={handleCloneSubmit}
+                    className="px-3 py-1.5 bg-ink hover:bg-cobalt disabled:opacity-60 text-paper text-xs font-medium rounded-xl transition-colors shrink-0 cursor-pointer"
+                  >
+                    {isCloning ? "…" : "Clone"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      <div className="mt-5 flex items-center justify-between">
+      {/* Primary Action Bar — Anchored & Always Above the Fold */}
+      <div className="mt-5 flex flex-col-reverse sm:flex-row items-center justify-between gap-3">
         <button
           type="button"
           onClick={onBack}
-          className="text-xs text-muted hover:text-ink cursor-pointer"
+          className="text-xs text-muted hover:text-ink transition-colors cursor-pointer"
         >
           ← Back
         </button>
+
         <button
           type="button"
-          disabled={isGenerating}
+          disabled={isGenerating || Boolean(generateProgress?.active)}
           onClick={() => startGenerate(onGenerateStarterPosts)}
-          className="px-8 py-3.5 bg-ink hover:bg-cobalt disabled:opacity-60 text-paper text-sm font-medium rounded-xl transition-colors cursor-pointer"
+          className="w-full sm:w-auto px-7 py-3 bg-ink hover:bg-cobalt disabled:opacity-75 text-paper text-sm font-medium rounded-xl transition-colors shadow-xs cursor-pointer inline-flex items-center justify-center gap-2.5"
         >
-          {isGenerating
-            ? "Generating 3 Posts + Visuals…"
-            : activeVoiceName
-              ? `Generate 3 Posts in ${activeVoiceName}’s Style →`
-              : "Generate My First 3 Posts + Visuals →"}
+          {generateProgress?.active ? (
+            <>
+              <CircularProgressSpinner
+                percent={generateProgress.percent}
+                size="xs"
+                tone="light"
+              />
+              <span>
+                {generateProgress.label || "Generating 3 Posts + Visuals…"}
+              </span>
+            </>
+          ) : isGenerating ? (
+            "Generating 3 Posts + Visuals…"
+          ) : activeVoiceSelection ? (
+            activeVoiceSelection.isCustomCloned ? (
+              `Generate 3 Posts in ${activeVoiceSelection.name}’s Style →`
+            ) : (
+              `Generate 3 Posts in ${activeVoiceSelection.name} Mode →`
+            )
+          ) : (
+            "Generate My First 3 Posts + Visuals →"
+          )}
         </button>
       </div>
     </section>

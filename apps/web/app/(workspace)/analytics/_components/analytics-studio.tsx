@@ -4,6 +4,10 @@ import type { AnalyticsRangeKey, AnalyticsSortKey } from "@brandtopost/db";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import {
+  CircularProgressSpinner,
+  useTimedStageProgress,
+} from "../../../_components/progress-spinner";
+import {
   getAnalyticsWorkspaceSnapshotAction,
   mintWorkspaceMcpTokenAction,
   openStripeBillingPortalAction,
@@ -38,8 +42,13 @@ export function AnalyticsStudio({
   );
   const [isPending, startTransition] = useTransition();
   const [toast, setToast] = useState<string | null>(null);
+  const syncProgress = useTimedStageProgress([
+    { upToPercent: 35, label: "Connecting to LinkedIn…" },
+    { upToPercent: 75, label: "Fetching post metrics…" },
+    { upToPercent: 95, label: "Computing rollups…" },
+  ]);
 
-  const { ws, analytics, mcpConnections, usageSummary, mcpEndpointUrl } =
+  const { ws, analytics, mcpConnections, usageSummary, mcpEndpointUrl, linkedinConnected } =
     snapshot;
 
   useEffect(() => {
@@ -87,7 +96,11 @@ export function AnalyticsStudio({
       [...analytics.posts].sort((a, b) => {
         if (sortBy === "comments") return b.comments - a.comments;
         if (sortBy === "outlier") return b.outlier - a.outlier;
-        return b.impressions - a.impressions;
+        if (b.impressions !== a.impressions) return b.impressions - a.impressions;
+        return (
+          b.likes + b.comments * 2 + b.reposts * 3 -
+          (a.likes + a.comments * 2 + a.reposts * 3)
+        );
       }),
     [analytics.posts, sortBy]
   );
@@ -162,22 +175,52 @@ export function AnalyticsStudio({
                 );
               })}
             </div>
-            <button
-              type="button"
-              disabled={isPending}
-              onClick={() => {
-                startTransition(async () => {
-                  const snap = await syncAnalyticsNowAction({ range });
-                  setSnapshot(snap);
-                  showToast(
-                    "Synced latest LinkedIn metrics via bundle.social API"
-                  );
-                });
-              }}
-              className="px-3 py-1.5 bg-white border border-rule hover:border-ink text-xs font-medium rounded-lg text-ink transition-colors disabled:opacity-60"
-            >
-              {isPending ? "Syncing…" : "Sync LinkedIn"}
-            </button>
+            {linkedinConnected ? (
+              <button
+                type="button"
+                disabled={isPending || syncProgress.isRunning}
+                onClick={() => {
+                  void syncProgress.runWithProgress(async () => {
+                    try {
+                      const snap = await syncAnalyticsNowAction({ range });
+                      setSnapshot(snap);
+                      showToast(
+                        snap.error ??
+                          snap.notice ??
+                          "Synced latest LinkedIn metrics"
+                      );
+                    } catch (err) {
+                      showToast(
+                        err instanceof Error
+                          ? err.message
+                          : "Could not sync LinkedIn right now — try again."
+                      );
+                    }
+                  });
+                }}
+                className="px-3 py-1.5 bg-white border border-rule hover:border-ink text-xs font-medium rounded-lg text-ink transition-colors disabled:opacity-75 inline-flex items-center gap-1.5"
+              >
+                {syncProgress.isRunning ? (
+                  <>
+                    <CircularProgressSpinner
+                      percent={syncProgress.progress.percent}
+                      size="xs"
+                      tone="dark"
+                    />
+                    <span>Syncing…</span>
+                  </>
+                ) : (
+                  "Sync LinkedIn"
+                )}
+              </button>
+            ) : (
+              <a
+                href="/api/linkedin/connect?returnTo=/analytics"
+                className="px-3 py-1.5 bg-linkedin hover:bg-cobalt text-white text-xs font-medium rounded-lg transition-colors"
+              >
+                Connect LinkedIn →
+              </a>
+            )}
           </div>
         ) : (
           <div className="flex items-center gap-1.5 text-xs text-muted shrink-0">
@@ -193,6 +236,16 @@ export function AnalyticsStudio({
           /* TAB 1: LINKEDIN ANALYTICS (Full-Width, Un-Boxed Editorial)    */
           /* ============================================================= */
           <div className="max-w-[1440px] mx-auto space-y-8">
+            {analytics.syncNotice && (
+              <div className="px-4 py-2.5 rounded-xl bg-surface/80 border border-rule text-xs text-ink-soft flex items-center justify-between gap-3">
+                <span>{analytics.syncNotice}</span>
+                {analytics.lastSyncedAtIso && (
+                  <span className="font-mono text-[10.5px] text-muted shrink-0">
+                    Last sync · {new Date(analytics.lastSyncedAtIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                  </span>
+                )}
+              </div>
+            )}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 lg:gap-0 lg:divide-x divide-rule pb-7 border-b border-rule">
               {activeRangeData.kpis.map((kpi, idx) => (
                 <div
@@ -238,35 +291,43 @@ export function AnalyticsStudio({
                 </div>
 
                 <div className="h-48 pt-6 flex items-end gap-2.5 border-b border-rule pb-2">
-                  {activeRangeData.bars.map((bar) => {
-                    const pct = Math.max(
-                      10,
-                      Math.round((bar.val / maxBarValue) * 100)
-                    );
-                    return (
-                      <div
-                        key={bar.label}
-                        className="flex-1 flex flex-col items-center justify-end gap-2 h-full group"
-                      >
-                        <div className="w-full flex-1 flex items-end justify-center relative">
-                          <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute -top-5 font-mono text-[10px] font-semibold text-ink whitespace-nowrap">
-                            {bar.val.toLocaleString()}
+                  {activeRangeData.bars.length === 0 ? (
+                    <div className="w-full h-full flex items-center justify-center text-xs text-muted">
+                      {linkedinConnected
+                        ? "No LinkedIn reach history synced for this range yet."
+                        : "Connect your LinkedIn account to pull real reach trends."}
+                    </div>
+                  ) : (
+                    activeRangeData.bars.map((bar, barIdx) => {
+                      const pct = Math.max(
+                        10,
+                        Math.round((bar.val / maxBarValue) * 100)
+                      );
+                      return (
+                        <div
+                          key={`${bar.label}-${barIdx}`}
+                          className="flex-1 flex flex-col items-center justify-end gap-2 h-full group"
+                        >
+                          <div className="w-full flex-1 flex items-end justify-center relative">
+                            <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute -top-5 font-mono text-[10px] font-semibold text-ink whitespace-nowrap">
+                              {bar.val.toLocaleString()}
+                            </span>
+                            <div
+                              style={{ height: `${pct}%` }}
+                              className={`w-full max-w-[44px] rounded-t-md transition-all ${
+                                bar.peak
+                                  ? "bg-cobalt"
+                                  : "bg-ink/80 group-hover:bg-ink"
+                              }`}
+                            />
+                          </div>
+                          <span className="font-mono text-[10px] text-muted">
+                            {bar.label}
                           </span>
-                          <div
-                            style={{ height: `${pct}%` }}
-                            className={`w-full max-w-[44px] rounded-t-md transition-all ${
-                              bar.peak
-                                ? "bg-cobalt"
-                                : "bg-ink/80 group-hover:bg-ink"
-                            }`}
-                          />
                         </div>
-                        <span className="font-mono text-[10px] text-muted">
-                          {bar.label}
-                        </span>
-                      </div>
-                    );
-                  })}
+                      );
+                    })
+                  )}
                 </div>
               </div>
 
@@ -401,62 +462,75 @@ export function AnalyticsStudio({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-rule/70">
-                    {sortedPosts.map((row) => (
-                      <tr
-                        key={row.id}
-                        className="hover:bg-surface/40 transition-colors"
-                      >
-                        <td className="py-3.5 pr-4 font-medium text-[13px] text-ink max-w-md">
-                          {row.hook}
-                        </td>
-                        <td className="py-3.5 px-3 font-mono text-[11px] text-muted whitespace-nowrap">
-                          {row.dateLabel}
-                        </td>
-                        <td className="py-3.5 px-3 text-ink-soft whitespace-nowrap">
-                          {row.format}
-                        </td>
-                        <td className="py-3.5 px-3 text-ink-soft whitespace-nowrap">
-                          {row.voice}
-                        </td>
-                        <td className="py-3.5 px-3 text-right font-mono text-ink font-medium">
-                          {row.impressions.toLocaleString()}
-                        </td>
-                        <td className="py-3.5 px-3 text-right font-mono text-ink-soft">
-                          {row.likes}
-                        </td>
-                        <td className="py-3.5 px-3 text-right font-mono text-ink-soft">
-                          {row.comments}
-                        </td>
-                        <td className="py-3.5 px-3 text-right">
-                          <span
-                            className={`font-mono text-[11px] font-semibold ${
-                              row.outlier >= 2.0
-                                ? "text-emerald-700"
-                                : "text-muted"
-                            }`}
-                          >
-                            {row.outlier.toFixed(1)}×
-                          </span>
-                        </td>
-                        <td className="py-3.5 pl-4 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            disabled={isPending}
-                            onClick={() => {
-                              startTransition(async () => {
-                                await repurposeAnalyticsPostAction({
-                                  analyticsRowId: row.id,
-                                });
-                                router.push("/posts");
-                              });
-                            }}
-                            className="text-xs font-medium text-cobalt hover:underline"
-                          >
-                            Repurpose →
-                          </button>
+                    {sortedPosts.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={9}
+                          className="py-10 text-center text-xs text-muted"
+                        >
+                          {linkedinConnected
+                            ? "No published posts synced yet. Click Sync LinkedIn above once your first posts go live."
+                            : "Connect your LinkedIn account to sync real post impressions and engagement."}
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      sortedPosts.map((row) => (
+                        <tr
+                          key={row.id}
+                          className="hover:bg-surface/40 transition-colors"
+                        >
+                          <td className="py-3.5 pr-4 font-medium text-[13px] text-ink max-w-md">
+                            {row.hook}
+                          </td>
+                          <td className="py-3.5 px-3 font-mono text-[11px] text-muted whitespace-nowrap">
+                            {row.dateLabel}
+                          </td>
+                          <td className="py-3.5 px-3 text-ink-soft whitespace-nowrap">
+                            {row.format}
+                          </td>
+                          <td className="py-3.5 px-3 text-ink-soft whitespace-nowrap">
+                            {row.voice}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono text-ink font-medium">
+                            {row.impressions.toLocaleString()}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono text-ink-soft">
+                            {row.likes}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono text-ink-soft">
+                            {row.comments}
+                          </td>
+                          <td className="py-3.5 px-3 text-right">
+                            <span
+                              className={`font-mono text-[11px] font-semibold ${
+                                row.outlier >= 2.0
+                                  ? "text-emerald-700"
+                                  : "text-muted"
+                              }`}
+                            >
+                              {row.outlier.toFixed(1)}×
+                            </span>
+                          </td>
+                          <td className="py-3.5 pl-4 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={() => {
+                                startTransition(async () => {
+                                  await repurposeAnalyticsPostAction({
+                                    analyticsRowId: row.id,
+                                  });
+                                  router.push("/posts");
+                                });
+                              }}
+                              className="text-xs font-medium text-cobalt hover:underline"
+                            >
+                              Repurpose →
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>

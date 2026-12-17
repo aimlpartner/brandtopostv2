@@ -254,27 +254,29 @@ export function CalendarStudio({
   }, [toast]);
 
   useEffect(() => {
-    function onDocMouseDown(e: MouseEvent) {
+    if (!openMenu) return;
+    function onDocPointerDown(e: PointerEvent) {
+      const target = e.target;
       if (
-        headerRef.current &&
-        e.target instanceof Node &&
-        !headerRef.current.contains(e.target)
+        target instanceof Element &&
+        target.closest(`[data-dropdown-menu="${openMenu}"]`)
       ) {
-        setOpenMenu(null);
+        return;
       }
+      setOpenMenu(null);
     }
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         setOpenMenu(null);
       }
     }
-    document.addEventListener("mousedown", onDocMouseDown);
+    document.addEventListener("pointerdown", onDocPointerDown);
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("mousedown", onDocMouseDown);
+      document.removeEventListener("pointerdown", onDocPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [openMenu]);
 
   // Realtime SSE listener for background publish / webhook updates
   useEffect(() => {
@@ -1260,7 +1262,7 @@ export function CalendarStudio({
             </button>
 
             {/* Custom Month/Year Popover (Zero <select>) */}
-            <div className="relative">
+            <div className="relative" data-dropdown-menu="month">
               <button
                 type="button"
                 onClick={() =>
@@ -1386,7 +1388,7 @@ export function CalendarStudio({
             </div>
 
             {/* Custom Filters Popover */}
-            <div className="relative">
+            <div className="relative" data-dropdown-menu="filters">
               <button
                 type="button"
                 onClick={() =>
@@ -1511,7 +1513,7 @@ export function CalendarStudio({
               </span>
             </div>
 
-            <div className="relative">
+            <div className="relative" data-dropdown-menu="tz">
               <button
                 type="button"
                 onClick={() =>

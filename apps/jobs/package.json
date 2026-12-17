@@ -4,12 +4,19 @@
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
+  "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
   "scripts": {
     "build": "tsup src/index.ts --format esm --dts --clean",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "lint": "eslint src trigger.config.ts"
+    "lint": "eslint src"
   },
   "dependencies": {
     "@brandtopost/ai": "workspace:*",
@@ -21,7 +28,7 @@
     "@brandtopost/observability": "workspace:*",
     "@brandtopost/providers": "workspace:*",
     "@brandtopost/render": "workspace:*",
-    "@trigger.dev/sdk": "^3.3.17",
+    "inngest": "^4.27.0",
     "zod": "^3.24.2"
   },
   "devDependencies": {

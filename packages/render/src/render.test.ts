@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   applyVisualQcFixAction,
+  buildFontHeadHtml,
   compileVisualSpecToHtml,
   computeElasticHeadlineFontSizePx,
   computeHexLuminance,
   computePerceivedLuminance,
   enforceSlideWordBudgets,
+  sanitizeAndWrapBespokeVisualHtml,
   selectContrastInkHex,
   solveContinuousSlidePlacement,
 } from "./index";
@@ -122,5 +124,222 @@ describe("@brandtopost/render", () => {
     const html = compileVisualSpecToHtml(fixed);
     expect(html).toContain("@page { size: 1080px 1350px; margin: 0; }");
     expect(html).toContain("<svg");
+  });
+
+  it("snaps long subtitles cleanly to sentence boundaries, embeds Google Fonts + scrims, and strips internal labels", () => {
+    const cleanSlides = enforceSlideWordBudgets([
+      {
+        slideIndex: 0,
+        kind: "single",
+        eyebrow: "AI ART-DIRECTED EDITORIAL 4:5 PLATE",
+        headline: "We said no to 11 requests.",
+        supportingText:
+          "14 users asked for 14 different features on Tuesday. Every single request sounded completely reasonable on the call until we looked at focus.",
+        layoutMode: "continuous_overlay",
+        solvedBox: { origin_x: 0.08, origin_y: 0.58, width: 0.82, height: 0.34 },
+        measuredLuminance: 40,
+        textInkHex: "#FAF7F2",
+        logoCorner: "top_left",
+        logoVariant: "monogram",
+      },
+    ]);
+
+    expect(cleanSlides[0]?.eyebrow).toBeUndefined();
+    expect(cleanSlides[0]?.supportingText).toBe(
+      "14 users asked for 14 different features on Tuesday."
+    );
+
+    const renderedHtml = compileVisualSpecToHtml(
+      {
+        version: 1,
+        aspectRatio: "4:5",
+        visualFamily: "editorial_still_life",
+        brandBlendUsed: true,
+        palette: {
+          paperHex: "#F7F6F2",
+          inkHex: "#121210",
+          accentHex: "#134E8E",
+        },
+        fonts: { displayFont: "Instrument Serif", bodyFont: "Inter" },
+        authorSignature: "Garvit Bansal",
+        slides: cleanSlides,
+      },
+      {
+        brandName: "KNWN",
+        plateDataUrlsBySlide: {
+          0: "data:image/jpeg;base64,/9j/4AAQ",
+        },
+      }
+    );
+
+    expect(renderedHtml).toContain("fonts.googleapis.com");
+    expect(renderedHtml).toContain("plate-scrim");
+    expect(renderedHtml).not.toContain("AI ART-DIRECTED EDITORIAL 4:5 PLATE");
+    expect(renderedHtml).not.toContain("QC ");
+  });
+
+  it("renders structured band-footer on bottom_paper_band and frosted panel on narrow continuous overlays", () => {
+    const bandHtml = compileVisualSpecToHtml(
+      {
+        version: 1,
+        aspectRatio: "4:5",
+        visualFamily: "editorial_still_life",
+        brandBlendUsed: true,
+        palette: {
+          paperHex: "#F7F6F2",
+          inkHex: "#121210",
+          accentHex: "#134E8E",
+        },
+        fonts: { displayFont: "Instrument Serif", bodyFont: "Inter" },
+        authorSignature: "Garvit Bansal",
+        slides: [
+          {
+            slideIndex: 0,
+            kind: "single",
+            eyebrow: "Crew Workflow",
+            headline: "Book verified production crews fast.",
+            supportingText: "Stop chasing groups at midnight before a shoot.",
+            layoutMode: "bottom_paper_band",
+            solvedBox: { origin_x: 0.065, origin_y: 0.72, width: 0.87, height: 0.24 },
+            measuredLuminance: 245,
+            textInkHex: "#121210",
+            logoCorner: "bottom_right",
+            logoVariant: "monogram",
+          },
+        ],
+      },
+      {
+        brandName: "KNWN",
+        plateDataUrlsBySlide: { 0: "data:image/jpeg;base64,/9j/4AAQ" },
+      }
+    );
+
+    expect(bandHtml).toContain('class="bottom-band"');
+    expect(bandHtml).toContain('class="band-footer"');
+    expect(bandHtml).toContain("Garvit Bansal · KNWN");
+
+    const narrowOverlayHtml = compileVisualSpecToHtml(
+      {
+        version: 1,
+        aspectRatio: "4:5",
+        visualFamily: "editorial_still_life",
+        brandBlendUsed: true,
+        palette: {
+          paperHex: "#F7F6F2",
+          inkHex: "#121210",
+          accentHex: "#134E8E",
+        },
+        fonts: { displayFont: "Instrument Serif", bodyFont: "Inter" },
+        authorSignature: "Garvit Bansal",
+        slides: [
+          {
+            slideIndex: 0,
+            kind: "single",
+            headline: "We said no to 11 requests.",
+            layoutMode: "continuous_overlay",
+            solvedBox: { origin_x: 0.45, origin_y: 0.48, width: 0.46, height: 0.34 },
+            measuredLuminance: 210,
+            textInkHex: "#121210",
+            logoCorner: "top_left",
+            logoVariant: "monogram",
+          },
+        ],
+      },
+      {
+        brandName: "KNWN",
+        plateDataUrlsBySlide: { 0: "data:image/jpeg;base64,/9j/4AAQ" },
+      }
+    );
+
+    expect(narrowOverlayHtml).toContain("backdrop-filter:blur(10px)");
+  });
+
+  it("builds resilient per-family font head HTML for Fontshare, Google Fonts, and extracted @font-face rules", () => {
+    const fonts = buildFontHeadHtml({
+      displayFont: "Instrument Serif",
+      bodyFont: "Satoshi",
+      extractedFontCssUrls: ["https://fonts.googleapis.com/css2?family=Syne:wght@700&display=swap"],
+      extractedFontFaceCss:
+        '@font-face { font-family: "CustomBrand"; src: url("https://cdn.example.com/brand.woff2") format("woff2"); }',
+    });
+
+    expect(fonts.headHtml).toContain("family=Instrument+Serif:ital@0;1");
+    expect(fonts.headHtml).not.toContain("Instrument+Serif:wght@700");
+    expect(fonts.headHtml).toContain("https://api.fontshare.com/v2/css?f[]=satoshi@400,500,600,700");
+    expect(fonts.headHtml).toContain("CustomBrand");
+    expect(fonts.displayStack).toContain("Instrument Serif");
+    expect(fonts.bodyStack).toContain("Satoshi");
+  });
+
+  it("sanitizes bespoke HTML/CSS compositions, preserves {{PLATE_0}} & {{BRAND_LOGO}}, and enforces exact brand CSS variables", () => {
+    const rejectedNoPlate = sanitizeAndWrapBespokeVisualHtml({
+      styleCss: ".slide { background: var(--brand-paper); }",
+      slidesHtml: '<section class="slide"><h1>Shipping fast systems</h1></section>',
+      expectedSlideCount: 1,
+      requirePlate0: true,
+      brandBlendUsed: true,
+      brandLogoDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      brandName: "MINIM",
+      expectedPrimaryHeadline: "Shipping fast systems",
+      palette: {
+        primaryHex: "#D94E28",
+        secondaryHex: "#1E3A34",
+        paperHex: "#F6F1E7",
+        inkHex: "#161412",
+      },
+      fonts: {
+        displayFont: "Syne",
+        bodyFont: "DM Sans",
+      },
+    });
+    expect(rejectedNoPlate).toEqual({ ok: false, reason: "missing_plate_token" });
+
+    const wrapped = sanitizeAndWrapBespokeVisualHtml({
+      styleCss: `
+        @import url("https://evil.test/hack.css");
+        .hero { color: var(--brand-ink); background: var(--brand-paper); }
+      `,
+      slidesHtml: `
+        <section class="slide" onclick="alert(1)">
+          <script>alert("xss")</script>
+          <img src="{{PLATE_0}}" class="bg" />
+          <img src="https://evil.example.com/tracker.png" class="bad" />
+          <h1>Cut review loops by half</h1>
+        </section>
+      `,
+      expectedSlideCount: 1,
+      requirePlate0: true,
+      plateDataUrlsBySlide: { 0: "data:image/jpeg;base64,/9j/4AAQ" },
+      brandBlendUsed: true,
+      brandLogoDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      brandName: "MINIM",
+      expectedPrimaryHeadline: "Cut review loops by half",
+      palette: {
+        primaryHex: "#D94E28",
+        secondaryHex: "#1E3A34",
+        paperHex: "#F6F1E7",
+        inkHex: "#161412",
+      },
+      fonts: {
+        displayFont: "Syne",
+        bodyFont: "DM Sans",
+      },
+    });
+
+    expect(wrapped.ok).toBe(true);
+    if (wrapped.ok) {
+      expect(wrapped.html).not.toContain("<script");
+      expect(wrapped.html).not.toContain("onclick=");
+      expect(wrapped.html).not.toContain("@import");
+      expect(wrapped.html).not.toContain("evil.example.com");
+      expect(wrapped.html).toContain("data:image/jpeg;base64,/9j/4AAQ");
+      expect(wrapped.html).toContain("data:image/png;base64,iVBORw0KGgo=");
+      expect(wrapped.html).toContain("--brand-primary: #D94E28");
+      expect(wrapped.html).toContain("--brand-paper: #F6F1E7");
+      expect(wrapped.html).toContain("--brand-ink: #161412");
+      expect(wrapped.html).toContain("'Syne'");
+      expect(wrapped.html).toContain("'DM Sans'");
+      expect(wrapped.html).toContain("@page { size: 1080px 1350px; margin: 0; }");
+    }
   });
 });

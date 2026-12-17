@@ -8,7 +8,7 @@ out/
 dist/
 build/
 .turbo/
-.trigger/
+.inngest/
 coverage/
 *.tsbuildinfo
 

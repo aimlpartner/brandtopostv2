@@ -4,7 +4,15 @@ import {
   Inter,
   JetBrains_Mono,
 } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
+
+const spaceGrotesk = localFont({
+  src: "./fonts/SpaceGrotesk-Variable.woff2",
+  variable: "--font-display",
+  weight: "500 700",
+  display: "swap",
+});
 
 const inter = Inter({
   variable: "--font-inter",
@@ -24,9 +32,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "BrandToPost — Request Early Access",
+  title: "BrandToPost | Turn Your Ideas Into Content That Sounds Like You",
   description:
-    "Speak naturally for two minutes after a call or on a walk. Turn your real stories into publish-ready posts, swipe carousels, and editorial visuals across every social channel.",
+    "Turn your expertise, voice notes and everyday ideas into consistent brand-aware content. Create, repurpose and plan content with BrandToPost.",
   icons: {
     icon: "/b2plogo-icon.png",
     shortcut: "/b2plogo-icon.png",
@@ -38,7 +46,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${inter.variable} ${instrumentSerif.variable} ${jetbrainsMono.variable} h-full antialiased`}
+      className={`${spaceGrotesk.variable} ${inter.variable} ${instrumentSerif.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-paper text-ink font-sans">
         {children}

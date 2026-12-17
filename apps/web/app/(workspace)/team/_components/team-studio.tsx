@@ -15,11 +15,11 @@ import {
 const TEAM_PROMPT_EXAMPLES: Record<"launch" | "hiring" | "milestone", string> =
   {
     launch:
-      "BrandToPost 1.0 launches with unlimited free voice interviews, bespoke 4:5 LinkedIn visuals, and a free ChatGPT/Claude MCP server at brandtopost.com.",
+      "We just launched our latest product update after listening to customer feedback over the last 6 weeks.",
     hiring:
       "We are hiring a founding product engineer (remote) who cares deeply about clean UX, fast shipping, and talking directly to users.",
     milestone:
-      "We just crossed 500 active B2B founders using BrandToPost to turn 2-minute voice notes into weekly LinkedIn posts with zero AI slop.",
+      "A customer shared how switching their workflow saved their team hours every week—here is what actually drove the result.",
   };
 
 export function TeamStudio({
@@ -58,7 +58,8 @@ export function TeamStudio({
   }, [toast]);
 
   useEffect(() => {
-    function onDocClick(e: MouseEvent) {
+    if (!addOpen) return;
+    function onDocPointerDown(e: PointerEvent) {
       if (
         popoverRef.current &&
         e.target instanceof Node &&
@@ -72,13 +73,13 @@ export function TeamStudio({
         setAddOpen(false);
       }
     }
-    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("pointerdown", onDocPointerDown);
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("pointerdown", onDocPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [addOpen]);
 
   const selectedMembers = voiceTeam.teamMembers.filter((m) => m.selected);
 
@@ -385,27 +386,29 @@ export function TeamStudio({
                 </div>
               </div>
 
-              <div className="flex items-center gap-3 shrink-0">
-                <button
-                  type="button"
-                  onClick={() =>
-                    void copyToClipboard(
-                      campaignPackUrl,
-                      "Copied no-login approval link for all teammates!"
-                    )
-                  }
-                  className="text-xs font-medium text-cobalt hover:underline cursor-pointer"
-                >
-                  Copy approval link for everyone (no login)
-                </button>
-                <Link
-                  href={`/r/${voiceTeam.activeCampaign.campaignShareToken}`}
-                  target="_blank"
-                  className="text-xs text-ink-soft hover:text-ink underline"
-                >
-                  Open pack ↗
-                </Link>
-              </div>
+              {voiceTeam.activeCampaign.campaignShareToken ? (
+                <div className="flex items-center gap-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void copyToClipboard(
+                        campaignPackUrl,
+                        "Copied no-login approval link for all teammates!"
+                      )
+                    }
+                    className="text-xs font-medium text-cobalt hover:underline cursor-pointer"
+                  >
+                    Copy approval link for everyone (no login)
+                  </button>
+                  <Link
+                    href={`/r/${voiceTeam.activeCampaign.campaignShareToken}`}
+                    target="_blank"
+                    className="text-xs text-ink-soft hover:text-ink underline"
+                  >
+                    Open pack ↗
+                  </Link>
+                </div>
+              ) : null}
             </div>
 
             {selectedMembers.length === 0 ? (

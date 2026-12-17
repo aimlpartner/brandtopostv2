@@ -217,7 +217,7 @@ Every tool below maps directly to a live feature in BrandToPost Phase 1 (strictl
 | **Database, Vector Search & Auth** | **Supabase** *(Postgres + `pgvector` + Google Auth)* | All workspace tables, My Brain / Brand DNA `.md` files, semantic Inspiration search & Google/email login | Free tier → Pro **`$25/mo`** (8 GB DB, 100k MAUs, 100 GB storage) | `$25` | `$50` |
 | **Web App & Free MCP Server** | **Vercel** | Hosts Next.js web app, API routes, and `https://mcp.brandtopost.com/mcp` (OAuth 2.1 PKCE) | Free Hobby → Pro **`$20/mo`** (1 TB transfer + `$20` included usage) | `$20` | `$25` |
 | **Media & Audio Storage** | **Cloudflare R2** | Stores PNGs, LinkedIn PDFs, brand SVG logos, and voice recordings with `$0` egress forever | Free `10 GB/mo` · `$0.015/GB-mo` · **`$0` egress** | `$0` | `$5` |
-| **Background Jobs & Cron** | **Trigger.dev** | Daily AI Phone Call cron + 30-min retries, Firecrawl/Apify jobs, exact-minute `bundle.social` scheduling, Auto First Comments | Free (`$5` credit) · Hobby **`$10/mo`** · Pro **`$50/mo`** | `$0–$10` | `$50` |
+| **Background Jobs & Cron** | **Inngest** | Daily AI Phone Call cron + 30-min retries, Firecrawl/Apify jobs, exact-minute `bundle.social` scheduling, Auto First Comments | Free (`50k` runs/mo, no card gate) · Pro **`$75/mo`** | `$0` | `$75` |
 | **Transactional Email** | **Resend** | Magic links, team review notifications, call recaps | Free (`3,000/mo`) · Pro **`$20/mo`** (50k emails) | `$0` | `$20` |
 | **Payments** | **Stripe** | Subscriptions & billing | `$0/mo` fixed (`2.9% + $0.30` per charge) | `$0` | `$0` |
 | **TOTAL ESTIMATED MONTHLY BURN** | **All Phase 1 Services Combined (10 Vendors · 1 Unified AI Key)** | — | — | **`~$122` (dev) / `$232` (live)** | **`~$830/mo`** |
