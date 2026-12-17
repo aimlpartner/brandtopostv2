@@ -43,7 +43,7 @@ describe("Phase 5 Web Routes: /api/webhooks/livekit & /api/public/* magic links"
     ]) {
       expect(evaluateRouteGate({ pathname, user: null })).toEqual({
         action: "redirect",
-        destination: "/waitlist",
+        destination: "/",
       });
     }
   });

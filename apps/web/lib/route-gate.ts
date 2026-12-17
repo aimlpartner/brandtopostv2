@@ -1,20 +1,18 @@
 import type { AuthenticatedSessionUser } from "@brandtopost/providers";
 
 /**
- * Production (main) waitlist-only launch gate:
- * Only the landing page (/), waitlist (/waitlist), /landing-v2 redirect, and
- * public waitlist API (/api/public/waitlist) are exposed. All login and
- * workspace routes redirect cleanly to /waitlist.
+ * Production (main) strict waitlist-only gate:
+ * Main domain serves ONLY the waitlist page (/ and /waitlist) and the public
+ * waitlist API (/api/public/waitlist). Every other route redirects to /.
  */
 const WAITLIST_PUBLIC_PREFIXES = [
   "/waitlist",
-  "/landing-v2",
   "/api/public/waitlist",
 ] as const;
 
 export type RouteGateDecision =
   | { action: "allow" }
-  | { action: "redirect"; destination: "/waitlist" };
+  | { action: "redirect"; destination: "/" };
 
 export function isPublicPathname(pathname: string): boolean {
   if (pathname === "/") {
@@ -33,5 +31,5 @@ export function evaluateRouteGate(input: {
     return { action: "allow" };
   }
 
-  return { action: "redirect", destination: "/waitlist" };
+  return { action: "redirect", destination: "/" };
 }

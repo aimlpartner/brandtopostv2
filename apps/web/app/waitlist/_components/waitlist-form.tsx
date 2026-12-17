@@ -76,7 +76,7 @@ export function WaitlistForm({
     null
   );
   const [referredBy, setReferredBy] = useState<string | null>(null);
-  const [shareUrl, setShareUrl] = useState("https://brandtopost.com/waitlist");
+  const [shareUrl, setShareUrl] = useState("https://brandtopost.com");
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedPost, setCopiedPost] = useState(false);
 
@@ -85,7 +85,7 @@ export function WaitlistForm({
   useEffect(() => {
     if (typeof window !== "undefined") {
       const origin = window.location.origin;
-      setShareUrl(`${origin}/waitlist`);
+      setShareUrl(origin);
       const refParam = new URLSearchParams(window.location.search).get("ref");
       if (refParam) {
         setReferredBy(refParam.trim());
@@ -132,7 +132,7 @@ export function WaitlistForm({
 
       if (json.signup?.referralCode && typeof window !== "undefined") {
         setShareUrl(
-          `${window.location.origin}/waitlist?ref=${encodeURIComponent(
+          `${window.location.origin}/?ref=${encodeURIComponent(
             json.signup.referralCode
           )}`
         );

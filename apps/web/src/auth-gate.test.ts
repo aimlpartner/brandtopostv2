@@ -2,14 +2,11 @@ import { describe, expect, it } from "vitest";
 import { evaluateRouteGate, isPublicPathname } from "../lib/route-gate";
 
 describe("@brandtopost/web waitlist-only route gate (main)", () => {
-  it("allows landing page, waitlist, landing-v2 redirect, and waitlist API", () => {
+  it("allows only /, /waitlist, and /api/public/waitlist", () => {
     expect(evaluateRouteGate({ pathname: "/", user: null })).toEqual({
       action: "allow",
     });
     expect(evaluateRouteGate({ pathname: "/waitlist", user: null })).toEqual({
-      action: "allow",
-    });
-    expect(evaluateRouteGate({ pathname: "/landing-v2", user: null })).toEqual({
       action: "allow",
     });
     expect(isPublicPathname("/api/public/waitlist")).toBe(true);
@@ -18,19 +15,13 @@ describe("@brandtopost/web waitlist-only route gate (main)", () => {
     ).toEqual({ action: "allow" });
   });
 
-  it("redirects login, onboarding, and workspace routes to /waitlist", () => {
-    expect(evaluateRouteGate({ pathname: "/login", user: null })).toEqual({
-      action: "redirect",
-      destination: "/waitlist",
-    });
-    expect(evaluateRouteGate({ pathname: "/posts", user: null })).toEqual({
-      action: "redirect",
-      destination: "/waitlist",
-    });
-    expect(evaluateRouteGate({ pathname: "/onboarding", user: null })).toEqual({
-      action: "redirect",
-      destination: "/waitlist",
-    });
+  it("redirects login, landing-v2, onboarding, and workspace routes to /", () => {
+    for (const pathname of ["/login", "/landing-v2", "/posts", "/onboarding"]) {
+      expect(evaluateRouteGate({ pathname, user: null })).toEqual({
+        action: "redirect",
+        destination: "/",
+      });
+    }
     expect(
       evaluateRouteGate({
         pathname: "/posts",
@@ -45,7 +36,7 @@ describe("@brandtopost/web waitlist-only route gate (main)", () => {
       })
     ).toEqual({
       action: "redirect",
-      destination: "/waitlist",
+      destination: "/",
     });
   });
 });

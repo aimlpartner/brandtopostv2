@@ -142,12 +142,12 @@ export default function WaitlistPage() {
             </Link>
           </div>
 
-          <Link
-            href="/"
+          <a
+            href="#faq"
             className="text-xs sm:text-sm font-medium text-[#0A0A0A]/70 hover:text-[#0562EF] transition-colors whitespace-nowrap shrink-0"
           >
-            ← Back to site
-          </Link>
+            FAQ
+          </a>
         </div>
       </header>
 
@@ -463,12 +463,6 @@ export default function WaitlistPage() {
             <span>BrandToPost · Your ideas. Your voice. Your brand.</span>
           </div>
           <div className="flex flex-wrap items-center gap-6">
-            <Link
-              href="/"
-              className="hover:text-[#FFFFFF] transition-colors"
-            >
-              Home
-            </Link>
             <a href="#faq" className="hover:text-[#FFFFFF] transition-colors">
               FAQ
             </a>
