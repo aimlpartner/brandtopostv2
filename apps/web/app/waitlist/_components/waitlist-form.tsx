@@ -6,6 +6,15 @@ type FormStage = "idle" | "submitting" | "error" | "qualify" | "share";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const ROLE_TO_API: Record<string, string> = {
+  "Founder / CEO": "founder",
+  "Consultant / Coach": "consultant",
+  "Small business owner": "small_business",
+  "Creator / Personal brand": "creator",
+  "Marketing professional": "marketing",
+  "Agency / Team": "agency",
+};
+
 const ROLES: ReadonlyArray<string> = [
   "Founder / CEO",
   "Consultant / Coach",
@@ -66,6 +75,7 @@ export function WaitlistForm({
   const [selectedChallenge, setSelectedChallenge] = useState<string | null>(
     null
   );
+  const [referredBy, setReferredBy] = useState<string | null>(null);
   const [shareUrl, setShareUrl] = useState("https://brandtopost.com/waitlist");
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedPost, setCopiedPost] = useState(false);
@@ -74,7 +84,12 @@ export function WaitlistForm({
 
   useEffect(() => {
     if (typeof window !== "undefined") {
-      setShareUrl(`${window.location.origin}/waitlist`);
+      const origin = window.location.origin;
+      setShareUrl(`${origin}/waitlist`);
+      const refParam = new URLSearchParams(window.location.search).get("ref");
+      if (refParam) {
+        setReferredBy(refParam.trim());
+      }
     }
   }, []);
 
@@ -91,15 +106,62 @@ export function WaitlistForm({
     setErrorMessage("");
     setStage("submitting");
 
-    // TODO: wire Step 1 email signup to backend (waitlist storage)
-    await new Promise((r) => setTimeout(r, 500));
+    try {
+      const res = await fetch("/api/public/waitlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: trimmed,
+          role: "founder",
+          referredBy,
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        signup?: { email?: string; referralCode?: string };
+      } | null;
 
-    setSubmittedEmail(trimmed);
-    setStage("qualify");
+      if (!res.ok || !json?.ok) {
+        setStage("error");
+        setErrorMessage(
+          json?.error ?? "Something went wrong. Please try again."
+        );
+        return;
+      }
+
+      if (json.signup?.referralCode && typeof window !== "undefined") {
+        setShareUrl(
+          `${window.location.origin}/waitlist?ref=${encodeURIComponent(
+            json.signup.referralCode
+          )}`
+        );
+      }
+
+      setSubmittedEmail(json.signup?.email ?? trimmed);
+      setStage("qualify");
+    } catch {
+      setStage("error");
+      setErrorMessage("Could not connect right now. Please try again.");
+    }
   }
 
-  function handleQualificationComplete() {
-    // TODO: wire Step 2 optional qualification ({ email: submittedEmail, role: selectedRole, challenge: selectedChallenge }) to backend
+  async function handleQualificationComplete() {
+    if (submittedEmail && (selectedRole || selectedChallenge)) {
+      try {
+        await fetch("/api/public/waitlist", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: submittedEmail,
+            role: selectedRole ? (ROLE_TO_API[selectedRole] ?? "founder") : null,
+            challenge: selectedChallenge ?? null,
+          }),
+        });
+      } catch {
+        // Best-effort optional qualification save
+      }
+    }
     setStage("share");
   }
 
