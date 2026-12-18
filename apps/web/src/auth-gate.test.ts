@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { evaluateRouteGate, isPublicPathname } from "../lib/route-gate";
+import { config as proxyConfig } from "../proxy";
 
 describe("@brandtopost/web waitlist-only route gate (main)", () => {
   it("allows only /, /waitlist, and /api/public/waitlist", () => {
@@ -38,5 +39,27 @@ describe("@brandtopost/web waitlist-only route gate (main)", () => {
       action: "redirect",
       destination: "/",
     });
+  });
+
+  it("excludes service worker and root metadata assets from proxy matcher", () => {
+    const matcherRegex = new RegExp(`^${proxyConfig.matcher[0]}$`);
+
+    for (const staticPath of [
+      "/sw.js",
+      "/service-worker.js",
+      "/workbox-abc123.js",
+      "/manifest.json",
+      "/manifest.webmanifest",
+      "/robots.txt",
+      "/sitemap.xml",
+      "/favicon.ico",
+      "/b2plogo.png",
+    ]) {
+      expect(matcherRegex.test(staticPath), staticPath).toBe(false);
+    }
+
+    for (const appPath of ["/", "/login", "/waitlist", "/posts", "/api/mcp"]) {
+      expect(matcherRegex.test(appPath), appPath).toBe(true);
+    }
   });
 });

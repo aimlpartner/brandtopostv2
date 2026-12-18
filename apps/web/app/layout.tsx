@@ -5,6 +5,7 @@ import {
   JetBrains_Mono,
 } from "next/font/google";
 import localFont from "next/font/local";
+import { ServiceWorkerCleanup } from "./_components/service-worker-cleanup";
 import "./globals.css";
 
 const spaceGrotesk = localFont({
@@ -49,6 +50,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${spaceGrotesk.variable} ${inter.variable} ${instrumentSerif.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-paper text-ink font-sans">
+        <ServiceWorkerCleanup />
         {children}
       </body>
     </html>

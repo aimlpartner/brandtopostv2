@@ -17,6 +17,28 @@ const nextConfig: NextConfig = {
     "@brandtopost/render",
     "@brandtopost/ui",
   ],
+  async headers() {
+    const noCacheSwHeaders = [
+      {
+        key: "Cache-Control",
+        value: "no-store, no-cache, must-revalidate, max-age=0",
+      },
+      {
+        key: "Content-Type",
+        value: "application/javascript; charset=utf-8",
+      },
+    ];
+    return [
+      {
+        source: "/sw.js",
+        headers: noCacheSwHeaders,
+      },
+      {
+        source: "/service-worker.js",
+        headers: noCacheSwHeaders,
+      },
+    ];
+  },
   async rewrites() {
     return [
       {
