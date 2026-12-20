@@ -1,9 +1,10 @@
 import { getEnv } from "@brandtopost/config";
 import { subscribeWorkspaceRealtimeEvents } from "@brandtopost/providers";
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 import { getCurrentSessionUser } from "@/lib/session";
 
 export async function GET() {
+  await connection();
   // In serverless live mode (Vercel), process-local EventEmitter SSE streams cannot
   // receive events from separate Inngest/API lambdas and would otherwise hold a
   // function open for 60s until timeout, reconnecting every 3s forever.
