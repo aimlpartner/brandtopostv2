@@ -19,6 +19,7 @@ import {
   importInspirationCreatorWorkflow,
   runAudioRetentionPurgeCronWorkflow,
   runBrainEmbedChapterWorkflow,
+  runChurnRescueEmailsCronWorkflow,
   runCloneCreatorStyleWorkflow,
   runDailyAnalyticsSyncCronWorkflow,
   runDailyCallDispatcherCronWorkflow,
@@ -35,6 +36,7 @@ import {
   runVoiceDispatchCallWorkflow,
   runVoiceFanOutPostsWorkflow,
   runVoiceVerifyPhoneJobWorkflow,
+  runWorkspaceHealthScoringCronWorkflow,
 } from "@brandtopost/core";
 import {
   flushPendingPostgresWrites,
@@ -708,6 +710,24 @@ export async function executeDailyAnalyticsSyncHandler() {
   );
 }
 
+export async function executeWorkspaceHealthScoringCronHandler() {
+  return withCorrelationContext(
+    {
+      actor: "system:cron:workspace_health_scoring",
+    },
+    async () => runWorkspaceHealthScoringCronWorkflow()
+  );
+}
+
+export async function executeChurnRescueEmailsCronHandler() {
+  return withCorrelationContext(
+    {
+      actor: "system:cron:churn_rescue_emails",
+    },
+    async () => runChurnRescueEmailsCronWorkflow()
+  );
+}
+
 export const publishSchedulePostTask = inngest.createFunction(
   {
     id: TASK_IDS.publishSchedulePost,
@@ -789,6 +809,26 @@ export const cronAudioRetentionPurge = inngest.createFunction(
     runDurableCronJob(() => executeAudioRetentionPurgeCronHandler())
 );
 
+export const cronWorkspaceHealthScoring = inngest.createFunction(
+  {
+    id: TASK_IDS.cronWorkspaceHealthScoring,
+    triggers: [{ cron: "0 5 * * *" }],
+    retries: 1,
+  },
+  async () =>
+    runDurableCronJob(() => executeWorkspaceHealthScoringCronHandler())
+);
+
+export const cronChurnRescueEmails = inngest.createFunction(
+  {
+    id: TASK_IDS.cronChurnRescueEmails,
+    triggers: [{ cron: "0 14 * * *" }],
+    retries: 1,
+  },
+  async () =>
+    runDurableCronJob(() => executeChurnRescueEmailsCronHandler())
+);
+
 export const REGISTERED_TASKS = [
   onboardingScanLinkedinTask,
   onboardingCrawlBrandSiteTask,
@@ -810,4 +850,6 @@ export const REGISTERED_TASKS = [
   cronDailyInspirationSync,
   cronDailyAnalyticsSync,
   cronAudioRetentionPurge,
+  cronWorkspaceHealthScoring,
+  cronChurnRescueEmails,
 ] as const;

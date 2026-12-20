@@ -10,3 +10,5 @@ export * from "./team/workflows";
 export * from "./mcp/workflows";
 export * from "./billing/workflows";
 export * from "./inspiration/workflows";
+export * from "./admin/workflows";
+export * from "./telemetry/workflows";

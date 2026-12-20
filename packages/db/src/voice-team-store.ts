@@ -9,6 +9,7 @@ import type {
   VisualFormat,
   VoiceSessionMode,
 } from "@brandtopost/contracts";
+import { queueSqlWebhookEventInsert } from "./admin-store";
 import { getExistingOnboardingState } from "./onboarding-store";
 import type { PostComposerType } from "./posts-store";
 import { getOrCreateWorkspaceCoreState } from "./workspace-store";
@@ -292,9 +293,15 @@ export function hasProcessedWebhookEvent(
 
 export function markWebhookEventProcessed(
   provider: string,
-  externalEventId: string
+  externalEventId: string,
+  payload?: Record<string, unknown>
 ): void {
   getProcessedWebhooksSet().add(`${provider}:${externalEventId}`);
+  queueSqlWebhookEventInsert({
+    provider,
+    externalEventId,
+    payload,
+  });
 }
 
 function buildInitialVoiceAndTeamSeed(

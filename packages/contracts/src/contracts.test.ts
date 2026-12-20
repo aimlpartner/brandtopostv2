@@ -84,8 +84,8 @@ describe("@brandtopost/contracts", () => {
     expect(draft.antiSlopClean).toBe(true);
   });
 
-  it("exposes all 20 Inngest task IDs, event names, and 7 queue configs", () => {
-    expect(Object.keys(TASK_IDS)).toHaveLength(20);
+  it("exposes all 22 Inngest task IDs, event names, and 7 queue configs", () => {
+    expect(Object.keys(TASK_IDS)).toHaveLength(22);
     expect(Object.keys(QUEUE_CONFIGS)).toHaveLength(7);
     expect(QUEUE_CONFIGS.publisherBundle.concurrencyLimit).toBe(5);
     expect(toInngestEventName(TASK_IDS.postGenerate)).toBe(

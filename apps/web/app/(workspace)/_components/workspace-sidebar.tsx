@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { CircularProgressSpinner } from "@/app/_components/progress-spinner";
+import { APP_VERSION_TAG } from "@/lib/changelog";
 import {
   openStripeBillingPortalAction,
   startStripeUpgradeCheckoutAction,
@@ -23,6 +24,7 @@ export interface WorkspaceSidebarProps {
   visualsLimit: number;
   callMinutesUsed?: number;
   callMinutesLimit?: number;
+  isPlatformAdmin?: boolean;
 }
 
 export function WorkspaceSidebar({
@@ -39,6 +41,7 @@ export function WorkspaceSidebar({
   visualsLimit,
   callMinutesUsed = 18,
   callMinutesLimit = 60,
+  isPlatformAdmin = false,
 }: WorkspaceSidebarProps) {
   const initials =
     displayName
@@ -556,6 +559,30 @@ export function WorkspaceSidebar({
             </a>
           )}
         </div>
+
+        <Link
+          href="/changelog"
+          className="flex items-center justify-between px-1 pt-2 border-t border-rule/60 text-[10px] text-muted hover:text-cobalt transition-colors"
+        >
+          <span className="inline-flex items-center gap-1.5 font-mono">
+            <span className="w-1.5 h-1.5 rounded-full bg-cobalt shrink-0" />
+            <span>{APP_VERSION_TAG} · What&apos;s new</span>
+          </span>
+          <span className="font-medium">Changelog →</span>
+        </Link>
+
+        {isPlatformAdmin ? (
+          <Link
+            href="/admin"
+            className="flex items-center justify-between px-2 py-1.5 rounded-lg bg-ink text-paper text-[11px] font-medium hover:bg-cobalt transition-colors"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+              <span>Admin Console</span>
+            </span>
+            <span className="font-mono text-[10px] opacity-85">→</span>
+          </Link>
+        ) : null}
       </div>
 
       {sidebarToast && (

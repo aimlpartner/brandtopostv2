@@ -1117,6 +1117,12 @@ async function persistSingleWorkspaceToPostgres(
         billing?.monthlyVisualsLimit ?? quota.monthlyVisualsLimit,
       monthlyCallMinutesLimit:
         billing?.monthlyCallMinutesLimit ?? quota.monthlyCallMinutesLimit,
+      bonusVisuals: billing?.bonusVisuals ?? 0,
+      bonusCallMinutes: billing?.bonusCallMinutes ?? 0,
+      subscriptionStatus: billing?.subscriptionStatus ?? "none",
+      currentPeriodEnd: billing?.currentPeriodEndIso
+        ? new Date(billing.currentPeriodEndIso)
+        : null,
       stripeCustomerId: billing?.stripeCustomerId ?? null,
       stripeSubscriptionId: billing?.stripeSubscriptionId ?? null,
     })
@@ -1132,6 +1138,12 @@ async function persistSingleWorkspaceToPostgres(
           billing?.monthlyVisualsLimit ?? quota.monthlyVisualsLimit,
         monthlyCallMinutesLimit:
           billing?.monthlyCallMinutesLimit ?? quota.monthlyCallMinutesLimit,
+        bonusVisuals: billing?.bonusVisuals ?? 0,
+        bonusCallMinutes: billing?.bonusCallMinutes ?? 0,
+        subscriptionStatus: billing?.subscriptionStatus ?? "none",
+        currentPeriodEnd: billing?.currentPeriodEndIso
+          ? new Date(billing.currentPeriodEndIso)
+          : null,
         stripeCustomerId: billing?.stripeCustomerId ?? null,
         stripeSubscriptionId: billing?.stripeSubscriptionId ?? null,
       },
@@ -1599,10 +1611,14 @@ export async function hydrateWorkspaceFromPostgres(
     const freshBilling: WorkspaceBillingState = {
       workspaceId,
       plan: "free",
+      subscriptionStatus: "none",
+      currentPeriodEndIso: null,
       stripeCustomerId: null,
       stripeSubscriptionId: null,
       monthlyVisualsLimit: PLAN_QUOTAS.free.monthlyVisualsLimit,
       monthlyCallMinutesLimit: PLAN_QUOTAS.free.monthlyCallMinutesLimit,
+      bonusVisuals: 0,
+      bonusCallMinutes: 0,
       baselineVisualsUsed: 0,
       baselineCallSecondsUsed: 0,
       updatedAtIso: new Date().toISOString(),

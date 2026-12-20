@@ -371,3 +371,134 @@ export async function updateWaitlistQualification(input: {
 export function resetWaitlistMemoryStoreForTests(): void {
   memorySignups.clear();
 }
+
+export async function listWaitlistSignups(options?: {
+  search?: string;
+  role?: string;
+  limit?: number;
+}): Promise<{
+  items: WaitlistSignupRecord[];
+  totalCount: number;
+  roleBreakdown: Array<{ role: string; count: number }>;
+}> {
+  const limit = Math.min(500, Math.max(1, options?.limit ?? 200));
+  const search = options?.search?.trim().toLowerCase();
+  const roleFilter =
+    options?.role && options.role !== "all" ? options.role : null;
+
+  let allItems: WaitlistSignupRecord[] = [];
+  const sql = getSqlClient();
+
+  if (sql) {
+    try {
+      await ensureWaitlistTable(sql);
+      const rows = await sql<
+        {
+          id: string;
+          email: string;
+          role: string;
+          challenge: string | null;
+          referral_code: string;
+          referred_by: string | null;
+          queue_position: number;
+          source: string;
+          created_at: Date | string;
+        }[]
+      >`
+        SELECT id, email, role, challenge, referral_code, referred_by, queue_position, source, created_at
+        FROM public.waitlist_signups
+        ORDER BY created_at DESC
+        LIMIT 500
+      `;
+      allItems = rows.map((row) => ({
+        id: row.id,
+        email: row.email,
+        role: normalizeRole(row.role),
+        challenge: row.challenge ?? null,
+        referralCode: row.referral_code,
+        referredBy: row.referred_by,
+        queuePosition: row.queue_position,
+        priorityBoosted: Boolean(row.referred_by),
+        source: row.source,
+        createdAt: new Date(row.created_at).toISOString(),
+      }));
+    } catch {
+      // Fall through to memory store
+    }
+  } else {
+    if (
+      memorySignups.size === 0 &&
+      !process.env.VITEST &&
+      process.env.NODE_ENV !== "test"
+    ) {
+      const demoSeeds: Array<{
+        email: string;
+        role: WaitlistRole;
+        challenge: string;
+        referredBy?: string;
+      }> = [
+        {
+          email: "maya@northstarlabs.io",
+          role: "founder",
+          challenge: "Turning weekly customer calls into consistent LinkedIn posts without sounding robotic.",
+        },
+        {
+          email: "devon@acmerevenue.co",
+          role: "executive",
+          challenge: "Zero time to write — want daily 2-minute phone calls that draft in my exact voice.",
+          referredBy: "BTP-DEMO01",
+        },
+        {
+          email: "priya@signalstudio.design",
+          role: "agency",
+          challenge: "Managing distinct executive voices and branded carousels across 6 B2B clients.",
+        },
+        {
+          email: "lucas@growthcraft.io",
+          role: "consultant",
+          challenge: "Stuck staring at blank LinkedIn composers every Monday morning.",
+        },
+      ];
+      for (const seed of demoSeeds) {
+        const res = joinWaitlistInMemory({
+          email: seed.email,
+          role: seed.role,
+          referredBy: seed.referredBy ?? null,
+          source: "waitlist",
+        });
+        memorySignups.set(seed.email, {
+          ...res.signup,
+          challenge: seed.challenge,
+        });
+      }
+    }
+    allItems = Array.from(memorySignups.values()).sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
+    );
+  }
+
+  const roleCounts = new Map<string, number>();
+  for (const item of allItems) {
+    roleCounts.set(item.role, (roleCounts.get(item.role) ?? 0) + 1);
+  }
+  const roleBreakdown = Array.from(roleCounts.entries())
+    .map(([role, count]) => ({ role, count }))
+    .sort((a, b) => b.count - a.count);
+
+  const filtered = allItems
+    .filter((item) => {
+      if (roleFilter && item.role !== roleFilter) return false;
+      if (search) {
+        const hay = `${item.email} ${item.role} ${item.challenge ?? ""} ${item.referralCode}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    })
+    .slice(0, limit);
+
+  return {
+    items: filtered,
+    totalCount: allItems.length,
+    roleBreakdown,
+  };
+}

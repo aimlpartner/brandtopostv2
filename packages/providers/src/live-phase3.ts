@@ -1,4 +1,9 @@
-import { GEMINI_MODELS, getEnv } from "@brandtopost/config";
+import {
+  estimateGeminiTokenCostMicros,
+  GEMINI_MODELS,
+  getEnv,
+  VENDOR_UNIT_COST_MICROS,
+} from "@brandtopost/config";
 import {
   BespokeCompositionDtoSchema,
   ExtractedBrandVisualsDtoSchema,
@@ -10,6 +15,10 @@ import {
   type PlateSaliencyDto,
   type VisualQcDto,
 } from "@brandtopost/contracts";
+import {
+  getCorrelationContext,
+  recordAiCallMetric,
+} from "@brandtopost/observability";
 import { z } from "zod";
 import { demangleFontFamilyName } from "./brand-extract";
 import {
@@ -435,66 +444,129 @@ async function callGeminiGenerateJson<T>(input: {
   temperature?: number;
   maxOutputTokens?: number;
   normalize?: (parsed: unknown) => unknown;
-}): Promise<{ data: T; costMicros: number }> {
-  return withTimeoutAndRetry(
-    async (signal) => {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-          input.model
-        )}:generateContent?key=${encodeURIComponent(input.apiKey)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            systemInstruction: {
-              parts: [{ text: input.systemInstruction }],
-            },
-            contents: [{ role: "user", parts: input.parts }],
-            generationConfig: {
-              responseMimeType: "application/json",
-              temperature: input.temperature ?? 0.4,
-              ...(input.maxOutputTokens
-                ? { maxOutputTokens: input.maxOutputTokens }
-                : {}),
-            },
-          }),
-          signal,
+  telemetry?: {
+    workspaceId?: string | null;
+    correlationId?: string;
+    task: string;
+    promptVersion?: string;
+  };
+}): Promise<{
+  data: T;
+  costMicros: number;
+  inputTokens: number;
+  outputTokens: number;
+  latencyMs: number;
+}> {
+  const startedAt = Date.now();
+  try {
+    const out = await withTimeoutAndRetry(
+      async (signal) => {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+            input.model
+          )}:generateContent?key=${encodeURIComponent(input.apiKey)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              systemInstruction: {
+                parts: [{ text: input.systemInstruction }],
+              },
+              contents: [{ role: "user", parts: input.parts }],
+              generationConfig: {
+                responseMimeType: "application/json",
+                temperature: input.temperature ?? 0.4,
+                ...(input.maxOutputTokens
+                  ? { maxOutputTokens: input.maxOutputTokens }
+                  : {}),
+              },
+            }),
+            signal,
+          }
+        );
+
+        if (!res.ok) {
+          throw classifyHttpStatus(res.status, `gemini_${input.model}`);
         }
-      );
 
-      if (!res.ok) {
-        throw classifyHttpStatus(res.status, `gemini_${input.model}`);
+        const body = (await res.json()) as GeminiGenerateContentResponse;
+        const rawText =
+          body.candidates?.[0]?.content?.parts?.find((p) => Boolean(p.text))
+            ?.text ?? "";
+
+        if (!rawText) {
+          throw new ProviderError({
+            category: "TRANSIENT",
+            code: "GEMINI_EMPTY_RESPONSE",
+            message: `Gemini model ${input.model} returned empty content`,
+            retryable: true,
+          });
+        }
+
+        const parsedJson: unknown = JSON.parse(stripMarkdownCodeFences(rawText));
+        const candidate = input.normalize
+          ? input.normalize(parsedJson)
+          : parsedJson;
+        const validated = input.schema.parse(candidate);
+
+        const promptTok = body.usageMetadata?.promptTokenCount ?? 0;
+        const outTok = body.usageMetadata?.candidatesTokenCount ?? 0;
+        const costMicros = estimateGeminiTokenCostMicros(
+          input.model,
+          promptTok,
+          outTok
+        );
+        return {
+          data: validated,
+          costMicros,
+          inputTokens: promptTok,
+          outputTokens: outTok,
+          latencyMs: Date.now() - startedAt,
+        };
+      },
+      {
+        operationName: input.operationName,
+        timeoutMs: input.timeoutMs,
+        maxRetries: input.maxRetries ?? 1,
+        workspaceId: input.telemetry?.workspaceId ?? undefined,
       }
+    );
 
-      const body = (await res.json()) as GeminiGenerateContentResponse;
-      const rawText =
-        body.candidates?.[0]?.content?.parts?.find((p) => Boolean(p.text))
-          ?.text ?? "";
-
-      if (!rawText) {
-        throw new ProviderError({
-          category: "TRANSIENT",
-          code: "GEMINI_EMPTY_RESPONSE",
-          message: `Gemini model ${input.model} returned empty content`,
-          retryable: true,
-        });
-      }
-
-      const parsedJson: unknown = JSON.parse(stripMarkdownCodeFences(rawText));
-      const candidate = input.normalize ? input.normalize(parsedJson) : parsedJson;
-      const validated = input.schema.parse(candidate);
-
-      const promptTok = body.usageMetadata?.promptTokenCount ?? 0;
-      const outTok = body.usageMetadata?.candidatesTokenCount ?? 0;
-      const costMicros = Math.round(promptTok * 4 + outTok * 20);
-      return { data: validated, costMicros };
-    },
-    {
-      operationName: input.operationName,
-      timeoutMs: input.timeoutMs,
-      maxRetries: input.maxRetries ?? 1,
+    if (input.telemetry) {
+      recordAiCallMetric({
+        workspaceId: input.telemetry.workspaceId,
+        correlationId: input.telemetry.correlationId,
+        task: input.telemetry.task,
+        model: input.model,
+        promptVersion: input.telemetry.promptVersion ?? "v1",
+        inputTokens: out.inputTokens,
+        outputTokens: out.outputTokens,
+        costMicros: out.costMicros,
+        latencyMs: out.latencyMs,
+        succeeded: true,
+        errorCode: null,
+      });
     }
-  );
+
+    return out;
+  } catch (err) {
+    if (input.telemetry) {
+      recordAiCallMetric({
+        workspaceId: input.telemetry.workspaceId,
+        correlationId: input.telemetry.correlationId,
+        task: input.telemetry.task,
+        model: input.model,
+        promptVersion: input.telemetry.promptVersion ?? "v1",
+        inputTokens: 0,
+        outputTokens: 0,
+        costMicros: 0,
+        latencyMs: Date.now() - startedAt,
+        succeeded: false,
+        errorCode: err instanceof ProviderError ? err.code : "GEMINI_ERROR",
+      });
+    }
+    throw err;
+  }
 }
 
 const TASK_JSON_CONTRACT_SPECS: Record<LlmTaskKind, string> = {
@@ -620,6 +692,12 @@ export class GeminiLlmGatewayAdapter implements LlmGatewayPort {
           temperature: taskTemperature,
           normalize: (parsed) => sanitizeTaskPayload(req.task, parsed),
           operationName: `gemini_${req.task}_${model}`,
+          telemetry: {
+            workspaceId: req.workspaceId,
+            correlationId: req.correlationId,
+            task: req.task,
+            promptVersion: `${req.promptId}@v1`,
+          },
         });
         return {
           data: result.data,
@@ -664,8 +742,9 @@ export class GeminiImagePlateAdapter implements ImagePlatePort {
 
     let lastErr: unknown;
     for (const candidate of plateChain) {
+      const startedAt = Date.now();
       try {
-        return await withTimeoutAndRetry(
+        const res = await withTimeoutAndRetry(
           async (signal) => {
             const res = await fetch(
               `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -706,7 +785,7 @@ export class GeminiImagePlateAdapter implements ImagePlatePort {
 
             return {
               pngBuffer: Buffer.from(b64, "base64"),
-              costMicros: 33600,
+              costMicros: VENDOR_UNIT_COST_MICROS.geminiImagePlate,
             };
           },
           {
@@ -715,7 +794,34 @@ export class GeminiImagePlateAdapter implements ImagePlatePort {
             maxRetries: 0,
           }
         );
+        recordAiCallMetric({
+          workspaceId: getCorrelationContext()?.workspaceId ?? null,
+          correlationId: input.correlationId,
+          task: "image_plate",
+          model: candidate.model,
+          promptVersion: "image-plate@v1",
+          inputTokens: Math.ceil(safePrompt.length / 4),
+          outputTokens: 0,
+          costMicros: res.costMicros,
+          latencyMs: Date.now() - startedAt,
+          succeeded: true,
+          errorCode: null,
+        });
+        return res;
       } catch (err) {
+        recordAiCallMetric({
+          workspaceId: getCorrelationContext()?.workspaceId ?? null,
+          correlationId: input.correlationId,
+          task: "image_plate",
+          model: candidate.model,
+          promptVersion: "image-plate@v1",
+          inputTokens: 0,
+          outputTokens: 0,
+          costMicros: 0,
+          latencyMs: Date.now() - startedAt,
+          succeeded: false,
+          errorCode: err instanceof ProviderError ? err.code : "GEMINI_PLATE_ERROR",
+        });
         lastErr = err;
         if (
           err instanceof ProviderError &&
@@ -822,6 +928,10 @@ export class GeminiVisionAdapter implements VisionPort {
         };
       },
       operationName: "gemini_vision_saliency",
+      telemetry: {
+        task: "vision_saliency",
+        promptVersion: "vision-saliency@v1",
+      },
     });
     return res.data;
   }
@@ -953,6 +1063,10 @@ HTML & CSS OUTPUT RULES:
             };
           },
           operationName: `gemini_compose_bespoke_${model}`,
+          telemetry: {
+            task: "compose_bespoke",
+            promptVersion: isRepair ? "compose-bespoke-repair@v1" : "compose-bespoke@v1",
+          },
         });
         return {
           styleCss: res.data.styleCss,
@@ -1065,6 +1179,10 @@ HTML & CSS OUTPUT RULES:
             };
           },
           operationName: `gemini_vision_qc_gate_${model}`,
+          telemetry: {
+            task: "vision_qc",
+            promptVersion: "vision-qc@v1",
+          },
         });
         return res.data;
       } catch (err) {
@@ -1198,6 +1316,10 @@ Return strictly valid JSON: {"primaryHex": "#RRGGBB", "accentHex": "#RRGGBB", "p
           maxRetries: 0,
           temperature: 0.1,
           operationName: `gemini_vision_brand_kit_${model}`,
+          telemetry: {
+            task: "brand_kit_extract",
+            promptVersion: "brand-kit@v1",
+          },
         });
         extractedData = res.data;
         break;

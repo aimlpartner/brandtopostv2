@@ -1,6 +1,6 @@
 {
   "name": "@brandtopost/web",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -25,6 +25,7 @@
     "@brandtopost/ui": "workspace:*",
     "inngest": "^4.27.0",
     "next": "16.4.6",
+    "posthog-js": "^1.467.2",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "zod": "^3.24.2"

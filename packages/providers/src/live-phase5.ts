@@ -1,10 +1,14 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
-import { GEMINI_MODELS, getEnv } from "@brandtopost/config";
+import {
+  GEMINI_MODELS,
+  getEnv,
+  VENDOR_UNIT_COST_MICROS,
+} from "@brandtopost/config";
 import {
   getUsPhoneValidationError,
   type PreparedDailyPostContext,
 } from "@brandtopost/contracts";
-import { createLogger } from "@brandtopost/observability";
+import { createLogger, recordAiCallMetric } from "@brandtopost/observability";
 import { classifyHttpStatus, ProviderError, withTimeoutAndRetry } from "./errors";
 import type {
   AsyncTranscriberPort,
@@ -587,7 +591,9 @@ export class LiveKitVoiceAgentAdapter implements VoiceAgentPort {
       webhookUrl: `${creds.appUrl.replace(/\/$/, "")}/api/webhooks/livekit`,
     });
 
-    return withTimeoutAndRetry(
+    const startedAt = Date.now();
+    try {
+      const dispatched = await withTimeoutAndRetry(
       async (signal) => {
         const host = toHttpLiveKitHost(creds.wsUrl);
 
@@ -713,6 +719,34 @@ export class LiveKitVoiceAgentAdapter implements VoiceAgentPort {
         maxRetries: 0,
       }
     );
+      recordAiCallMetric({
+        workspaceId: input.workspaceId ?? null,
+        task: "livekit_outbound_call",
+        model: "livekit-us-sip",
+        promptVersion: "vendor@v1",
+        inputTokens: 0,
+        outputTokens: 0,
+        costMicros: VENDOR_UNIT_COST_MICROS.livekitOutboundPerMinute,
+        latencyMs: Date.now() - startedAt,
+        succeeded: true,
+        errorCode: null,
+      });
+      return dispatched;
+    } catch (err) {
+      recordAiCallMetric({
+        workspaceId: input.workspaceId ?? null,
+        task: "livekit_outbound_call",
+        model: "livekit-us-sip",
+        promptVersion: "vendor@v1",
+        inputTokens: 0,
+        outputTokens: 0,
+        costMicros: 0,
+        latencyMs: Date.now() - startedAt,
+        succeeded: false,
+        errorCode: err instanceof ProviderError ? err.code : "LIVEKIT_SIP_ERROR",
+      });
+      throw err;
+    }
   }
 
   async dispatchVerificationCall(
@@ -745,11 +779,13 @@ export class DeepgramNova3TranscriberAdapter implements AsyncTranscriberPort {
   async transcribeAudioUrl(signedAudioUrl: string) {
     const env = getEnv();
     const apiKey = env.DEEPGRAM_API_KEY ?? "";
+    const startedAt = Date.now();
 
-    return withTimeoutAndRetry(
-      async (signal) => {
-        const res = await fetch(
-          "https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&punctuate=true&filler_words=false",
+    try {
+      const transcribed = await withTimeoutAndRetry(
+        async (signal) => {
+          const res = await fetch(
+            "https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&punctuate=true&filler_words=false",
           {
             method: "POST",
             headers: {
@@ -800,6 +836,35 @@ export class DeepgramNova3TranscriberAdapter implements AsyncTranscriberPort {
         maxRetries: 2,
       }
     );
+      recordAiCallMetric({
+        task: "deepgram_transcribe",
+        model: "deepgram-nova-3",
+        promptVersion: "vendor@v1",
+        inputTokens: transcribed.durationSec,
+        outputTokens: transcribed.wordsCount,
+        costMicros: Math.round(
+          (transcribed.durationSec / 60) *
+            VENDOR_UNIT_COST_MICROS.deepgramPerMinute
+        ),
+        latencyMs: Date.now() - startedAt,
+        succeeded: true,
+        errorCode: null,
+      });
+      return transcribed;
+    } catch (err) {
+      recordAiCallMetric({
+        task: "deepgram_transcribe",
+        model: "deepgram-nova-3",
+        promptVersion: "vendor@v1",
+        inputTokens: 0,
+        outputTokens: 0,
+        costMicros: 0,
+        latencyMs: Date.now() - startedAt,
+        succeeded: false,
+        errorCode: err instanceof ProviderError ? err.code : "DEEPGRAM_ERROR",
+      });
+      throw err;
+    }
   }
 }
 
@@ -1099,9 +1164,11 @@ export class ResendEmailSenderAdapter implements EmailSenderPort {
       }));
     }
 
-    return withTimeoutAndRetry(
-      async (signal) => {
-        const res = await fetch("https://api.resend.com/emails", {
+    const startedAt = Date.now();
+    try {
+      const sent = await withTimeoutAndRetry(
+        async (signal) => {
+          const res = await fetch("https://api.resend.com/emails", {
           method: "POST",
           headers: {
             Authorization: `Bearer ${apiKey}`,
@@ -1167,5 +1234,31 @@ export class ResendEmailSenderAdapter implements EmailSenderPort {
         maxRetries: 2,
       }
     );
+      recordAiCallMetric({
+        task: "resend_email",
+        model: "resend-transactional",
+        promptVersion: "vendor@v1",
+        inputTokens: 0,
+        outputTokens: recipients.length,
+        costMicros: VENDOR_UNIT_COST_MICROS.resendEmail * recipients.length,
+        latencyMs: Date.now() - startedAt,
+        succeeded: true,
+        errorCode: null,
+      });
+      return sent;
+    } catch (err) {
+      recordAiCallMetric({
+        task: "resend_email",
+        model: "resend-transactional",
+        promptVersion: "vendor@v1",
+        inputTokens: 0,
+        outputTokens: 0,
+        costMicros: 0,
+        latencyMs: Date.now() - startedAt,
+        succeeded: false,
+        errorCode: err instanceof ProviderError ? err.code : "RESEND_ERROR",
+      });
+      throw err;
+    }
   }
 }

@@ -5,3 +5,4 @@ export * from "./posts";
 export * from "./jobs";
 export * from "./voice-team";
 export * from "./phase6";
+export * from "./admin";

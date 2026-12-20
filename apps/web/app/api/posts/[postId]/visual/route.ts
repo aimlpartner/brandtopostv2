@@ -3,12 +3,15 @@ import {
   flushPendingPostgresWrites,
   getOrCreateWorkspaceCoreState,
   getOrCreateWorkspacePosts,
+  getWorkspaceBehaviorSummary,
+  recordProductEventsBatch,
   type WorkspacePostRecord,
 } from "@brandtopost/db";
 import { withCorrelationContext } from "@brandtopost/observability";
 import { revalidatePath } from "next/cache";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
+import { capturePostHogServerEvent } from "@/lib/posthog-server";
 import { getCurrentSessionUser } from "@/lib/session";
 
 export const maxDuration = 60;
@@ -114,6 +117,59 @@ export async function POST(
             });
 
             await flushPendingPostgresWrites();
+
+            void (async () => {
+              try {
+                await recordProductEventsBatch({
+                  workspaceId: user.workspaceId,
+                  userId: user.userId,
+                  events: [
+                    {
+                      eventName: "visual.regenerated",
+                      category: "engagement",
+                      path: "/posts",
+                      featureArea: "posts",
+                      sessionId: "server:visual-regen",
+                      properties: {
+                        action: body.action,
+                        targetFormat,
+                      },
+                    },
+                  ],
+                });
+                capturePostHogServerEvent({
+                  distinctId: user.userId,
+                  workspaceId: user.workspaceId,
+                  event: "visual.regenerated",
+                  properties: {
+                    action: body.action,
+                    targetFormat,
+                  },
+                });
+                const summary = await getWorkspaceBehaviorSummary(user.workspaceId);
+                if (summary.visualRegens24h === 3) {
+                  await recordProductEventsBatch({
+                    workspaceId: user.workspaceId,
+                    userId: user.userId,
+                    events: [
+                      {
+                        eventName: "friction.retry_loop",
+                        category: "friction",
+                        path: "/posts",
+                        featureArea: "posts",
+                        sessionId: "server:visual-regen",
+                        properties: {
+                          kind: "visual_regeneration",
+                          regens24h: summary.visualRegens24h,
+                        },
+                      },
+                    ],
+                  });
+                }
+              } catch {
+                // non-blocking telemetry
+              }
+            })();
 
             try {
               revalidatePath("/posts");

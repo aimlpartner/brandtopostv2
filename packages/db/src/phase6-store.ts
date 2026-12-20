@@ -3,8 +3,13 @@ import { PLAN_QUOTAS } from "@brandtopost/config";
 import type {
   McpScope,
   PlanTier,
+  SubscriptionStatus,
   UsageMetric,
 } from "@brandtopost/contracts";
+import {
+  queueSqlAuditLogInsert,
+  queueSqlUsageLedgerInsert,
+} from "./admin-store";
 import { hashSecretToken } from "./voice-team-store";
 import { REAL_ICP_INSPIRATION_POSTS } from "./icp-inspiration-seed";
 import {
@@ -46,10 +51,14 @@ export interface AuditLogRecord {
 export interface WorkspaceBillingState {
   workspaceId: string;
   plan: PlanTier;
+  subscriptionStatus?: SubscriptionStatus;
+  currentPeriodEndIso?: string | null;
   stripeCustomerId: string | null;
   stripeSubscriptionId: string | null;
   monthlyVisualsLimit: number;
   monthlyCallMinutesLimit: number;
+  bonusVisuals?: number;
+  bonusCallMinutes?: number;
   baselineVisualsUsed: number;
   baselineCallSecondsUsed: number;
   updatedAtIso: string;
@@ -107,6 +116,8 @@ export function getOrCreateWorkspaceBillingState(
   const created: WorkspaceBillingState = {
     workspaceId,
     plan: liveMode ? "free" : "pro",
+    subscriptionStatus: liveMode ? "none" : "active",
+    currentPeriodEndIso: null,
     stripeCustomerId: liveMode ? null : `cus_demo_${workspaceId.slice(0, 8)}`,
     stripeSubscriptionId: liveMode
       ? null
@@ -117,6 +128,8 @@ export function getOrCreateWorkspaceBillingState(
     monthlyCallMinutesLimit: liveMode
       ? PLAN_QUOTAS.free.monthlyCallMinutesLimit
       : PLAN_QUOTAS.pro.monthlyCallMinutesLimit,
+    bonusVisuals: 0,
+    bonusCallMinutes: 0,
     baselineVisualsUsed: liveMode ? 0 : 14,
     baselineCallSecondsUsed: liveMode ? 0 : 18 * 60,
     updatedAtIso: new Date().toISOString(),
@@ -141,7 +154,7 @@ export function updateWorkspaceBillingState(
     const usage = getWorkspaceMonthlyUsageSummary(workspaceId);
     updateWorkspaceCoreState(workspaceId, (ws) => {
       ws.plan = next.plan;
-      ws.visualsLimit = next.monthlyVisualsLimit;
+      ws.visualsLimit = usage.visualsLimit;
       ws.visualsUsed = usage.visualsUsed;
     });
   }
@@ -173,6 +186,7 @@ export function recordUsageLedgerEntry(input: {
     createdAtIso: now.toISOString(),
   };
   mem.usageLedgerByIdempotency.set(input.idempotencyKey, entry);
+  queueSqlUsageLedgerInsert(entry);
   scheduleWorkspacePostgresSync(input.workspaceId);
 
   if (getExistingWorkspaceCoreState(input.workspaceId)) {
@@ -189,11 +203,17 @@ export function recordUsageLedgerEntry(input: {
 export interface WorkspaceMonthlyUsageSummary {
   periodMonth: string;
   plan: PlanTier;
+  subscriptionStatus: SubscriptionStatus;
+  currentPeriodEndIso: string | null;
   visualsUsed: number;
   visualsLimit: number;
+  baseVisualsLimit: number;
+  bonusVisuals: number;
   callSecondsUsed: number;
   callMinutesUsed: number;
   callMinutesLimit: number;
+  baseCallMinutesLimit: number;
+  bonusCallMinutes: number;
   postsPublished: number;
 }
 
@@ -224,15 +244,23 @@ export function getWorkspaceMonthlyUsageSummary(
 
   const visualsUsed = billing.baselineVisualsUsed + ledgerVisuals;
   const callSecondsUsed = billing.baselineCallSecondsUsed + ledgerCallSeconds;
+  const bonusVisuals = Math.max(0, billing.bonusVisuals ?? 0);
+  const bonusCallMinutes = Math.max(0, billing.bonusCallMinutes ?? 0);
 
   return {
     periodMonth,
     plan: billing.plan,
+    subscriptionStatus: billing.subscriptionStatus ?? "none",
+    currentPeriodEndIso: billing.currentPeriodEndIso ?? null,
     visualsUsed,
-    visualsLimit: billing.monthlyVisualsLimit,
+    visualsLimit: billing.monthlyVisualsLimit + bonusVisuals,
+    baseVisualsLimit: billing.monthlyVisualsLimit,
+    bonusVisuals,
     callSecondsUsed,
     callMinutesUsed: Math.ceil(callSecondsUsed / 60),
-    callMinutesLimit: billing.monthlyCallMinutesLimit,
+    callMinutesLimit: billing.monthlyCallMinutesLimit + bonusCallMinutes,
+    baseCallMinutesLimit: billing.monthlyCallMinutesLimit,
+    bonusCallMinutes,
     postsPublished: ledgerPublished,
   };
 }
@@ -259,6 +287,7 @@ export function appendAuditLogEntry(input: {
     createdAtIso: new Date().toISOString(),
   };
   mem.auditLogs.unshift(record);
+  queueSqlAuditLogInsert(record);
   return structuredClone(record);
 }
 

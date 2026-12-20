@@ -32,6 +32,8 @@ export const TASK_IDS = {
   cronDailyInspirationSync: "cron.daily-inspiration-sync",
   cronDailyAnalyticsSync: "cron.daily-analytics-sync",
   cronAudioRetentionPurge: "cron.audio-retention-purge",
+  cronWorkspaceHealthScoring: "cron.workspace-health-scoring",
+  cronChurnRescueEmails: "cron.churn-rescue-emails",
 } as const;
 
 export type TaskId = (typeof TASK_IDS)[keyof typeof TASK_IDS];

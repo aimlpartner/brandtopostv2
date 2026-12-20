@@ -20,6 +20,14 @@ describe("@brandtopost/web route gate (Section 2.1)", () => {
     expect(
       evaluateRouteGate({ pathname: "/api/auth/logout", user: null })
     ).toEqual({ action: "allow" });
+    expect(isPublicPathname("/changelog")).toBe(true);
+    expect(isPublicPathname("/changelog/rss.xml")).toBe(true);
+    expect(
+      evaluateRouteGate({ pathname: "/changelog", user: null })
+    ).toEqual({ action: "allow" });
+    expect(
+      evaluateRouteGate({ pathname: "/changelog/rss.xml", user: null })
+    ).toEqual({ action: "allow" });
   });
 
   it("redirects unauthenticated protected requests to /login", () => {
@@ -59,6 +67,41 @@ describe("@brandtopost/web route gate (Section 2.1)", () => {
     ).toEqual({ action: "allow" });
   });
 
+  it("requires authentication for /admin but does not trap admins in /onboarding", () => {
+    expect(evaluateRouteGate({ pathname: "/admin", user: null })).toEqual({
+      action: "redirect",
+      destination: "/login",
+    });
+    expect(
+      evaluateRouteGate({ pathname: "/admin/users", user: null })
+    ).toEqual({
+      action: "redirect",
+      destination: "/login",
+    });
+
+    const incompleteOnboardingAdmin = {
+      userId: "00000000-0000-4000-a000-000000000001",
+      email: "founder@brandtopost.com",
+      fullName: "Founder",
+      workspaceId: "00000000-0000-4000-a000-000000000002",
+      onboardingCompleted: false,
+      onboardingStep: 1,
+    };
+
+    expect(
+      evaluateRouteGate({
+        pathname: "/admin",
+        user: incompleteOnboardingAdmin,
+      })
+    ).toEqual({ action: "allow" });
+    expect(
+      evaluateRouteGate({
+        pathname: "/admin/ai-usage",
+        user: incompleteOnboardingAdmin,
+      })
+    ).toEqual({ action: "allow" });
+  });
+
   it("excludes service worker and root metadata assets from proxy matcher", () => {
     const matcherRegex = new RegExp(`^${proxyConfig.matcher[0]}$`);
 
@@ -76,7 +119,14 @@ describe("@brandtopost/web route gate (Section 2.1)", () => {
       expect(matcherRegex.test(staticPath), staticPath).toBe(false);
     }
 
-    for (const appPath of ["/", "/login", "/waitlist", "/posts", "/api/mcp"]) {
+    for (const appPath of [
+      "/",
+      "/login",
+      "/waitlist",
+      "/changelog",
+      "/posts",
+      "/api/mcp",
+    ]) {
       expect(matcherRegex.test(appPath), appPath).toBe(true);
     }
   });

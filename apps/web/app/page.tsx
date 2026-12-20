@@ -494,42 +494,6 @@ export default function HomePage() {
             </span>
           </Link>
 
-          <nav
-            aria-label="Primary"
-            className="hidden lg:flex items-center gap-6 text-sm text-[#0A0A0A]/70"
-          >
-            <a
-              href="#product-demo"
-              className="hover:text-[#0562EF] transition-colors"
-            >
-              Product
-            </a>
-            <a
-              href="#brand-dna"
-              className="hover:text-[#0562EF] transition-colors"
-            >
-              Brand DNA
-            </a>
-            <a
-              href="#repurpose"
-              className="hover:text-[#0562EF] transition-colors"
-            >
-              Repurposing
-            </a>
-            <a
-              href="#calendar"
-              className="hover:text-[#0562EF] transition-colors"
-            >
-              Calendar
-            </a>
-            <a href="#who" className="hover:text-[#0562EF] transition-colors">
-              Solutions
-            </a>
-            <a href="#why" className="hover:text-[#0562EF] transition-colors">
-              Why BrandToPost
-            </a>
-          </nav>
-
           <div className="flex items-center gap-2.5 sm:gap-4 text-xs sm:text-sm font-medium shrink-0">
             <Link
               href="/login"
@@ -1236,6 +1200,12 @@ export default function HomePage() {
             <a href="#who" className="hover:text-[#FFFFFF] transition-colors">
               Solutions
             </a>
+            <Link
+              href="/changelog"
+              className="hover:text-[#FFFFFF] transition-colors"
+            >
+              Changelog
+            </Link>
             <Link
               href="/waitlist"
               className="hover:text-[#FFFFFF] transition-colors"

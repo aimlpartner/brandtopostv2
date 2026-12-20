@@ -57,6 +57,54 @@ export function OnboardingFlow({
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const starterProgress = useSmoothServerProgress();
   const generatingStarterRef = useRef(false);
+  const stepEnteredAtRef = useRef<{ step: number; enteredAt: number }>({
+    step: initialState.onboardingStep,
+    enteredAt: Date.now(),
+  });
+
+  useEffect(() => {
+    const win = window as typeof window & {
+      __btpTrack?: (ev: {
+        eventName: string;
+        category?: string;
+        path?: string;
+        durationMs?: number;
+        properties?: Record<string, unknown>;
+      }) => void;
+    };
+    const now = Date.now();
+    const prev = stepEnteredAtRef.current;
+    if (prev.step !== state.onboardingStep) {
+      win.__btpTrack?.({
+        eventName: "onboarding.step_completed",
+        category: "onboarding",
+        path: "/onboarding",
+        durationMs: Math.min(now - prev.enteredAt, 600_000),
+        properties: { step: prev.step, nextStep: state.onboardingStep },
+      });
+      stepEnteredAtRef.current = { step: state.onboardingStep, enteredAt: now };
+    }
+    win.__btpTrack?.({
+      eventName: "onboarding.step_viewed",
+      category: "onboarding",
+      path: "/onboarding",
+      properties: { step: state.onboardingStep },
+    });
+
+    if (state.onboardingStep === 3) {
+      const dwellTimer = window.setTimeout(() => {
+        win.__btpTrack?.({
+          eventName: "onboarding.step_dwell",
+          category: "onboarding",
+          path: "/onboarding",
+          durationMs: 22_000,
+          properties: { step: 3 },
+        });
+      }, 22_000);
+      return () => window.clearTimeout(dwellTimer);
+    }
+    return undefined;
+  }, [state.onboardingStep]);
 
   async function handleLogout() {
     if (isLoggingOut) return;

@@ -128,6 +128,10 @@ export const EnvSchema = z
     NEXT_PUBLIC_SENTRY_DSN: optionalUrl,
     SENTRY_AUTH_TOKEN: optionalNonEmpty,
     NEXT_PUBLIC_POSTHOG_KEY: optionalNonEmpty,
+    NEXT_PUBLIC_POSTHOG_HOST: optionalUrl,
+
+    // Admin Control Plane
+    ADMIN_EMAIL_ALLOWLIST: optionalNonEmpty,
   })
   .superRefine((env, ctx) => {
     if (env.PROVIDERS_MODE === "live") {
@@ -170,4 +174,15 @@ export function getEnv(): AppEnv {
 
 export function resetEnvCache(): void {
   cachedEnv = null;
+}
+
+export function getAdminEmailAllowlist(env: AppEnv = getEnv()): Set<string> {
+  const raw = env.ADMIN_EMAIL_ALLOWLIST;
+  if (!raw) return new Set<string>();
+  return new Set(
+    raw
+      .split(/[,;\s]+/)
+      .map((item) => item.trim().toLowerCase())
+      .filter((item) => item.length > 0 && item.includes("@"))
+  );
 }

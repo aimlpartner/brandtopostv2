@@ -15,6 +15,20 @@
       "when": 1796204808718,
       "tag": "0001_daily_prima",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797679439457,
+      "tag": "0002_funny_lady_deathstrike",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797711184236,
+      "tag": "0003_known_absorbing_man",
+      "breakpoints": true
     }
   ]
 }

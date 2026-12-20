@@ -49,6 +49,8 @@ export const users = pgTable("users", {
   email: text("email").notNull().unique(),
   fullName: text("full_name"),
   avatarUrl: text("avatar_url"),
+  platformRole: text("platform_role").notNull().default("user"),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -70,6 +72,13 @@ export const workspaces = pgTable("workspaces", {
   activeStyleId: uuid("active_style_id"),
   timezone: text("timezone").notNull().default("America/New_York"),
   plan: planTierEnum("plan").notNull().default("free"),
+  status: text("status").notNull().default("active"),
+  suspendedReason: text("suspended_reason"),
+  suspendedAt: timestamp("suspended_at", { withTimezone: true }),
+  adminNotes: text("admin_notes"),
+  healthScore: integer("health_score"),
+  frictionScore: integer("friction_score").notNull().default(0),
+  lifecycleStage: text("lifecycle_stage").notNull().default("onboarding"),
   onboardingStep: integer("onboarding_step").notNull().default(1),
   onboardingCompleted: boolean("onboarding_completed").notNull().default(false),
   version: integer("version").notNull().default(1),
@@ -94,6 +103,10 @@ export const workspaceSettings = pgTable("workspace_settings", {
   monthlyCallMinutesLimit: integer("monthly_call_minutes_limit")
     .notNull()
     .default(60),
+  bonusVisuals: integer("bonus_visuals").notNull().default(0),
+  bonusCallMinutes: integer("bonus_call_minutes").notNull().default(0),
+  subscriptionStatus: text("subscription_status").notNull().default("none"),
+  currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
   stripeCustomerId: text("stripe_customer_id"),
   stripeSubscriptionId: text("stripe_subscription_id"),
 });
@@ -568,23 +581,30 @@ export const webhookEvents = pgTable(
   ]
 );
 
-export const aiCalls = pgTable("ai_calls", {
-  id: uuid("id").primaryKey(),
-  workspaceId: uuid("workspace_id"),
-  correlationId: text("correlation_id").notNull(),
-  task: text("task").notNull(),
-  model: text("model").notNull(),
-  promptVersion: text("prompt_version").notNull(),
-  inputTokens: integer("input_tokens").notNull().default(0),
-  outputTokens: integer("output_tokens").notNull().default(0),
-  costMicros: bigint("cost_micros", { mode: "number" }).notNull().default(0),
-  latencyMs: integer("latency_ms").notNull(),
-  succeeded: boolean("succeeded").notNull(),
-  errorCode: text("error_code"),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const aiCalls = pgTable(
+  "ai_calls",
+  {
+    id: uuid("id").primaryKey(),
+    workspaceId: uuid("workspace_id"),
+    correlationId: text("correlation_id").notNull(),
+    task: text("task").notNull(),
+    model: text("model").notNull(),
+    promptVersion: text("prompt_version").notNull(),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    costMicros: bigint("cost_micros", { mode: "number" }).notNull().default(0),
+    latencyMs: integer("latency_ms").notNull(),
+    succeeded: boolean("succeeded").notNull(),
+    errorCode: text("error_code"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("idx_ai_calls_created").on(table.createdAt),
+    index("idx_ai_calls_ws_created").on(table.workspaceId, table.createdAt),
+  ]
+);
 
 export const usageLedger = pgTable("usage_ledger", {
   id: uuid("id").primaryKey(),
@@ -696,6 +716,172 @@ export const mcpTokens = pgTable(
   ]
 );
 
+// 9. ADMIN CONTROL PLANE: FEATURE FLAGS, INCIDENTS & IMMUTABLE ADMIN AUDIT LOG
+export const featureFlags = pgTable("feature_flags", {
+  key: text("key").primaryKey(),
+  description: text("description").notNull().default(""),
+  enabled: boolean("enabled").notNull().default(false),
+  allowedPlans: text("allowed_plans")
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
+  allowedWorkspaceIds: uuid("allowed_workspace_ids")
+    .array()
+    .notNull()
+    .default(sql`'{}'::uuid[]`),
+  configJson: jsonb("config_json")
+    .$type<Record<string, unknown>>()
+    .notNull()
+    .default({}),
+  updatedBy: text("updated_by"),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const systemIncidents = pgTable(
+  "system_incidents",
+  {
+    id: uuid("id").primaryKey(),
+    workspaceId: uuid("workspace_id"),
+    correlationId: text("correlation_id").notNull(),
+    category: text("category").notNull(),
+    code: text("code"),
+    source: text("source"),
+    message: text("message").notNull(),
+    metadata: jsonb("metadata")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("idx_system_incidents_created").on(table.createdAt)]
+);
+
+export const adminAuditLog = pgTable(
+  "admin_audit_log",
+  {
+    id: uuid("id").primaryKey(),
+    adminUserId: uuid("admin_user_id"),
+    adminEmail: text("admin_email").notNull(),
+    action: text("action").notNull(),
+    targetWorkspaceId: uuid("target_workspace_id"),
+    targetUserId: uuid("target_user_id"),
+    reason: text("reason"),
+    beforeJson: jsonb("before_json").$type<Record<string, unknown> | null>(),
+    afterJson: jsonb("after_json").$type<Record<string, unknown> | null>(),
+    correlationId: text("correlation_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("idx_admin_audit_created").on(table.createdAt)]
+);
+
+// 10. PHASE 3 & 4: FIRST-PARTY BEHAVIORAL TELEMETRY & CONTEXTUAL NUDGE ENGINE
+export const productEvents = pgTable(
+  "product_events",
+  {
+    id: uuid("id").primaryKey(),
+    workspaceId: uuid("workspace_id").references(() => workspaces.id, {
+      onDelete: "cascade",
+    }),
+    userId: uuid("user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    sessionId: text("session_id").notNull(),
+    eventName: text("event_name").notNull(),
+    category: text("category").notNull().default("navigation"),
+    path: text("path").notNull(),
+    featureArea: text("feature_area"),
+    properties: jsonb("properties")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    durationMs: integer("duration_ms"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("idx_product_events_ws_created").on(
+      table.workspaceId,
+      table.createdAt
+    ),
+    index("idx_product_events_name_created").on(
+      table.eventName,
+      table.createdAt
+    ),
+    index("idx_product_events_category_created").on(
+      table.category,
+      table.createdAt
+    ),
+  ]
+);
+
+export const nudgeRules = pgTable("nudge_rules", {
+  key: text("key").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  channel: text("channel").notNull().default("in_app"),
+  triggerType: text("trigger_type").notNull(),
+  enabled: boolean("enabled").notNull().default(true),
+  priority: integer("priority").notNull().default(50),
+  cooldownHours: integer("cooldown_hours").notNull().default(48),
+  targetPaths: text("target_paths")
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
+  headline: text("headline").notNull(),
+  body: text("body").notNull(),
+  ctaLabel: text("cta_label").notNull(),
+  ctaHref: text("cta_href").notNull(),
+  tone: text("tone").notNull().default("cobalt"),
+  goalEvent: text("goal_event").notNull(),
+  updatedBy: text("updated_by"),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const nudgeDeliveries = pgTable(
+  "nudge_deliveries",
+  {
+    id: uuid("id").primaryKey(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    ruleKey: text("rule_key").notNull(),
+    channel: text("channel").notNull().default("in_app"),
+    sessionId: text("session_id"),
+    path: text("path"),
+    status: text("status").notNull().default("shown"),
+    metadata: jsonb("metadata")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    shownAt: timestamp("shown_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    interactedAt: timestamp("interacted_at", { withTimezone: true }),
+    convertedAt: timestamp("converted_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("idx_nudge_deliveries_ws_rule").on(
+      table.workspaceId,
+      table.ruleKey,
+      table.shownAt
+    ),
+    index("idx_nudge_deliveries_shown").on(table.shownAt),
+  ]
+);
+
 export const ALL_SCHEMA_TABLES = {
   users,
   workspaces,
@@ -728,4 +914,10 @@ export const ALL_SCHEMA_TABLES = {
   mcpClients,
   mcpAuthorizationCodes,
   mcpTokens,
+  featureFlags,
+  systemIncidents,
+  adminAuditLog,
+  productEvents,
+  nudgeRules,
+  nudgeDeliveries,
 } as const;

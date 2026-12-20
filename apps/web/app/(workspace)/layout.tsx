@@ -1,15 +1,25 @@
 import {
+  isFeatureEnabledForWorkspace,
+  resolvePlatformAdminAccess,
+} from "@brandtopost/core";
+import {
   getExistingOnboardingState,
+  getFeatureFlag,
   getOrCreateWorkspaceCoreState,
   getOrCreateWorkspaceInspirationState,
   getOrCreateWorkspacePosts,
+  getWorkspaceGovernance,
   getWorkspaceMonthlyUsageSummary,
+  touchUserLastSeen,
 } from "@brandtopost/db";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense, type ReactNode } from "react";
 import { getCurrentSessionUser } from "@/lib/session";
+import { BehaviorTracker } from "@/app/_components/behavior-tracker";
+import { ContextualNudgeCard } from "./_components/contextual-nudge-card";
 import { WorkspaceSidebar } from "./_components/workspace-sidebar";
+import { WorkspaceStatusNotice } from "./_components/workspace-status-notice";
 
 async function AuthenticatedWorkspaceShell({
   children,
@@ -20,6 +30,34 @@ async function AuthenticatedWorkspaceShell({
   const user = await getCurrentSessionUser();
   if (!user) {
     redirect("/login");
+  }
+
+  void touchUserLastSeen(user.userId);
+
+  const [governance, adminAccess, maintenanceEnabled] = await Promise.all([
+    getWorkspaceGovernance(user.workspaceId),
+    resolvePlatformAdminAccess({ userId: user.userId, email: user.email }),
+    isFeatureEnabledForWorkspace("maintenance_mode", {
+      workspaceId: user.workspaceId,
+    }),
+  ]);
+
+  if (maintenanceEnabled && !adminAccess.isAdmin) {
+    const flag = await getFeatureFlag("maintenance_mode");
+    const msg =
+      typeof flag?.configJson?.message === "string"
+        ? flag.configJson.message
+        : null;
+    return <WorkspaceStatusNotice kind="maintenance" reason={msg} />;
+  }
+
+  if (governance.status === "suspended" && !adminAccess.isAdmin) {
+    return (
+      <WorkspaceStatusNotice
+        kind="suspended"
+        reason={governance.suspendedReason}
+      />
+    );
   }
 
   const ws = getOrCreateWorkspaceCoreState({
@@ -60,10 +98,19 @@ async function AuthenticatedWorkspaceShell({
         visualsLimit={usage.visualsLimit}
         callMinutesUsed={usage.callMinutesUsed}
         callMinutesLimit={usage.callMinutesLimit}
+        isPlatformAdmin={adminAccess.isAdmin}
       />
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         {children}
       </div>
+      <BehaviorTracker
+        userId={user.userId}
+        workspaceId={user.workspaceId}
+        email={user.email}
+        fullName={ws.brain.displayName}
+        plan={usage.plan}
+      />
+      <ContextualNudgeCard />
     </>
   );
 }

@@ -6,6 +6,7 @@ import {
   cronDailyCallDispatcher,
   cronPublishSweeper,
   executeAudioRetentionPurgeCronHandler,
+  executeChurnRescueEmailsCronHandler,
   executeDailyAnalyticsSyncHandler,
   executeDailyCallDispatcherCronHandler,
   executeDispatchCallHandler,
@@ -16,12 +17,13 @@ import {
   executeTeamFanOutDraftsHandler,
   executeVoiceFanOutPostsHandler,
   executeVoiceTranscribeExecLinkHandler,
+  executeWorkspaceHealthScoringCronHandler,
   inngest,
   REGISTERED_TASKS,
 } from "./index";
 
 describe("@brandtopost/jobs (Inngest v4 catalog)", () => {
-  it("registers all 7 shared concurrency queues and all 20 Inngest functions/crons across Phase 1–6", () => {
+  it("registers all 7 shared concurrency queues and all 22 Inngest functions/crons across Phase 1–6 + Telemetry", () => {
     expect(inngest.id).toBe("brandtopost");
     expect(Object.keys(ALL_JOB_QUEUES)).toHaveLength(7);
     for (const queue of Object.values(ALL_JOB_QUEUES)) {
@@ -32,9 +34,9 @@ describe("@brandtopost/jobs (Inngest v4 catalog)", () => {
       key: '"apify"',
       limit: 3,
     });
-    expect(REGISTERED_TASKS).toHaveLength(20);
+    expect(REGISTERED_TASKS).toHaveLength(22);
     const ids = REGISTERED_TASKS.map((fn) => fn.id());
-    expect(new Set(ids).size).toBe(20);
+    expect(new Set(ids).size).toBe(22);
     expect(cronDailyCallDispatcher.opts.triggers).toEqual([
       { cron: "*/15 * * * *" },
     ]);
@@ -134,5 +136,11 @@ describe("@brandtopost/jobs (Inngest v4 catalog)", () => {
 
     const purgeCron = await executeAudioRetentionPurgeCronHandler();
     expect(purgeCron.purgedCount).toBeGreaterThanOrEqual(0);
+
+    const healthCron = await executeWorkspaceHealthScoringCronHandler();
+    expect(healthCron.scoredCount).toBeGreaterThanOrEqual(1);
+
+    const churnCron = await executeChurnRescueEmailsCronHandler();
+    expect(churnCron.checkedCount).toBeGreaterThanOrEqual(1);
   });
 });

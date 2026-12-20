@@ -3,6 +3,7 @@ import type {
   PaidPlanTier,
   PlanTier,
   StripeWebhookPayload,
+  SubscriptionStatus,
 } from "@brandtopost/contracts";
 import {
   appendAuditLogEntry,
@@ -77,6 +78,8 @@ export function evaluateCallMinutesQuotaForWorkspace(
 export function applyWorkspacePlanTierWorkflow(input: {
   workspaceId: string;
   plan: PlanTier;
+  subscriptionStatus?: SubscriptionStatus;
+  currentPeriodEndIso?: string | null;
   stripeCustomerId?: string | null;
   stripeSubscriptionId?: string | null;
   resetBaselines?: boolean;
@@ -89,6 +92,12 @@ export function applyWorkspacePlanTierWorkflow(input: {
     draft.plan = input.plan;
     draft.monthlyVisualsLimit = quotas.monthlyVisualsLimit;
     draft.monthlyCallMinutesLimit = quotas.monthlyCallMinutesLimit;
+    if (input.subscriptionStatus !== undefined) {
+      draft.subscriptionStatus = input.subscriptionStatus;
+    }
+    if (input.currentPeriodEndIso !== undefined) {
+      draft.currentPeriodEndIso = input.currentPeriodEndIso;
+    }
     if (input.stripeCustomerId !== undefined) {
       draft.stripeCustomerId = input.stripeCustomerId;
     }
@@ -101,9 +110,11 @@ export function applyWorkspacePlanTierWorkflow(input: {
     }
   });
 
+  const effectiveSummary = getWorkspaceMonthlyUsageSummary(input.workspaceId);
+
   if (getExistingVoiceAndTeamState(input.workspaceId)) {
     updateVoiceAndTeamState(input.workspaceId, (vt) => {
-      vt.callSchedule.callMinutesLimit = quotas.monthlyCallMinutesLimit;
+      vt.callSchedule.callMinutesLimit = effectiveSummary.callMinutesLimit;
       if (input.resetBaselines) {
         vt.callSchedule.callMinutesUsedThisMonth = 0;
       }
@@ -113,7 +124,7 @@ export function applyWorkspacePlanTierWorkflow(input: {
   if (getExistingWorkspaceCoreState(input.workspaceId)) {
     updateWorkspaceCoreState(input.workspaceId, (coreDraft) => {
       coreDraft.plan = input.plan;
-      coreDraft.visualsLimit = quotas.monthlyVisualsLimit;
+      coreDraft.visualsLimit = effectiveSummary.visualsLimit;
     });
   }
 
@@ -252,7 +263,18 @@ export function reconcileStripeWebhookEventWorkflow(
   }
 
   const info = extractWorkspaceAndPlanFromStripeObject(payload.data.object);
-  markWebhookEventProcessed("stripe", payload.id);
+  const rawPeriodEnd = payload.data.object.current_period_end;
+  const currentPeriodEndIso =
+    typeof rawPeriodEnd === "number" && Number.isFinite(rawPeriodEnd)
+      ? new Date(rawPeriodEnd * 1000).toISOString()
+      : null;
+
+  markWebhookEventProcessed("stripe", payload.id, {
+    type: payload.type,
+    workspaceId: info.workspaceId,
+    plan: info.plan,
+    subscriptionStatus: info.subscriptionStatus,
+  });
 
   if (!info.workspaceId) {
     return {
@@ -266,6 +288,8 @@ export function reconcileStripeWebhookEventWorkflow(
     const updated = applyWorkspacePlanTierWorkflow({
       workspaceId: info.workspaceId,
       plan: info.plan === "free" ? "pro" : info.plan,
+      subscriptionStatus: "active",
+      currentPeriodEndIso,
       stripeCustomerId: info.stripeCustomerId,
       stripeSubscriptionId: info.stripeSubscriptionId,
       actor: "webhook:stripe",
@@ -289,9 +313,22 @@ export function reconcileStripeWebhookEventWorkflow(
         ? "free"
         : info.plan;
 
+    const mappedSubStatus: SubscriptionStatus =
+      info.subscriptionStatus === "trialing"
+        ? "trialing"
+        : info.subscriptionStatus === "past_due" ||
+            info.subscriptionStatus === "unpaid"
+          ? "past_due"
+          : info.subscriptionStatus === "canceled" ||
+              info.subscriptionStatus === "incomplete_expired"
+            ? "canceled"
+            : "active";
+
     const updated = applyWorkspacePlanTierWorkflow({
       workspaceId: info.workspaceId,
       plan: targetPlan,
+      subscriptionStatus: mappedSubStatus,
+      currentPeriodEndIso,
       stripeCustomerId: info.stripeCustomerId,
       stripeSubscriptionId: info.stripeSubscriptionId,
       actor: "webhook:stripe",
@@ -308,6 +345,7 @@ export function reconcileStripeWebhookEventWorkflow(
     const updated = applyWorkspacePlanTierWorkflow({
       workspaceId: info.workspaceId,
       plan: "free",
+      subscriptionStatus: "canceled",
       stripeSubscriptionId: null,
       actor: "webhook:stripe",
     });
@@ -317,6 +355,21 @@ export function reconcileStripeWebhookEventWorkflow(
       workspaceId: info.workspaceId,
       resultingPlan: updated.plan,
     };
+  }
+
+  if (payload.type === "invoice.payment_failed") {
+    updateWorkspaceBillingState(info.workspaceId, (draft) => {
+      draft.subscriptionStatus = "past_due";
+    });
+  } else if (payload.type === "invoice.paid") {
+    updateWorkspaceBillingState(info.workspaceId, (draft) => {
+      if (draft.plan !== "free") {
+        draft.subscriptionStatus = "active";
+      }
+      if (currentPeriodEndIso) {
+        draft.currentPeriodEndIso = currentPeriodEndIso;
+      }
+    });
   }
 
   appendAuditLogEntry({

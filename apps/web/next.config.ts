@@ -3,6 +3,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
+  skipTrailingSlashRedirect: true,
   serverExternalPackages: ["postgres", "pino", "inngest"],
   transpilePackages: [
     "@brandtopost/ai",
@@ -52,6 +53,14 @@ const nextConfig: NextConfig = {
       {
         source: "/mcp",
         destination: "/api/mcp",
+      },
+      {
+        source: "/ingest/static/:path*",
+        destination: "https://us-assets.i.posthog.com/static/:path*",
+      },
+      {
+        source: "/ingest/:path*",
+        destination: "https://us.i.posthog.com/:path*",
       },
     ];
   },

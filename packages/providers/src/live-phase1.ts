@@ -1,4 +1,4 @@
-import { getEnv } from "@brandtopost/config";
+import { getEnv, VENDOR_UNIT_COST_MICROS } from "@brandtopost/config";
 import {
   AccountAnalyticsDtoSchema,
   ConnectedLinkedInAccountSchema,
@@ -8,6 +8,7 @@ import {
   type PublishPdfCmd,
   type PublishPostCmd,
 } from "@brandtopost/contracts";
+import { recordAiCallMetric } from "@brandtopost/observability";
 import { classifyHttpStatus, ProviderError, withTimeoutAndRetry } from "./errors";
 import {
   discoverHighValueSiteLinks,
@@ -1030,63 +1031,119 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
     html: string,
     viewport: { width: number; height: number; deviceScaleFactor: number }
   ): Promise<Buffer> {
-    return withTimeoutAndRetry(
-      async (signal) => {
-        const res = await fetch(`${this.cfBaseUrl}/screenshot`, {
-          method: "POST",
-          headers: this.cfHeaders,
-          body: JSON.stringify({
-            html,
-            viewport,
-            gotoOptions: { waitUntil: "networkidle0" },
-          }),
-          signal,
-        });
-        if (!res.ok) {
-          throw classifyHttpStatus(res.status, "cloudflare_browser_run");
+    const startedAt = Date.now();
+    try {
+      const buf = await withTimeoutAndRetry(
+        async (signal) => {
+          const res = await fetch(`${this.cfBaseUrl}/screenshot`, {
+            method: "POST",
+            headers: this.cfHeaders,
+            body: JSON.stringify({
+              html,
+              viewport,
+              gotoOptions: { waitUntil: "networkidle0" },
+            }),
+            signal,
+          });
+          if (!res.ok) {
+            throw classifyHttpStatus(res.status, "cloudflare_browser_run");
+          }
+          const ab = await res.arrayBuffer();
+          return Buffer.from(ab);
+        },
+        {
+          operationName: "cf_browser_screenshot_html",
+          timeoutMs: 20000,
         }
-        const ab = await res.arrayBuffer();
-        return Buffer.from(ab);
-      },
-      {
-        operationName: "cf_browser_screenshot_html",
-        timeoutMs: 20000,
-      }
-    );
+      );
+      recordAiCallMetric({
+        task: "cf_browser_render",
+        model: "cloudflare-browser-screenshot",
+        promptVersion: "vendor@v1",
+        inputTokens: 0,
+        outputTokens: 0,
+        costMicros: VENDOR_UNIT_COST_MICROS.cfBrowserRender,
+        latencyMs: Date.now() - startedAt,
+        succeeded: true,
+        errorCode: null,
+      });
+      return buf;
+    } catch (err) {
+      recordAiCallMetric({
+        task: "cf_browser_render",
+        model: "cloudflare-browser-screenshot",
+        promptVersion: "vendor@v1",
+        inputTokens: 0,
+        outputTokens: 0,
+        costMicros: 0,
+        latencyMs: Date.now() - startedAt,
+        succeeded: false,
+        errorCode: err instanceof ProviderError ? err.code : "CF_RENDER_ERROR",
+      });
+      throw err;
+    }
   }
 
   async renderHtmlToPdf(
     html: string,
     pageSize: { widthPx: number; heightPx: number }
   ): Promise<Buffer> {
-    return withTimeoutAndRetry(
-      async (signal) => {
-        const res = await fetch(`${this.cfBaseUrl}/pdf`, {
-          method: "POST",
-          headers: this.cfHeaders,
-          body: JSON.stringify({
-            html,
-            pdfOptions: {
-              width: `${pageSize.widthPx}px`,
-              height: `${pageSize.heightPx}px`,
-              printBackground: true,
-              preferCSSPageSize: true,
-            },
-            gotoOptions: { waitUntil: "networkidle0" },
-          }),
-          signal,
-        });
-        if (!res.ok) {
-          throw classifyHttpStatus(res.status, "cloudflare_browser_run");
+    const startedAt = Date.now();
+    try {
+      const buf = await withTimeoutAndRetry(
+        async (signal) => {
+          const res = await fetch(`${this.cfBaseUrl}/pdf`, {
+            method: "POST",
+            headers: this.cfHeaders,
+            body: JSON.stringify({
+              html,
+              pdfOptions: {
+                width: `${pageSize.widthPx}px`,
+                height: `${pageSize.heightPx}px`,
+                printBackground: true,
+                preferCSSPageSize: true,
+              },
+              gotoOptions: { waitUntil: "networkidle0" },
+            }),
+            signal,
+          });
+          if (!res.ok) {
+            throw classifyHttpStatus(res.status, "cloudflare_browser_run");
+          }
+          const ab = await res.arrayBuffer();
+          return Buffer.from(ab);
+        },
+        {
+          operationName: "cf_browser_pdf",
+          timeoutMs: 25000,
         }
-        const ab = await res.arrayBuffer();
-        return Buffer.from(ab);
-      },
-      {
-        operationName: "cf_browser_pdf",
-        timeoutMs: 25000,
-      }
-    );
+      );
+      recordAiCallMetric({
+        task: "cf_browser_render",
+        model: "cloudflare-browser-pdf",
+        promptVersion: "vendor@v1",
+        inputTokens: 0,
+        outputTokens: 0,
+        costMicros: VENDOR_UNIT_COST_MICROS.cfBrowserRender,
+        latencyMs: Date.now() - startedAt,
+        succeeded: true,
+        errorCode: null,
+      });
+      return buf;
+    } catch (err) {
+      recordAiCallMetric({
+        task: "cf_browser_render",
+        model: "cloudflare-browser-pdf",
+        promptVersion: "vendor@v1",
+        inputTokens: 0,
+        outputTokens: 0,
+        costMicros: 0,
+        latencyMs: Date.now() - startedAt,
+        succeeded: false,
+        errorCode: err instanceof ProviderError ? err.code : "CF_PDF_ERROR",
+      });
+      throw err;
+    }
   }
 
   private async crawlViaFirecrawlFallback(
@@ -1174,12 +1231,14 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
   }
 
   async crawlSite(url: string, maxPages: number) {
+    const startedAt = Date.now();
     const emptyPng = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
       "base64"
     );
 
-    return withTimeoutAndRetry(
+    try {
+      const crawled = await withTimeoutAndRetry(
       async (signal) => {
         // Use single-call /snapshot to fetch BOTH rendered HTML and screenshot in one browser session,
         // avoiding Cloudflare Free-tier burst 429 rate limits caused by parallel /screenshot + /markdown calls.
@@ -1313,6 +1372,32 @@ export class CloudflareBrowserRunAdapter implements BrowserRunPort {
         fallback: () => this.crawlViaFirecrawlFallback(url, maxPages, emptyPng),
       }
     );
+      recordAiCallMetric({
+        task: "cf_browser_crawl",
+        model: "cloudflare-browser-crawl",
+        promptVersion: "vendor@v1",
+        inputTokens: 0,
+        outputTokens: 0,
+        costMicros: VENDOR_UNIT_COST_MICROS.cfBrowserCrawl,
+        latencyMs: Date.now() - startedAt,
+        succeeded: true,
+        errorCode: null,
+      });
+      return crawled;
+    } catch (err) {
+      recordAiCallMetric({
+        task: "cf_browser_crawl",
+        model: "cloudflare-browser-crawl",
+        promptVersion: "vendor@v1",
+        inputTokens: 0,
+        outputTokens: 0,
+        costMicros: 0,
+        latencyMs: Date.now() - startedAt,
+        succeeded: false,
+        errorCode: err instanceof ProviderError ? err.code : "CF_CRAWL_ERROR",
+      });
+      throw err;
+    }
   }
 }
 
@@ -1393,7 +1478,9 @@ function mapApifyMediaKind(
 export class ApifyLinkedInScraperAdapter implements LinkedInScraperPort {
   async scrapeCreatorPosts(linkedinProfileUrl: string, limit: number) {
     const env = getEnv();
-    return withTimeoutAndRetry(
+    const startedAt = Date.now();
+    try {
+      const scraped = await withTimeoutAndRetry(
       async (signal) => {
         const actorId = encodeURIComponent(
           env.APIFY_LINKEDIN_POSTS_ACTOR_ID ?? ""
@@ -1467,5 +1554,31 @@ export class ApifyLinkedInScraperAdapter implements LinkedInScraperPort {
         maxRetries: 2,
       }
     );
+      recordAiCallMetric({
+        task: "apify_scrape",
+        model: "apify-linkedin-scraper",
+        promptVersion: "vendor@v1",
+        inputTokens: 0,
+        outputTokens: scraped.posts.length,
+        costMicros: VENDOR_UNIT_COST_MICROS.apifyScrapeRun,
+        latencyMs: Date.now() - startedAt,
+        succeeded: true,
+        errorCode: null,
+      });
+      return scraped;
+    } catch (err) {
+      recordAiCallMetric({
+        task: "apify_scrape",
+        model: "apify-linkedin-scraper",
+        promptVersion: "vendor@v1",
+        inputTokens: 0,
+        outputTokens: 0,
+        costMicros: 0,
+        latencyMs: Date.now() - startedAt,
+        succeeded: false,
+        errorCode: err instanceof ProviderError ? err.code : "APIFY_ERROR",
+      });
+      throw err;
+    }
   }
 }

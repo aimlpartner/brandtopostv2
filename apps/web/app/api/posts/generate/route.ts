@@ -9,6 +9,7 @@ import {
   getOrCreateWorkspaceCoreState,
   getOrCreateWorkspacePosts,
   prependWorkspacePost,
+  recordProductEventsBatch,
   updateWorkspaceCoreState,
   type WorkspacePostRecord,
 } from "@brandtopost/db";
@@ -17,6 +18,7 @@ import { withCorrelationContext } from "@brandtopost/observability";
 import { revalidatePath } from "next/cache";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
+import { capturePostHogServerEvent } from "@/lib/posthog-server";
 import { getCurrentSessionUser } from "@/lib/session";
 
 export const maxDuration = 60;
@@ -218,6 +220,35 @@ export async function POST(request: NextRequest) {
             }
 
             await flushPendingPostgresWrites();
+
+            void recordProductEventsBatch({
+              workspaceId: user.workspaceId,
+              userId: user.userId,
+              events: [
+                {
+                  eventName: "post.created",
+                  category: "activation",
+                  path: "/posts",
+                  featureArea: "posts",
+                  sessionId: "server:posts-generate",
+                  properties: {
+                    mode: body.mode,
+                    requestedVisualFormat: body.requestedVisualFormat,
+                    brandBlend: body.brandBlend,
+                  },
+                },
+              ],
+            });
+            capturePostHogServerEvent({
+              distinctId: user.userId,
+              workspaceId: user.workspaceId,
+              event: "post.created",
+              properties: {
+                mode: body.mode,
+                requestedVisualFormat: body.requestedVisualFormat,
+                brandBlend: body.brandBlend,
+              },
+            });
 
             try {
               revalidatePath("/posts");

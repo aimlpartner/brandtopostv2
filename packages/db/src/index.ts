@@ -10,3 +10,5 @@ export * from "./phase6-store";
 export * from "./icp-inspiration-seed";
 export * from "./postgres-sync";
 export * from "./waitlist-store";
+export * from "./admin-store";
+export * from "./telemetry-store";

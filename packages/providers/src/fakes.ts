@@ -1,10 +1,16 @@
 import { createHash } from "node:crypto";
-import { GEMINI_MODELS, getEnv } from "@brandtopost/config";
+import {
+  estimateGeminiTokenCostMicros,
+  GEMINI_MODELS,
+  getEnv,
+  VENDOR_UNIT_COST_MICROS,
+} from "@brandtopost/config";
 import {
   UsPhoneE164Schema,
   type PaidPlanTier,
   type PreparedDailyPostContext,
 } from "@brandtopost/contracts";
+import { recordAiCallMetric } from "@brandtopost/observability";
 import type { z } from "zod";
 import { ProviderError } from "./errors";
 import { FakeJobQueueAdapter } from "./job-queue";
@@ -711,9 +717,30 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
         : this.buildDefaultPayload(req.task, req.variables);
 
     const parsed = req.schema.parse(candidate);
+    const modelUsed = `${GEMINI_MODELS.writerPrimary}:fake`;
+    const inputTokens = Math.max(120, Math.round(JSON.stringify(req.variables).length / 4));
+    const outputTokens = Math.max(80, Math.round(JSON.stringify(parsed).length / 4));
+    const estimatedMicros = estimateGeminiTokenCostMicros(
+      GEMINI_MODELS.writerPrimary,
+      inputTokens,
+      outputTokens
+    );
+    recordAiCallMetric({
+      workspaceId: req.workspaceId,
+      correlationId: req.correlationId,
+      task: req.task,
+      model: modelUsed,
+      promptVersion: `${req.promptId}@v1`,
+      inputTokens,
+      outputTokens,
+      costMicros: estimatedMicros,
+      latencyMs: 180,
+      succeeded: true,
+      errorCode: null,
+    });
     return {
       data: parsed,
-      modelUsed: `${GEMINI_MODELS.writerPrimary}:fake`,
+      modelUsed,
       promptVersion: `${req.promptId}@v1`,
       costMicros: 0,
     };
@@ -721,11 +748,23 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
 }
 
 export class FakeImagePlateAdapter implements ImagePlatePort {
-  async generateCleanPlate(_input: {
+  async generateCleanPlate(input: {
     prompt: string;
     aspectRatio: "4:5" | "1:1";
     correlationId: string;
   }) {
+    recordAiCallMetric({
+      correlationId: input.correlationId,
+      task: "image_plate",
+      model: `${GEMINI_MODELS.imagePlate}:fake`,
+      promptVersion: "image-plate@v1",
+      inputTokens: Math.max(40, Math.round(input.prompt.length / 4)),
+      outputTokens: 0,
+      costMicros: VENDOR_UNIT_COST_MICROS.geminiImagePlate,
+      latencyMs: 420,
+      succeeded: true,
+      errorCode: null,
+    });
     return {
       pngBuffer: Buffer.from(VALID_1X1_PNG),
       costMicros: 0,
@@ -735,6 +774,17 @@ export class FakeImagePlateAdapter implements ImagePlatePort {
 
 export class FakeVisionAdapter implements VisionPort {
   async analyzePlateSaliency(_pngBuffer: Buffer) {
+    recordAiCallMetric({
+      task: "vision_saliency",
+      model: `${GEMINI_MODELS.visionSaliency}:fake`,
+      promptVersion: "vision-saliency@v1",
+      inputTokens: 280,
+      outputTokens: 90,
+      costMicros: estimateGeminiTokenCostMicros(GEMINI_MODELS.visionSaliency, 280, 90),
+      latencyMs: 110,
+      succeeded: true,
+      errorCode: null,
+    });
     return {
       subject_box: { x_min: 0.42, y_min: 0.08, x_max: 0.9, y_max: 0.56 },
       free_space_box: {
@@ -799,6 +849,17 @@ export class FakeVisionAdapter implements VisionPort {
       .join("\n");
 
     const tag = input.entropyNonce ? ` [${input.entropyNonce}]` : "";
+    recordAiCallMetric({
+      task: "compose_bespoke",
+      model: "gemini-3-flash-preview:fake",
+      promptVersion: "compose-bespoke@v1",
+      inputTokens: 1150,
+      outputTokens: 640,
+      costMicros: estimateGeminiTokenCostMicros("gemini-3-flash-preview", 1150, 640),
+      latencyMs: 260,
+      succeeded: true,
+      errorCode: null,
+    });
     return {
       styleCss,
       slidesHtml,
@@ -824,6 +885,17 @@ export class FakeVisionAdapter implements VisionPort {
       };
     }
   ) {
+    recordAiCallMetric({
+      task: "vision_qc",
+      model: `${GEMINI_MODELS.visionQc}:fake`,
+      promptVersion: "vision-qc@v1",
+      inputTokens: 420,
+      outputTokens: 95,
+      costMicros: estimateGeminiTokenCostMicros(GEMINI_MODELS.visionQc, 420, 95),
+      latencyMs: 140,
+      succeeded: true,
+      errorCode: null,
+    });
     return {
       face_or_subject_overlap: false,
       logo_collision: false,

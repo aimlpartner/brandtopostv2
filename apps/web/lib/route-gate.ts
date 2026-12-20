@@ -4,6 +4,7 @@ const PUBLIC_PREFIXES = [
   "/login",
   "/landing-v2",
   "/waitlist",
+  "/changelog",
   "/auth/callback",
   "/api/auth/logout",
   "/demo",
@@ -18,6 +19,7 @@ const PUBLIC_PREFIXES = [
   "/mcp",
   "/api/oauth",
   "/api/billing",
+  "/ingest",
   "/.well-known",
 ] as const;
 
@@ -47,6 +49,12 @@ export function evaluateRouteGate(input: {
   }
 
   if (input.pathname.startsWith("/api/")) {
+    return { action: "allow" };
+  }
+
+  const isAdminRoute =
+    input.pathname === "/admin" || input.pathname.startsWith("/admin/");
+  if (isAdminRoute) {
     return { action: "allow" };
   }
 

@@ -473,6 +473,12 @@ export default function WaitlistPage() {
               FAQ
             </a>
             <Link
+              href="/changelog"
+              className="hover:text-[#FFFFFF] transition-colors"
+            >
+              Changelog
+            </Link>
+            <Link
               href="/login"
               className="hover:text-[#FFFFFF] transition-colors"
             >
