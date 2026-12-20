@@ -3,9 +3,20 @@ import {
   type AdminActorContext,
   type PlatformAdminAccess,
 } from "@brandtopost/core";
-import type { AuthenticatedSessionUser } from "@brandtopost/providers";
+import {
+  getProviders,
+  type AuthenticatedSessionUser,
+} from "@brandtopost/providers";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { getCurrentSessionUser } from "./session";
+import { SESSION_COOKIE_NAME } from "./session";
+
+async function getLightweightSessionUser(): Promise<AuthenticatedSessionUser | null> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  if (!token) return null;
+  return getProviders().auth.verifySessionToken(token);
+}
 
 export interface AuthenticatedAdminSession {
   user: AuthenticatedSessionUser;
@@ -14,7 +25,7 @@ export interface AuthenticatedAdminSession {
 }
 
 export async function getAdminSessionOrNull(): Promise<AuthenticatedAdminSession | null> {
-  const user = await getCurrentSessionUser();
+  const user = await getLightweightSessionUser();
   if (!user) return null;
 
   const access = await resolvePlatformAdminAccess({
@@ -36,7 +47,7 @@ export async function getAdminSessionOrNull(): Promise<AuthenticatedAdminSession
 }
 
 export async function requireAdminPageSession(): Promise<AuthenticatedAdminSession> {
-  const user = await getCurrentSessionUser();
+  const user = await getLightweightSessionUser();
   if (!user) {
     redirect("/login");
   }

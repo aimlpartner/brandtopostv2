@@ -90,12 +90,19 @@ function getSqlClient(): Sql | null {
       return null;
     }
     if (!cachedSql) {
-      cachedSql = postgres(env.DATABASE_URL, {
+      const pgOptions: postgres.Options<Record<string, never>> & {
+        max_pipeline?: number;
+      } = {
         prepare: false,
+        max_pipeline: 0,
+        fetch_types: false,
         ssl: "require",
         max: 3,
-        connect_timeout: 5,
-      });
+        idle_timeout: 20,
+        connect_timeout: 10,
+        max_lifetime: 300,
+      };
+      cachedSql = postgres(env.DATABASE_URL, pgOptions);
     }
     return cachedSql;
   } catch {
@@ -166,7 +173,6 @@ export async function getWaitlistStats(): Promise<WaitlistStats> {
   const sql = getSqlClient();
   if (sql) {
     try {
-      await ensureWaitlistTable(sql);
       const rows = await sql<{ count: string }[]>`
         SELECT COUNT(*)::text AS count FROM public.waitlist_signups
       `;
@@ -178,7 +184,21 @@ export async function getWaitlistStats(): Promise<WaitlistStats> {
         spotsRemaining: computeSpotsRemaining(totalCount),
       };
     } catch {
-      // Fall back safely when Postgres is unreachable in local/offline runs
+      try {
+        await ensureWaitlistTable(sql);
+        const rows = await sql<{ count: string }[]>`
+          SELECT COUNT(*)::text AS count FROM public.waitlist_signups
+        `;
+        const dbCount = Number(rows[0]?.count ?? "0") || 0;
+        const totalCount = BASE_COHORT_COUNT + dbCount;
+        return {
+          totalCount,
+          cohortLabel: COHORT_LABEL,
+          spotsRemaining: computeSpotsRemaining(totalCount),
+        };
+      } catch {
+        // Fall back safely when Postgres is unreachable in local/offline runs
+      }
     }
   }
 

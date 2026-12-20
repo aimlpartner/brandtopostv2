@@ -32,7 +32,7 @@ export function AdminSidebar({
     <aside className="w-[236px] shrink-0 h-full bg-sidebar border-r border-rule flex flex-col justify-between select-none">
       <div className="flex flex-col min-h-0 flex-1">
         <div className="h-14 px-3.5 border-b border-rule/80 flex items-center justify-between gap-2">
-          <Link href="/admin" className="flex items-center gap-2 min-w-0">
+          <Link href="/admin" prefetch={false} className="flex items-center gap-2 min-w-0">
             <span className="w-7 h-7 rounded-lg bg-ink text-paper text-[11px] font-mono font-semibold flex items-center justify-center shrink-0">
               AD
             </span>
@@ -64,6 +64,7 @@ export function AdminSidebar({
             <div className="space-y-0.5">
               <Link
                 href="/admin"
+                prefetch={false}
                 className={`nav-item ${isActive("/admin") ? "active" : ""}`}
               >
                 <svg
@@ -81,6 +82,7 @@ export function AdminSidebar({
               </Link>
               <Link
                 href="/admin/users"
+                prefetch={false}
                 className={`nav-item ${isActive("/admin/users") ? "active" : ""}`}
               >
                 <svg
@@ -106,6 +108,7 @@ export function AdminSidebar({
             <div className="space-y-0.5">
               <Link
                 href="/admin/billing"
+                prefetch={false}
                 className={`nav-item ${isActive("/admin/billing") ? "active" : ""}`}
               >
                 <svg
@@ -121,6 +124,7 @@ export function AdminSidebar({
               </Link>
               <Link
                 href="/admin/ai-usage"
+                prefetch={false}
                 className={`nav-item ${isActive("/admin/ai-usage") ? "active" : ""}`}
               >
                 <svg
@@ -150,6 +154,7 @@ export function AdminSidebar({
             <div className="space-y-0.5">
               <Link
                 href="/admin/product-analytics"
+                prefetch={false}
                 className={`nav-item ${isActive("/admin/product-analytics") ? "active" : ""}`}
               >
                 <svg
@@ -166,6 +171,7 @@ export function AdminSidebar({
               </Link>
               <Link
                 href="/admin/engagement"
+                prefetch={false}
                 className={`nav-item ${isActive("/admin/engagement") ? "active" : ""}`}
               >
                 <svg
@@ -190,6 +196,7 @@ export function AdminSidebar({
             <div className="space-y-0.5">
               <Link
                 href="/admin/operations"
+                prefetch={false}
                 className={`nav-item ${isActive("/admin/operations") ? "active" : ""}`}
               >
                 <svg
@@ -204,6 +211,7 @@ export function AdminSidebar({
               </Link>
               <Link
                 href="/admin/growth"
+                prefetch={false}
                 className={`nav-item ${isActive("/admin/growth") ? "active" : ""}`}
               >
                 <svg
@@ -219,6 +227,7 @@ export function AdminSidebar({
               </Link>
               <Link
                 href="/admin/settings"
+                prefetch={false}
                 className={`nav-item ${isActive("/admin/settings") ? "active" : ""}`}
               >
                 <svg
@@ -253,6 +262,7 @@ export function AdminSidebar({
 
         <Link
           href="/posts"
+          prefetch={false}
           className="flex items-center justify-between px-2 py-1.5 rounded-lg border border-rule bg-white text-xs font-medium text-ink-soft hover:text-ink hover:bg-surface/70 transition-colors"
         >
           <span>← Back to Workspace</span>

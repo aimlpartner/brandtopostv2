@@ -16,11 +16,21 @@ export function getDb(): BrandToPostDb {
       "DATABASE_URL is not configured. Use in-memory workspace repository when PROVIDERS_MODE=fake without Postgres."
     );
   }
-  const client = postgres(env.DATABASE_URL, {
+  const pgOptions: postgres.Options<Record<string, never>> & {
+    max_pipeline?: number;
+  } = {
     prepare: false,
+    // Supavisor transaction pooler (:6543) deadlocks when postgres.js pipelines
+    // multiple unnamed statements onto the same connection (ClientRead hang).
+    max_pipeline: 0,
+    fetch_types: false,
     ssl: "require",
     max: 5,
-  });
+    idle_timeout: 20,
+    connect_timeout: 10,
+    max_lifetime: 300,
+  };
+  const client = postgres(env.DATABASE_URL, pgOptions);
   cachedDb = drizzle(client, { schema });
   return cachedDb;
 }

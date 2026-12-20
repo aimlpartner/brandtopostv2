@@ -32,7 +32,7 @@ import {
   type UsageLedgerRecord,
   type WorkspaceBillingState,
 } from "./phase6-store";
-import { isLivePostgresMode, type LivePersistedWorkspaceSnapshot } from "./postgres-sync";
+import { isLivePostgresMode } from "./postgres-sync";
 import type { WorkspacePostRecord } from "./posts-store";
 import {
   adminAuditLog,
@@ -1533,8 +1533,22 @@ async function loadAllWorkspacesList(
     await Promise.all([
       db.select().from(workspaces).orderBy(desc(workspaces.createdAt)),
       db.select().from(users),
-      db.select().from(workspaceSettings),
-      db.select().from(socialAccounts),
+      db
+        .select({
+          workspaceId: workspaceSettings.workspaceId,
+          monthlyVisualsLimit: workspaceSettings.monthlyVisualsLimit,
+          monthlyCallMinutesLimit: workspaceSettings.monthlyCallMinutesLimit,
+          bonusVisuals: workspaceSettings.bonusVisuals,
+          bonusCallMinutes: workspaceSettings.bonusCallMinutes,
+          subscriptionStatus: workspaceSettings.subscriptionStatus,
+        })
+        .from(workspaceSettings),
+      db
+        .select({
+          workspaceId: socialAccounts.workspaceId,
+          status: socialAccounts.status,
+        })
+        .from(socialAccounts),
       db
         .select({
           workspaceId: posts.workspaceId,
@@ -1601,25 +1615,9 @@ async function loadAllWorkspacesList(
       published: 0,
       scheduled: 0,
     };
-    const snap = (
-      settings?.visualPrefs as
-        | { __btpLiveSnapshot?: LivePersistedWorkspaceSnapshot }
-        | undefined
-    )?.__btpLiveSnapshot;
-
     const sqlUsage = ledgerByWs.get(ws.id);
-    let snapVisuals = 0;
-    let snapCallSec = 0;
-    if (snap?.usageLedger) {
-      for (const entry of snap.usageLedger) {
-        if (entry.periodMonth !== periodMonth) continue;
-        if (entry.metric === "visual_generated") snapVisuals += entry.quantity;
-        if (entry.metric === "call_seconds") snapCallSec += entry.quantity;
-      }
-    }
-
-    const visualsUsed = Math.max(sqlUsage?.visuals ?? 0, snapVisuals);
-    const callSecondsUsed = Math.max(sqlUsage?.callSeconds ?? 0, snapCallSec);
+    const visualsUsed = sqlUsage?.visuals ?? 0;
+    const callSecondsUsed = sqlUsage?.callSeconds ?? 0;
     const plan: PlanTier = ws.plan;
     const baseVisuals =
       settings?.monthlyVisualsLimit ?? PLAN_QUOTAS[plan].monthlyVisualsLimit;
@@ -1637,8 +1635,8 @@ async function loadAllWorkspacesList(
       workspaceId: ws.id,
       workspaceName: ws.name,
       ownerUserId: ws.ownerUserId,
-      ownerEmail: owner?.email ?? snap?.userEmail ?? "unknown@brandtopost.local",
-      ownerName: owner?.fullName ?? snap?.userFullName ?? ws.name,
+      ownerEmail: owner?.email ?? "unknown@brandtopost.local",
+      ownerName: owner?.fullName ?? ws.name,
       platformRole: normalizePlatformRole(owner?.platformRole),
       icpRole: ws.icpRole,
       plan,
