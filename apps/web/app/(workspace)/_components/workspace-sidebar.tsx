@@ -205,6 +205,7 @@ export function WorkspaceSidebar({
                 </a>
                 <Link
                   href="/profile"
+                  prefetch={false}
                   onClick={() => setMenuOpen(false)}
                   className="block w-full text-left px-2 py-1.5 rounded-lg text-xs text-ink-soft hover:text-ink hover:bg-surface/70 transition-colors"
                 >
@@ -212,6 +213,7 @@ export function WorkspaceSidebar({
                 </Link>
                 <Link
                   href="/brain"
+                  prefetch={false}
                   onClick={() => setMenuOpen(false)}
                   className="block w-full text-left px-2 py-1.5 rounded-lg text-xs text-ink-soft hover:text-ink hover:bg-surface/70 transition-colors"
                 >
@@ -251,6 +253,7 @@ export function WorkspaceSidebar({
         <div className="px-3 pt-3 pb-2">
           <Link
             href="/posts?new=1"
+            prefetch={false}
             className="w-full py-2 px-3 bg-ink hover:bg-cobalt text-paper text-[13px] font-medium rounded-lg transition-colors flex items-center justify-center gap-2"
           >
             <svg
@@ -276,6 +279,7 @@ export function WorkspaceSidebar({
             <div className="space-y-0.5">
               <Link
                 href="/posts"
+                prefetch={false}
                 className={`nav-item ${isActive("/posts") ? "active" : ""}`}
               >
                 <svg
@@ -291,6 +295,7 @@ export function WorkspaceSidebar({
               </Link>
               <Link
                 href="/voice"
+                prefetch={false}
                 className={`nav-item ${isActive("/voice") ? "active" : ""}`}
               >
                 <svg
@@ -318,6 +323,7 @@ export function WorkspaceSidebar({
             <div className="space-y-0.5">
               <Link
                 href="/inspiration"
+                prefetch={false}
                 className={`nav-item ${
                   isActive("/inspiration") ? "active" : ""
                 }`}
@@ -338,6 +344,7 @@ export function WorkspaceSidebar({
               </Link>
               <Link
                 href="/styles"
+                prefetch={false}
                 className={`nav-item ${isActive("/styles") ? "active" : ""}`}
               >
                 <svg
@@ -362,6 +369,7 @@ export function WorkspaceSidebar({
             <div className="space-y-0.5">
               <Link
                 href="/calendar"
+                prefetch={false}
                 className={`nav-item ${isActive("/calendar") ? "active" : ""}`}
               >
                 <svg
@@ -382,6 +390,7 @@ export function WorkspaceSidebar({
               </Link>
               <Link
                 href="/team"
+                prefetch={false}
                 className={`nav-item ${isActive("/team") ? "active" : ""}`}
               >
                 <svg
@@ -407,6 +416,7 @@ export function WorkspaceSidebar({
             <div className="space-y-0.5">
               <Link
                 href="/brain"
+                prefetch={false}
                 className={`nav-item ${isActive("/brain") ? "active" : ""}`}
               >
                 <svg
@@ -422,6 +432,7 @@ export function WorkspaceSidebar({
               </Link>
               <Link
                 href="/company"
+                prefetch={false}
                 className={`nav-item ${isActive("/company") ? "active" : ""}`}
               >
                 <svg
@@ -447,6 +458,7 @@ export function WorkspaceSidebar({
               </Link>
               <Link
                 href="/analytics"
+                prefetch={false}
                 className={`nav-item ${isActive("/analytics") ? "active" : ""}`}
               >
                 <svg
@@ -463,6 +475,7 @@ export function WorkspaceSidebar({
               </Link>
               <Link
                 href="/profile"
+                prefetch={false}
                 className={`nav-item ${isActive("/profile") ? "active" : ""}`}
               >
                 <svg
@@ -545,7 +558,7 @@ export function WorkspaceSidebar({
         </div>
 
         <div className="flex items-center justify-between px-1 text-[11px] text-muted">
-          <Link href="/onboarding" className="hover:text-ink transition-colors">
+          <Link href="/onboarding" prefetch={false} className="hover:text-ink transition-colors">
             ← Onboarding
           </Link>
           {linkedinConnected ? (
@@ -574,6 +587,7 @@ export function WorkspaceSidebar({
         {isPlatformAdmin ? (
           <Link
             href="/admin"
+            prefetch={false}
             className="flex items-center justify-between px-2 py-1.5 rounded-lg bg-ink text-paper text-[11px] font-medium hover:bg-cobalt transition-colors"
           >
             <span className="inline-flex items-center gap-1.5">

@@ -308,9 +308,17 @@ export function CompanyBrandStudio({
         // Ignore transient network errors
       }
     };
+    let pollCount = 0;
+    const MAX_POLLS = 38;
     const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      pollCount += 1;
+      if (pollCount > MAX_POLLS) {
+        window.clearInterval(timer);
+        return;
+      }
       void poll();
-    }, 2500);
+    }, 4000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);

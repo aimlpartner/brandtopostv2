@@ -311,7 +311,7 @@ export function BehaviorTracker({
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", onPageHide);
 
-    const interval = window.setInterval(() => flush(false), 8_000);
+    const interval = window.setInterval(() => flush(false), 15_000);
 
     return () => {
       window.clearInterval(interval);

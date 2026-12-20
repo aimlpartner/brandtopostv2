@@ -284,11 +284,17 @@ export function OnboardingFlow({
     state.clonedStyles.some((s) => s.status === "analyzing");
 
   // Serverless-safe Postgres refresh while any background Inngest job is running
+  // (visibility-aware + capped at 2.5m so stalled jobs never loop indefinitely)
   useEffect(() => {
     if (!hasRunningBackgroundJob) return;
     let cancelled = false;
+    let pollCount = 0;
+    const MAX_POLLS = 38;
 
     const poll = async () => {
+      if (cancelled || document.visibilityState !== "visible") return;
+      pollCount += 1;
+      if (pollCount > MAX_POLLS) return;
       try {
         const fresh = await getOnboardingStatusAction();
         if (cancelled) return;
@@ -323,8 +329,12 @@ export function OnboardingFlow({
     };
 
     const intervalId = setInterval(() => {
+      if (pollCount >= MAX_POLLS) {
+        clearInterval(intervalId);
+        return;
+      }
       void poll();
-    }, 2500);
+    }, 4000);
     return () => {
       cancelled = true;
       clearInterval(intervalId);

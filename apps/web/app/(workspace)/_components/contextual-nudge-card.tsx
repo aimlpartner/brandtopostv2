@@ -26,13 +26,40 @@ export function ContextualNudgeCard() {
     let cancelled = false;
     const sessionId = getOrCreateTelemetrySessionId();
 
+    // Calmness + serverless efficiency: skip redundant checks if this session already
+    // surfaced a nudge or already checked this path in this session.
+    try {
+      if (window.sessionStorage.getItem("btp_nudge_shown_sid") === sessionId) {
+        return;
+      }
+      const checkedKey = `btp_nudge_chk:${sessionId}:${pathname}`;
+      if (window.sessionStorage.getItem(checkedKey)) {
+        return;
+      }
+    } catch {
+      // ignore storage errors
+    }
+
     const timer = window.setTimeout(() => {
       const url = `/api/telemetry/nudge?path=${encodeURIComponent(pathname)}&sessionId=${encodeURIComponent(sessionId)}`;
       void fetch(url, { method: "GET", cache: "no-store" })
         .then((res) => (res.ok ? res.json() : { nudge: null }))
         .then((data: { nudge?: ActiveNudge | null }) => {
           if (cancelled) return;
+          try {
+            window.sessionStorage.setItem(
+              `btp_nudge_chk:${sessionId}:${pathname}`,
+              "1"
+            );
+          } catch {
+            // ignore
+          }
           if (data?.nudge) {
+            try {
+              window.sessionStorage.setItem("btp_nudge_shown_sid", sessionId);
+            } catch {
+              // ignore
+            }
             setNudge(data.nudge);
           }
         })
