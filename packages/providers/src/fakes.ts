@@ -1192,6 +1192,14 @@ export class FakeAuthSessionAdapter implements AuthSessionPort {
     this.sessions.set(sessionToken, user);
     return sessionToken;
   }
+
+  async deleteUser(userId: string): Promise<void> {
+    for (const [token, sessionUser] of this.sessions.entries()) {
+      if (sessionUser.userId === userId) {
+        this.sessions.delete(token);
+      }
+    }
+  }
 }
 
 export class FakeObjectStorageAdapter implements ObjectStoragePort {

@@ -77,3 +77,7 @@ export function getFakeWorkspace(
 ): WorkspaceBootstrapRecord | undefined {
   return fakeWorkspacesById.get(workspaceId);
 }
+
+export function deleteFakeWorkspace(workspaceId: string): void {
+  fakeWorkspacesById.delete(workspaceId);
+}

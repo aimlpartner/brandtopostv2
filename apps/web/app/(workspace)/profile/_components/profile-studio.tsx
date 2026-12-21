@@ -68,6 +68,10 @@ export function ProfileStudio({
   const [copiedId, setCopiedId] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [isSaving, startSave] = useTransition();
   const [isBillingPending, startBilling] = useTransition();
 
@@ -76,6 +80,17 @@ export function ProfileStudio({
     const t = window.setTimeout(() => setToast(null), 3200);
     return () => window.clearTimeout(t);
   }, [toast]);
+
+  useEffect(() => {
+    if (!showDeleteModal) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape" && !isDeletingAccount) {
+        setShowDeleteModal(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showDeleteModal, isDeletingAccount]);
 
   const isDirty = useMemo(
     () =>
@@ -113,6 +128,8 @@ export function ProfileStudio({
       : usage.plan === "team"
         ? "Team Workspace"
         : "Pro Workspace";
+
+  const canConfirmDelete = deleteConfirmText.trim().toUpperCase() === "DELETE";
 
   function handleSave() {
     if (!form.displayName.trim()) {
@@ -162,10 +179,46 @@ export function ProfileStudio({
     }
   }
 
+  function openDeleteModal() {
+    setDeleteConfirmText("");
+    setDeleteError(null);
+    setShowDeleteModal(true);
+  }
+
+  async function handleDeleteAccount() {
+    if (isDeletingAccount || !canConfirmDelete) return;
+    setIsDeletingAccount(true);
+    setDeleteError(null);
+    try {
+      const res = await fetch("/api/account/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmation: deleteConfirmText.trim() }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(
+          data.error || "Could not delete your account right now."
+        );
+      }
+      window.location.assign("/login?account_deleted=1");
+    } catch (err) {
+      setIsDeletingAccount(false);
+      setDeleteError(
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : "Could not delete your account right now — please try again."
+      );
+    }
+  }
+
   return (
     <div className="flex flex-col h-full bg-paper text-ink">
       {/* Top Bar */}
-      <header className="h-14 shrink-0 border-b border-rule/80 bg-paper/95 px-6 flex items-center justify-between gap-4">
+      <header className="h-14 shrink-0 border-b border-rule/80 bg-paper/95 px-6 sm:px-8 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <h1 className="text-[15px] font-semibold text-ink tracking-tight">
             Profile &amp; Account
@@ -173,14 +226,31 @@ export function ProfileStudio({
           <span className="hidden sm:inline-block text-[11px] font-mono text-muted">
             Personal settings &amp; session
           </span>
+          {isDirty ? (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-cobalt">
+              <span className="w-1.5 h-1.5 rounded-full bg-cobalt" />
+              <span>Unsaved</span>
+            </span>
+          ) : null}
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          {isDirty ? (
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => setForm(savedProfile)}
+              className="px-3 py-1.5 text-xs font-medium text-ink-soft hover:text-ink transition-colors cursor-pointer disabled:opacity-50"
+            >
+              Reset
+            </button>
+          ) : null}
+
           <button
             type="button"
             disabled={!isDirty || isSaving}
             onClick={handleSave}
-            className="px-4 py-1.5 bg-ink hover:bg-cobalt disabled:opacity-45 text-paper text-xs font-medium rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1.5"
+            className="px-4 py-1.5 bg-ink hover:bg-cobalt disabled:opacity-40 text-paper text-xs font-medium rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1.5"
           >
             {isSaving ? (
               <>
@@ -196,7 +266,7 @@ export function ProfileStudio({
             type="button"
             disabled={isLoggingOut}
             onClick={() => void handleLogout()}
-            className="px-3.5 py-1.5 border border-rule bg-white hover:border-red-300 hover:text-red-700 text-xs font-medium text-ink-soft rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-60"
+            className="px-3.5 py-1.5 border border-rule bg-paper hover:border-ink/40 hover:text-ink text-xs font-medium text-ink-soft rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-60"
           >
             {isLoggingOut ? (
               <>
@@ -210,13 +280,13 @@ export function ProfileStudio({
         </div>
       </header>
 
-      {/* Scrollable Body */}
-      <main className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="max-w-5xl mx-auto space-y-6 pb-8">
-          {/* Identity Hero Card */}
-          <section className="bg-white border border-rule rounded-2xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-5">
+      {/* Open, Un-Boxed Editorial Canvas */}
+      <main className="flex-1 overflow-y-auto px-6 sm:px-8 py-7 bg-paper">
+        <div className="max-w-[1440px] mx-auto pb-12">
+          {/* Full-Width Editorial Identity Strip */}
+          <section className="pb-7 border-b border-rule flex flex-col lg:flex-row lg:items-center justify-between gap-6">
             <div className="flex items-center gap-4 min-w-0">
-              <div className="w-16 h-16 rounded-full overflow-hidden bg-ink text-paper text-lg font-serif font-semibold flex items-center justify-center shrink-0 border border-rule">
+              <div className="w-14 h-14 rounded-full overflow-hidden bg-ink text-paper text-base font-serif font-semibold flex items-center justify-center shrink-0">
                 {avatarUrl && !avatarFailed ? (
                   <img
                     src={avatarUrl}
@@ -230,18 +300,18 @@ export function ProfileStudio({
               </div>
 
               <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="serif-heading text-2xl leading-tight text-ink truncate">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="serif-heading text-[26px] sm:text-[28px] leading-tight text-ink truncate">
                     {form.displayName || "Account Owner"}
                   </h2>
-                  <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full bg-surface border border-rule text-ink-soft">
+                  <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-md bg-surface text-ink-soft">
                     {planLabel}
                   </span>
                   <span
-                    className={`inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-full border ${
+                    className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
                       linkedin.connected
-                        ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                        : "bg-amber-50 border-amber-200 text-amber-800"
+                        ? "text-emerald-700"
+                        : "text-amber-700"
                     }`}
                   >
                     <span
@@ -256,49 +326,57 @@ export function ProfileStudio({
                     </span>
                   </span>
                 </div>
-                {form.headline ? (
-                  <p className="text-xs text-ink-soft truncate">
-                    {form.headline}
-                  </p>
-                ) : null}
-                <p className="text-xs font-mono text-muted truncate">{email}</p>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
+                  <span className="font-mono text-muted truncate">{email}</span>
+                  {form.headline ? (
+                    <>
+                      <span className="text-rule" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="text-ink-soft truncate">
+                        {form.headline}
+                      </span>
+                    </>
+                  ) : null}
+                </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-5 shrink-0 border-t md:border-t-0 md:border-l border-rule pt-4 md:pt-0 md:pl-6">
-              <div>
+            <div className="flex items-center divide-x divide-rule shrink-0 pt-2 lg:pt-0">
+              <div className="pr-6">
                 <div className="text-[10px] uppercase tracking-wider text-muted font-mono">
                   Posts
                 </div>
-                <div className="text-lg font-semibold text-ink font-mono">
+                <div className="text-2xl font-semibold text-ink font-mono mt-0.5 tracking-tight">
                   {workspaceSummary.postsCount}
                 </div>
               </div>
-              <div>
+              <div className="px-6">
                 <div className="text-[10px] uppercase tracking-wider text-muted font-mono">
                   Scheduled
                 </div>
-                <div className="text-lg font-semibold text-ink font-mono">
+                <div className="text-2xl font-semibold text-ink font-mono mt-0.5 tracking-tight">
                   {workspaceSummary.scheduledCount}
                 </div>
               </div>
-              <div>
+              <div className="pl-6">
                 <div className="text-[10px] uppercase tracking-wider text-muted font-mono">
                   Published
                 </div>
-                <div className="text-lg font-semibold text-ink font-mono">
+                <div className="text-2xl font-semibold text-ink font-mono mt-0.5 tracking-tight">
                   {workspaceSummary.publishedCount}
                 </div>
               </div>
             </div>
           </section>
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Left Column: Basic Details & Workspace Preferences */}
-            <div className="lg:col-span-2 space-y-6">
+          {/* Main Editorial Two-Column Layout Separated by a Hairline */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-10 xl:gap-0 xl:divide-x divide-rule pt-8">
+            {/* Primary Column: Basic Details, Preferences, Account Actions */}
+            <div className="xl:col-span-8 xl:pr-10 space-y-10">
               {/* Basic Details */}
-              <section className="bg-white border border-rule rounded-2xl p-6 space-y-5">
-                <div className="flex items-center justify-between gap-3">
+              <section className="space-y-5">
+                <div className="flex items-baseline justify-between gap-3">
                   <div>
                     <h3 className="text-sm font-semibold text-ink">
                       Basic Details
@@ -309,17 +387,17 @@ export function ProfileStudio({
                     </p>
                   </div>
                   {isDirty ? (
-                    <span className="text-[11px] font-mono text-cobalt">
+                    <span className="text-[11px] font-mono text-cobalt shrink-0">
                       Unsaved changes
                     </span>
                   ) : null}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-5">
                   <div>
                     <label
                       htmlFor="profile-display-name"
-                      className="block text-[11px] font-medium text-muted mb-1"
+                      className="block text-[11px] font-medium text-ink-soft mb-1.5"
                     >
                       Full Name
                     </label>
@@ -334,14 +412,14 @@ export function ProfileStudio({
                         }))
                       }
                       placeholder="Your full name"
-                      className="clean-input w-full rounded-xl px-3.5 py-2.5 text-sm text-ink"
+                      className="clean-input w-full rounded-lg px-3.5 py-2.5 text-sm text-ink"
                     />
                   </div>
 
                   <div>
                     <label
                       htmlFor="profile-headline"
-                      className="block text-[11px] font-medium text-muted mb-1"
+                      className="block text-[11px] font-medium text-ink-soft mb-1.5"
                     >
                       Headline / Role
                     </label>
@@ -356,14 +434,14 @@ export function ProfileStudio({
                         }))
                       }
                       placeholder="Founder, Operator, Advisor…"
-                      className="clean-input w-full rounded-xl px-3.5 py-2.5 text-sm text-ink"
+                      className="clean-input w-full rounded-lg px-3.5 py-2.5 text-sm text-ink"
                     />
                   </div>
 
                   <div>
                     <label
                       htmlFor="profile-location"
-                      className="block text-[11px] font-medium text-muted mb-1"
+                      className="block text-[11px] font-medium text-ink-soft mb-1.5"
                     >
                       Location
                     </label>
@@ -378,14 +456,14 @@ export function ProfileStudio({
                         }))
                       }
                       placeholder="City, Country"
-                      className="clean-input w-full rounded-xl px-3.5 py-2.5 text-sm text-ink"
+                      className="clean-input w-full rounded-lg px-3.5 py-2.5 text-sm text-ink"
                     />
                   </div>
 
                   <div>
                     <label
                       htmlFor="profile-cadence"
-                      className="block text-[11px] font-medium text-muted mb-1"
+                      className="block text-[11px] font-medium text-ink-soft mb-1.5"
                     >
                       Target Posting Cadence
                     </label>
@@ -400,9 +478,9 @@ export function ProfileStudio({
                         }))
                       }
                       placeholder="e.g. 4x / week"
-                      className="clean-input w-full rounded-xl px-3.5 py-2.5 text-sm text-ink"
+                      className="clean-input w-full rounded-lg px-3.5 py-2.5 text-sm text-ink"
                     />
-                    <div className="flex flex-wrap gap-1.5 mt-1.5">
+                    <div className="flex flex-wrap gap-1.5 mt-2">
                       {CADENCE_SUGGESTIONS.map((preset) => (
                         <button
                           key={preset}
@@ -410,10 +488,10 @@ export function ProfileStudio({
                           onClick={() =>
                             setForm((prev) => ({ ...prev, cadence: preset }))
                           }
-                          className={`text-[10px] px-2 py-0.5 rounded-full border cursor-pointer transition-colors ${
+                          className={`text-[11px] px-2.5 py-0.5 rounded-full border cursor-pointer transition-colors ${
                             form.cadence === preset
                               ? "border-ink bg-ink text-paper"
-                              : "border-rule bg-surface text-ink-soft hover:border-ink/40"
+                              : "border-rule bg-paper text-ink-soft hover:border-ink/40 hover:text-ink"
                           }`}
                         >
                           {preset}
@@ -426,7 +504,7 @@ export function ProfileStudio({
                 <div>
                   <label
                     htmlFor="profile-bio"
-                    className="block text-[11px] font-medium text-muted mb-1"
+                    className="block text-[11px] font-medium text-ink-soft mb-1.5"
                   >
                     Short Author Bio
                   </label>
@@ -438,47 +516,17 @@ export function ProfileStudio({
                       setForm((prev) => ({ ...prev, bio: e.target.value }))
                     }
                     placeholder="What you build, who you help, and what you write about on LinkedIn…"
-                    className="clean-input w-full rounded-xl px-3.5 py-2.5 text-sm text-ink resize-none"
+                    className="clean-input w-full rounded-lg px-3.5 py-2.5 text-sm text-ink resize-y min-h-[88px]"
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-rule/80">
-                  <div>
-                    <div className="text-[11px] font-medium text-muted mb-1">
-                      Account Email
-                    </div>
-                    <div className="rounded-xl border border-rule bg-surface/70 px-3.5 py-2 text-xs font-mono text-ink-soft flex items-center justify-between gap-2">
-                      <span className="truncate">{email}</span>
-                      <span className="text-[10px] text-muted shrink-0">
-                        Verified
-                      </span>
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="text-[11px] font-medium text-muted mb-1">
-                      Workspace ID
-                    </div>
-                    <div className="rounded-xl border border-rule bg-surface/70 px-3.5 py-2 text-xs font-mono text-ink-soft flex items-center justify-between gap-2">
-                      <span className="truncate">{workspaceId}</span>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyWorkspaceId()}
-                        className="text-[11px] text-cobalt hover:underline cursor-pointer shrink-0 font-sans font-medium"
-                      >
-                        {copiedId ? "Copied ✓" : "Copy"}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-rule/80 flex items-center justify-end gap-2.5">
+                <div className="flex items-center justify-end gap-2.5 pt-1">
                   {isDirty ? (
                     <button
                       type="button"
                       disabled={isSaving}
                       onClick={() => setForm(savedProfile)}
-                      className="px-3.5 py-2 border border-rule text-xs rounded-lg text-ink-soft hover:text-ink hover:border-ink cursor-pointer"
+                      className="px-3.5 py-2 border border-rule text-xs rounded-lg text-ink-soft hover:text-ink hover:border-ink/50 cursor-pointer"
                     >
                       Reset
                     </button>
@@ -487,7 +535,7 @@ export function ProfileStudio({
                     type="button"
                     disabled={!isDirty || isSaving}
                     onClick={handleSave}
-                    className="px-5 py-2 bg-ink hover:bg-cobalt disabled:opacity-45 text-paper text-xs font-medium rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                    className="px-5 py-2 bg-ink hover:bg-cobalt disabled:opacity-40 text-paper text-xs font-medium rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1.5"
                   >
                     {isSaving ? (
                       <>
@@ -506,7 +554,7 @@ export function ProfileStudio({
               </section>
 
               {/* Workspace & Preferences */}
-              <section className="bg-white border border-rule rounded-2xl p-6 space-y-4">
+              <section className="pt-8 border-t border-rule space-y-3">
                 <div>
                   <h3 className="text-sm font-semibold text-ink">
                     Workspace &amp; Preferences
@@ -516,8 +564,8 @@ export function ProfileStudio({
                   </p>
                 </div>
 
-                <div className="divide-y divide-rule/80 text-xs">
-                  <div className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="divide-y divide-rule/70 text-xs">
+                  <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <div className="font-medium text-ink">
                         Publishing Timezone
@@ -535,7 +583,7 @@ export function ProfileStudio({
                           timezone: e.target.value,
                         }))
                       }
-                      className="clean-input rounded-lg px-3 py-2 text-xs text-ink bg-paper sm:w-64"
+                      className="clean-input rounded-lg px-3 py-2 text-xs text-ink bg-paper sm:w-72"
                     >
                       {timezoneOptions.map((tz) => (
                         <option key={tz.iana} value={tz.iana}>
@@ -545,7 +593,7 @@ export function ProfileStudio({
                     </select>
                   </div>
 
-                  <div className="py-3 flex items-center justify-between gap-4">
+                  <div className="py-3.5 flex items-center justify-between gap-4">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
                         className="w-3 h-3 rounded-full shrink-0 border border-rule"
@@ -572,7 +620,7 @@ export function ProfileStudio({
                     </Link>
                   </div>
 
-                  <div className="py-3 flex items-center justify-between gap-4">
+                  <div className="py-3.5 flex items-center justify-between gap-4">
                     <div className="min-w-0">
                       <div className="font-medium text-ink">
                         Default Writing Voice
@@ -592,7 +640,7 @@ export function ProfileStudio({
                     </Link>
                   </div>
 
-                  <div className="pt-3 flex items-center justify-between gap-4">
+                  <div className="pt-3.5 flex items-center justify-between gap-4">
                     <div>
                       <div className="font-medium text-ink">
                         My Brain &amp; Guardrails
@@ -610,27 +658,91 @@ export function ProfileStudio({
                   </div>
                 </div>
               </section>
+
+              {/* Session & Danger Zone */}
+              <section className="pt-8 border-t border-rule space-y-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-ink">
+                    Session &amp; Danger Zone
+                  </h3>
+                  <p className="text-xs text-muted mt-0.5">
+                    Manage your current sign-in session or permanently remove
+                    your account.
+                  </p>
+                </div>
+
+                <div className="divide-y divide-rule/70 text-xs">
+                  <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="font-medium text-ink">Sign out</div>
+                      <div className="text-muted mt-0.5">
+                        End your encrypted session on this browser and return to
+                        the login screen.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isLoggingOut}
+                      onClick={() => void handleLogout()}
+                      className="px-4 py-2 border border-rule hover:border-ink text-xs font-medium text-ink rounded-lg transition-colors cursor-pointer shrink-0 inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                    >
+                      {isLoggingOut ? (
+                        <>
+                          <CircularProgressSpinner
+                            percent={76}
+                            size="xs"
+                            tone="dark"
+                          />
+                          <span>Signing out…</span>
+                        </>
+                      ) : (
+                        <span>Log out</span>
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="max-w-xl">
+                      <div className="font-medium text-red-700">
+                        Delete account
+                      </div>
+                      <div className="text-muted mt-0.5 leading-relaxed">
+                        Permanently delete your account, workspace, posts, My
+                        Brain memory, writing styles, and connected integrations.
+                        This action cannot be undone.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={openDeleteModal}
+                      className="px-4 py-2 border border-red-200 bg-red-50/70 hover:bg-red-600 hover:border-red-600 hover:text-white text-red-700 text-xs font-semibold rounded-lg transition-colors cursor-pointer shrink-0"
+                    >
+                      Delete account
+                    </button>
+                  </div>
+                </div>
+              </section>
             </div>
 
-            {/* Right Column: Connected Accounts, Plan & Usage, Session */}
-            <div className="space-y-6">
+            {/* Secondary Rail: Connected Accounts, Plan & Usage, Account Metadata */}
+            <aside className="xl:col-span-4 xl:pl-10 space-y-8">
               {/* Connected Accounts */}
-              <section className="bg-white border border-rule rounded-2xl p-5 space-y-4">
+              <section className="space-y-4">
                 <div>
                   <h3 className="text-sm font-semibold text-ink">
                     Connected Accounts
                   </h3>
                   <p className="text-xs text-muted mt-0.5">
-                    Manage LinkedIn publishing &amp; authentication.
+                    LinkedIn publishing &amp; analytics sync.
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-rule bg-surface/60 p-3.5 space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-ink flex items-center gap-1.5">
+                      <div className="text-xs font-semibold text-ink flex items-center gap-2">
                         <span
-                          className={`w-2 h-2 rounded-full ${
+                          className={`w-2 h-2 rounded-full shrink-0 ${
                             linkedin.connected
                               ? "bg-emerald-600"
                               : "bg-amber-500"
@@ -638,7 +750,7 @@ export function ProfileStudio({
                         />
                         <span>LinkedIn</span>
                       </div>
-                      <div className="text-[11px] font-mono text-muted truncate mt-0.5">
+                      <div className="text-xs font-mono text-muted truncate mt-1">
                         {linkedin.connected
                           ? linkedin.slug
                             ? `linkedin.com/in/${linkedin.slug}`
@@ -653,10 +765,10 @@ export function ProfileStudio({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-3 pt-0.5">
                     <a
                       href="/api/linkedin/connect?returnTo=%2Fprofile"
-                      className="px-3 py-1.5 bg-ink hover:bg-cobalt text-paper text-[11px] font-medium rounded-lg transition-colors"
+                      className="px-3.5 py-2 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors"
                     >
                       {linkedin.connected
                         ? "Reconnect LinkedIn →"
@@ -665,27 +777,17 @@ export function ProfileStudio({
                     {linkedin.connected ? (
                       <Link
                         href="/analytics"
-                        className="text-[11px] font-medium text-cobalt hover:underline"
+                        className="text-xs font-medium text-cobalt hover:underline"
                       >
                         Sync analytics →
                       </Link>
                     ) : null}
                   </div>
                 </div>
-
-                <div className="rounded-xl border border-rule bg-paper p-3.5 text-xs space-y-1">
-                  <div className="font-medium text-ink">Sign-in Session</div>
-                  <div className="font-mono text-[11px] text-muted truncate">
-                    {email}
-                  </div>
-                  <div className="text-[11px] text-emerald-700">
-                    Active encrypted workspace session
-                  </div>
-                </div>
               </section>
 
               {/* Plan & Monthly Usage */}
-              <section className="bg-white border border-rule rounded-2xl p-5 space-y-4">
+              <section className="pt-7 border-t border-rule space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-semibold text-ink">
@@ -693,14 +795,14 @@ export function ProfileStudio({
                     </h3>
                     <p className="text-xs text-muted mt-0.5">{planLabel}</p>
                   </div>
-                  <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-surface border border-rule text-ink">
+                  <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-md bg-surface text-ink">
                     {usage.plan}
                   </span>
                 </div>
 
-                <div className="space-y-3 text-xs">
+                <div className="space-y-3.5 text-xs">
                   <div>
-                    <div className="flex items-center justify-between mb-1">
+                    <div className="flex items-center justify-between mb-1.5">
                       <span className="text-ink-soft">AI Visuals</span>
                       <span className="font-mono text-ink">
                         {usage.visualsUsed}/{usage.visualsLimit}
@@ -717,7 +819,7 @@ export function ProfileStudio({
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between mb-1">
+                    <div className="flex items-center justify-between mb-1.5">
                       <span className="text-ink-soft">Voice Call Minutes</span>
                       <span className="font-mono text-ink">
                         {usage.callMinutesUsed}/{usage.callMinutesLimit}m
@@ -734,7 +836,7 @@ export function ProfileStudio({
                   </div>
                 </div>
 
-                <div className="pt-1 flex flex-wrap gap-2">
+                <div className="pt-1">
                   {usage.plan === "free" ? (
                     <button
                       type="button"
@@ -754,7 +856,7 @@ export function ProfileStudio({
                           }
                         });
                       }}
-                      className="w-full py-2 bg-ink hover:bg-cobalt disabled:opacity-60 text-paper text-xs font-medium rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
+                      className="w-full py-2.5 bg-ink hover:bg-cobalt disabled:opacity-60 text-paper text-xs font-medium rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
                     >
                       {isBillingPending ? (
                         <CircularProgressSpinner
@@ -782,7 +884,7 @@ export function ProfileStudio({
                           }
                         });
                       }}
-                      className="w-full py-2 border border-rule hover:border-ink disabled:opacity-60 text-xs font-medium text-ink rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
+                      className="w-full py-2.5 border border-rule hover:border-ink disabled:opacity-60 text-xs font-medium text-ink rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
                     >
                       {isBillingPending ? (
                         <CircularProgressSpinner
@@ -797,42 +899,163 @@ export function ProfileStudio({
                 </div>
               </section>
 
-              {/* Session & Logout */}
-              <section className="bg-white border border-rule rounded-2xl p-5 space-y-3">
-                <div>
-                  <h3 className="text-sm font-semibold text-ink">
-                    Session &amp; Security
-                  </h3>
-                  <p className="text-xs text-muted mt-0.5">
-                    Sign out of this browser session and return to the login
-                    screen.
-                  </p>
-                </div>
+              {/* Account Metadata & Session */}
+              <section className="pt-7 border-t border-rule space-y-3">
+                <h3 className="text-sm font-semibold text-ink">
+                  Account &amp; Session
+                </h3>
 
-                <button
-                  type="button"
-                  disabled={isLoggingOut}
-                  onClick={() => void handleLogout()}
-                  className="w-full py-2.5 px-4 border border-red-200 bg-red-50/70 hover:bg-red-100/80 text-red-800 text-xs font-semibold rounded-xl transition-colors cursor-pointer inline-flex items-center justify-center gap-2 disabled:opacity-60"
-                >
-                  {isLoggingOut ? (
-                    <>
-                      <CircularProgressSpinner
-                        percent={76}
-                        size="xs"
-                        tone="dark"
-                      />
-                      <span>Signing out…</span>
-                    </>
-                  ) : (
-                    <span>Log out of BrandToPost</span>
-                  )}
-                </button>
+                <dl className="divide-y divide-rule/70 text-xs">
+                  <div className="py-2.5 flex items-center justify-between gap-3">
+                    <dt className="text-muted shrink-0">Email</dt>
+                    <dd className="flex items-center gap-2 min-w-0">
+                      <span className="font-mono text-ink truncate">
+                        {email}
+                      </span>
+                      <span className="text-[10px] font-medium text-emerald-700 shrink-0">
+                        Verified
+                      </span>
+                    </dd>
+                  </div>
+
+                  <div className="py-2.5 flex items-center justify-between gap-3">
+                    <dt className="text-muted shrink-0">Workspace ID</dt>
+                    <dd className="flex items-center gap-2 min-w-0">
+                      <span className="font-mono text-ink-soft truncate max-w-[175px]">
+                        {workspaceId}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyWorkspaceId()}
+                        className="text-[11px] text-cobalt hover:underline cursor-pointer shrink-0 font-medium"
+                      >
+                        {copiedId ? "Copied ✓" : "Copy"}
+                      </button>
+                    </dd>
+                  </div>
+
+                  <div className="pt-2.5 flex items-center justify-between gap-3">
+                    <dt className="text-muted shrink-0">Session</dt>
+                    <dd className="inline-flex items-center gap-1.5 text-emerald-700 font-medium">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                      <span>Active encrypted</span>
+                    </dd>
+                  </div>
+                </dl>
               </section>
-            </div>
+            </aside>
           </div>
         </div>
       </main>
+
+      {/* Delete Account Confirmation Modal */}
+      {showDeleteModal ? (
+        <div
+          className="fixed inset-0 z-50 bg-ink/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => {
+            if (!isDeletingAccount) setShowDeleteModal(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-account-title"
+            className="w-full max-w-md bg-paper border border-rule rounded-2xl shadow-2xl p-6 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-mono uppercase tracking-wider text-red-700">
+                Permanent Action
+              </div>
+              <h2
+                id="delete-account-title"
+                className="text-lg font-semibold text-ink tracking-tight"
+              >
+                Delete your BrandToPost account?
+              </h2>
+              <p className="text-xs text-ink-soft leading-relaxed">
+                This will permanently erase your account{" "}
+                <span className="font-mono text-ink">{email}</span> and all
+                associated workspace data. This cannot be undone.
+              </p>
+            </div>
+
+            <ul className="text-xs text-ink-soft space-y-1.5 border-y border-rule py-3.5 list-disc pl-4">
+              <li>All drafts, scheduled posts, visuals, and analytics history</li>
+              <li>My Brain memory, Company Brand DNA, and custom writing voices</li>
+              <li>Connected LinkedIn sync, voice sessions, and MCP tokens</li>
+              {usage.plan !== "free" ? (
+                <li>Your active {planLabel} subscription will be cancelled</li>
+              ) : null}
+            </ul>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="confirm-delete-input"
+                className="block text-xs font-medium text-ink"
+              >
+                Type <span className="font-mono font-semibold text-red-700">DELETE</span> to confirm
+              </label>
+              <input
+                id="confirm-delete-input"
+                type="text"
+                autoFocus
+                autoComplete="off"
+                value={deleteConfirmText}
+                disabled={isDeletingAccount}
+                onChange={(e) => {
+                  setDeleteConfirmText(e.target.value);
+                  if (deleteError) setDeleteError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && canConfirmDelete) {
+                    e.preventDefault();
+                    void handleDeleteAccount();
+                  }
+                }}
+                placeholder="DELETE"
+                className="clean-input w-full rounded-lg px-3.5 py-2.5 text-sm font-mono text-ink"
+              />
+            </div>
+
+            {deleteError ? (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                {deleteError}
+              </div>
+            ) : null}
+
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={isDeletingAccount}
+                onClick={() => setShowDeleteModal(false)}
+                className="px-4 py-2 border border-rule hover:border-ink/50 text-xs font-medium text-ink-soft hover:text-ink rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!canConfirmDelete || isDeletingAccount}
+                onClick={() => void handleDeleteAccount()}
+                className="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-40 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1.5"
+              >
+                {isDeletingAccount ? (
+                  <>
+                    <CircularProgressSpinner
+                      percent={78}
+                      size="xs"
+                      tone="light"
+                    />
+                    <span>Deleting account…</span>
+                  </>
+                ) : (
+                  <span>Permanently delete account</span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {toast ? (
         <div className="fixed bottom-5 right-5 z-50 bg-ink text-paper text-xs px-4 py-2.5 rounded-lg shadow-lg">

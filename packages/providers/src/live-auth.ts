@@ -377,4 +377,37 @@ export class LiveSupabaseAuthSessionAdapter implements AuthSessionPort {
   ): Promise<string> {
     return signHmacToken("btp_live_sess", user);
   }
+
+  async deleteUser(userId: string): Promise<void> {
+    const env = getEnv();
+    const supaBase = env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, "");
+    if (!supaBase || !env.SUPABASE_SERVICE_ROLE_KEY || !userId) {
+      return;
+    }
+
+    try {
+      const res = await fetch(
+        `${supaBase}/auth/v1/admin/users/${encodeURIComponent(userId)}`,
+        {
+          method: "DELETE",
+          headers: {
+            apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+            Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+          },
+        }
+      );
+
+      if (!res.ok && res.status !== 404) {
+        logger.warn(
+          { userId, status: res.status },
+          "Supabase Auth admin user deletion returned non-OK status"
+        );
+      }
+    } catch (err) {
+      logger.warn(
+        { userId, err },
+        "Supabase Auth admin user deletion failed (continuing with local cleanup)"
+      );
+    }
+  }
 }

@@ -8,9 +8,18 @@ async function LoginStatusBanner(props: {
     error?: string;
     preview?: string;
     logged_out?: string;
+    account_deleted?: string;
   }>;
 }) {
   const params = await props.searchParams;
+
+  if (params.account_deleted === "1") {
+    return (
+      <div className="rounded-xl border border-rule bg-sidebar px-4 py-3 text-xs text-ink-soft">
+        Your account and workspace data have been permanently deleted.
+      </div>
+    );
+  }
 
   if (params.logged_out === "1") {
     return (
@@ -63,6 +72,7 @@ export default function LoginPage(props: {
     error?: string;
     preview?: string;
     logged_out?: string;
+    account_deleted?: string;
   }>;
 }) {
   return (

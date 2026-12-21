@@ -258,6 +258,7 @@ export interface AuthSessionPort {
     sessionToken: string
   ): Promise<AuthenticatedSessionUser | null>;
   issueSessionTokenForUser(user: AuthenticatedSessionUser): Promise<string>;
+  deleteUser(userId: string): Promise<void>;
 }
 
 export interface ObjectStoragePort {

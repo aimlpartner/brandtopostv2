@@ -4,9 +4,9 @@ import {
   createLogger,
   registerCorrelationExitHook,
 } from "@brandtopost/observability";
-import { eq } from "drizzle-orm";
+import { eq, or } from "drizzle-orm";
 import type { WorkspaceAnalyticsState } from "./analytics-store";
-import { bootstrapFakeWorkspace, getDb } from "./client";
+import { bootstrapFakeWorkspace, deleteFakeWorkspace, getDb } from "./client";
 import type { OnboardingWorkspaceState } from "./onboarding-store";
 import type {
   AuditLogRecord,
@@ -1803,6 +1803,171 @@ export function getWorkspaceOwnerEmail(workspaceId: string): string | null {
   }
 
   return null;
+}
+
+function purgeWorkspaceFromMemory(workspaceId: string): void {
+  getDirtyWorkspaces().delete(workspaceId);
+  getHydratedAtMap().delete(workspaceId);
+  getDeletedPostIdsMap().delete(workspaceId);
+  getUserMetaMap().delete(workspaceId);
+  deleteFakeWorkspace(workspaceId);
+
+  g.__btpOnboardingStore?.delete(workspaceId);
+  g.__btpWorkspaceCoreStore?.delete(workspaceId);
+  g.__btpWorkspacePostsStore?.delete(workspaceId);
+  g.__btpWorkspaceAnalyticsStore?.delete(workspaceId);
+  g.__btpVoiceTeamStore?.delete(workspaceId);
+
+  if (g.__btpPublicLinksByHash) {
+    for (const [hash, rec] of g.__btpPublicLinksByHash.entries()) {
+      if (rec.workspaceId === workspaceId) {
+        g.__btpPublicLinksByHash.delete(hash);
+      }
+    }
+  }
+
+  if (g.__btpPhase6Memory) {
+    const p6 = g.__btpPhase6Memory;
+    p6.billingByWorkspace.delete(workspaceId);
+    p6.inspirationByWorkspace.delete(workspaceId);
+
+    for (const [key, row] of p6.usageLedgerByIdempotency.entries()) {
+      if (row.workspaceId === workspaceId) {
+        p6.usageLedgerByIdempotency.delete(key);
+      }
+    }
+
+    p6.auditLogs = p6.auditLogs.filter(
+      (row) => row.workspaceId !== workspaceId
+    );
+
+    for (const [hash, code] of p6.mcpAuthCodesByHash.entries()) {
+      if (code.workspaceId === workspaceId) {
+        p6.mcpAuthCodesByHash.delete(hash);
+      }
+    }
+
+    for (const [tokenId, tok] of p6.mcpTokensById.entries()) {
+      if (tok.workspaceId === workspaceId) {
+        p6.mcpTokenIdByAccessHash.delete(tok.accessTokenHash);
+        if (tok.refreshTokenHash) {
+          p6.mcpTokenIdByRefreshHash.delete(tok.refreshTokenHash);
+        }
+        p6.mcpTokensById.delete(tokenId);
+      }
+    }
+  }
+}
+
+export async function deleteWorkspaceAndAccount(input: {
+  workspaceId: string;
+  userId: string;
+  email?: string;
+}): Promise<{
+  deletedWorkspaceIds: string[];
+  stripeSubscriptionId: string | null;
+}> {
+  const { workspaceId, userId } = input;
+  const cleanEmail = input.email?.trim().toLowerCase() ?? "";
+
+  // Wait for any already-running flush to settle before deleting rows so
+  // an in-flight upsert cannot recreate the deleted workspace.
+  const pending = getPendingPromises();
+  if (pending.size > 0) {
+    await Promise.allSettled(Array.from(pending));
+  }
+
+  let stripeSubscriptionId =
+    g.__btpPhase6Memory?.billingByWorkspace.get(workspaceId)
+      ?.stripeSubscriptionId ?? null;
+
+  const workspaceIdsToPurge = new Set<string>([workspaceId]);
+
+  if (isLivePostgresMode()) {
+    const db = getDb();
+
+    const wsConditions = [];
+    if (isUuid(workspaceId)) {
+      wsConditions.push(eq(workspaces.id, workspaceId));
+    }
+    if (isUuid(userId)) {
+      wsConditions.push(eq(workspaces.ownerUserId, userId));
+    }
+
+    const userIdsToDelete = new Set<string>();
+    if (isUuid(userId)) {
+      userIdsToDelete.add(userId);
+    }
+
+    if (wsConditions.length > 0) {
+      const matchedWorkspaces = await db
+        .select({
+          id: workspaces.id,
+          ownerUserId: workspaces.ownerUserId,
+        })
+        .from(workspaces)
+        .where(
+          wsConditions.length === 1
+            ? wsConditions[0]!
+            : or(...wsConditions)
+        );
+
+      for (const row of matchedWorkspaces) {
+        workspaceIdsToPurge.add(row.id);
+        if (isUuid(row.ownerUserId)) {
+          userIdsToDelete.add(row.ownerUserId);
+        }
+      }
+
+      if (!stripeSubscriptionId && matchedWorkspaces.length > 0) {
+        for (const row of matchedWorkspaces) {
+          const [settingsRow] = await db
+            .select({ stripeSubscriptionId: workspaceSettings.stripeSubscriptionId })
+            .from(workspaceSettings)
+            .where(eq(workspaceSettings.workspaceId, row.id))
+            .limit(1);
+          if (settingsRow?.stripeSubscriptionId) {
+            stripeSubscriptionId = settingsRow.stripeSubscriptionId;
+            break;
+          }
+        }
+      }
+
+      // Delete workspaces first (all child tables cascade on workspace_id).
+      for (const wsId of workspaceIdsToPurge) {
+        if (isUuid(wsId)) {
+          await db.delete(workspaces).where(eq(workspaces.id, wsId));
+        }
+      }
+    }
+
+    // Delete the user record(s) once owning workspaces are removed.
+    const userConditions = [];
+    for (const uid of userIdsToDelete) {
+      userConditions.push(eq(users.id, uid));
+    }
+    if (cleanEmail) {
+      userConditions.push(eq(users.email, cleanEmail));
+    }
+    if (userConditions.length > 0) {
+      await db
+        .delete(users)
+        .where(
+          userConditions.length === 1
+            ? userConditions[0]!
+            : or(...userConditions)
+        );
+    }
+  }
+
+  for (const wsId of workspaceIdsToPurge) {
+    purgeWorkspaceFromMemory(wsId);
+  }
+
+  return {
+    deletedWorkspaceIds: Array.from(workspaceIdsToPurge),
+    stripeSubscriptionId,
+  };
 }
 
 // Automatically flush dirty Postgres writes at the end of every async withCorrelationContext block
