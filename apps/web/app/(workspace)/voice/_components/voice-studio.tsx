@@ -13,6 +13,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import {
+  LinkedInPostCard,
+  deriveLinkedInInitials,
+} from "../../../_components/linkedin";
+import {
   acceptVoiceDraftAction,
   confirmPhoneVerifyCodeAction,
   createExecVoiceLinkAction,
@@ -830,16 +834,16 @@ export function VoiceStudio({
       {/* Top Header + 3-Mode Switcher */}
       <header className="h-14 px-7 border-b border-rule bg-paper flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-4 min-w-0 flex-wrap">
-          <h1 className="text-[15px] font-semibold text-ink shrink-0">
+          <h1 className="font-display text-[15px] font-semibold text-ink shrink-0">
             Voice Capture
           </h1>
-          <div className="inline-flex bg-surface p-0.5 rounded-lg border border-rule/80 shrink-0">
+          <div className="inline-flex bg-surface p-0.5 rounded-lg border border-[#0562EF]/15 shrink-0">
             <button
               type="button"
               onClick={() => setMode("self")}
               className={`px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                 mode === "self"
-                  ? "bg-ink text-paper"
+                  ? "bg-cobalt text-white"
                   : "text-ink-soft hover:text-ink"
               }`}
             >
@@ -864,7 +868,7 @@ export function VoiceStudio({
               onClick={() => setMode("call")}
               className={`px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                 mode === "call"
-                  ? "bg-ink text-paper"
+                  ? "bg-cobalt text-white"
                   : "text-ink-soft hover:text-ink"
               }`}
             >
@@ -881,7 +885,7 @@ export function VoiceStudio({
               </svg>
               <span>Daily AI Phone Call</span>
               {callEnabled && (
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
               )}
             </button>
 
@@ -890,7 +894,7 @@ export function VoiceStudio({
               onClick={() => setMode("link")}
               className={`px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                 mode === "link"
-                  ? "bg-ink text-paper"
+                  ? "bg-cobalt text-white"
                   : "text-ink-soft hover:text-ink"
               }`}
             >
@@ -1020,8 +1024,8 @@ export function VoiceStudio({
         </aside>
 
         {/* Right Editorial Canvas */}
-        <div className="flex-1 overflow-y-auto px-10 py-8 bg-paper">
-          <div className="max-w-4xl">
+        <div className="flex-1 overflow-y-auto px-8 sm:px-10 py-8 bg-paper">
+          <div className={subState === "result" && mode === "self" ? "max-w-[1180px]" : "max-w-4xl"}>
             {/* ========================================================= */}
             {/* MODE 1: RECORD YOURSELF (Ready / Live / Result)           */}
             {/* ========================================================= */}
@@ -1030,10 +1034,10 @@ export function VoiceStudio({
                 {subState === "ready" && (
                   <div className="space-y-8">
                     <div className="pb-6 border-b border-rule space-y-1.5">
-                      <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
+                      <div className="text-[11px] font-mono font-semibold uppercase tracking-[0.14em] text-cobalt">
                         Voice-to-Post Interview
                       </div>
-                      <h2 className="serif-display text-4xl font-medium text-ink leading-tight">
+                      <h2 className="font-display font-semibold tracking-[-0.03em] text-4xl text-ink leading-tight">
                         Don’t stare at a blank page. Just talk.
                       </h2>
                       <p className="text-[13px] text-ink-soft max-w-2xl leading-relaxed">
@@ -1068,12 +1072,12 @@ export function VoiceStudio({
                                 <span
                                   className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
                                     selected
-                                      ? "border-ink bg-ink"
+                                      ? "border-cobalt bg-cobalt"
                                       : "border-muted/60 bg-white"
                                   }`}
                                 >
                                   {selected && (
-                                    <span className="w-1.5 h-1.5 rounded-full bg-paper" />
+                                    <span className="w-1.5 h-1.5 rounded-full bg-white" />
                                   )}
                                 </span>
                                 <div className="min-w-0">
@@ -1099,7 +1103,7 @@ export function VoiceStudio({
                       <button
                         type="button"
                         onClick={() => void startLiveVoiceInterview()}
-                        className="px-6 py-3 rounded-full bg-ink hover:bg-cobalt text-paper text-[13px] font-semibold flex items-center gap-2.5 transition-colors shadow-sm cursor-pointer"
+                        className="px-6 py-3 rounded-full bg-cobalt hover:bg-cobalt-hover text-white text-[13px] font-semibold flex items-center gap-2.5 transition-colors shadow-sm cursor-pointer"
                       >
                         <svg
                           className="w-4 h-4"
@@ -1178,7 +1182,7 @@ export function VoiceStudio({
                           type="button"
                           disabled={isPending}
                           onClick={handleFinishInterview}
-                          className="px-4 py-1.5 rounded-full bg-ink hover:bg-cobalt text-paper text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                          className="px-4 py-1.5 rounded-full bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
                         >
                           {isPending
                             ? "Drafting 3 Posts…"
@@ -1201,7 +1205,7 @@ export function VoiceStudio({
                           Skip / Next question →
                         </button>
                       </div>
-                      <div className="serif-display text-3xl font-medium text-ink leading-snug">
+                      <div className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink leading-snug">
                         {activePrompt.questions[qIdx] ??
                           activePrompt.questions[0]}
                       </div>
@@ -1304,7 +1308,7 @@ export function VoiceStudio({
                         <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-emerald-700">
                           ✓ Transcribed &amp; Filler-Free
                         </div>
-                        <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                        <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                           {activeRecording.title}
                         </h2>
                         <div className="text-xs text-muted mt-1">
@@ -1337,43 +1341,70 @@ export function VoiceStudio({
                       </div>
                     </div>
 
-                    {/* 3 Extracted Post Angles */}
-                    <div className="space-y-3">
+                    {/* 3 Extracted Post Angles as Exact LinkedIn Previews */}
+                    <div className="space-y-3.5">
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
                         Pick a Post Draft Built From Your Words
                       </div>
-                      <div className="divide-y divide-rule border-y border-rule">
-                        {activeRecording.angles.map((angle) => (
-                          <div
-                            key={angle.id}
-                            className="py-4 flex flex-col md:flex-row md:items-start justify-between gap-4"
-                          >
-                            <div className="space-y-1 flex-1 min-w-0">
-                              <div className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-cobalt">
-                                {angle.label}
+                      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
+                        {activeRecording.angles.map((angle) => {
+                          const trimmedBody = angle.body.trim();
+                          const trimmedHook = angle.hook.trim();
+                          const fullAngleBody = trimmedBody
+                            .toLowerCase()
+                            .startsWith(trimmedHook.toLowerCase())
+                            ? trimmedBody
+                            : `${trimmedHook}\n\n${trimmedBody}`;
+                          return (
+                            <div key={angle.id} className="flex flex-col gap-2.5">
+                              <div className="px-1 flex items-center justify-between gap-2">
+                                <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-cobalt truncate">
+                                  {angle.label}
+                                </span>
+                                <span className="text-[10.5px] text-muted shrink-0">
+                                  Voice draft
+                                </span>
                               </div>
-                              <div className="text-[14px] font-semibold text-ink leading-snug">
-                                {angle.hook}
-                              </div>
-                              <p className="text-xs text-ink-soft leading-relaxed whitespace-pre-line line-clamp-4">
-                                {angle.body}
-                              </p>
+                              <LinkedInPostCard
+                                author={{
+                                  name: ws.brain.displayName,
+                                  headline:
+                                    ws.brain.headline.slice(0, 68) ||
+                                    "LinkedIn Creator",
+                                  avatarUrl:
+                                    ws.brain.avatarUrl &&
+                                    !ws.brain.avatarUrl.includes("pravatar.cc")
+                                      ? ws.brain.avatarUrl
+                                      : null,
+                                  initials: deriveLinkedInInitials(
+                                    ws.brain.displayName
+                                  ),
+                                  avatarBg: ws.brand.primaryHex || "#0562EF",
+                                  connectionDegree: "1st",
+                                  timestampLabel: "Just now",
+                                }}
+                                bodyText={fullAngleBody}
+                                engagement={{
+                                  mode: "preview",
+                                  rightLabel: "From voice note",
+                                }}
+                              />
+                              <button
+                                type="button"
+                                disabled={isPending}
+                                onClick={() =>
+                                  handleOpenAngleInPosts(
+                                    activeRecording.id,
+                                    angle.id
+                                  )
+                                }
+                                className="w-full py-2 px-4 rounded-xl bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                              >
+                                Open in Posts →
+                              </button>
                             </div>
-                            <button
-                              type="button"
-                              disabled={isPending}
-                              onClick={() =>
-                                handleOpenAngleInPosts(
-                                  activeRecording.id,
-                                  angle.id
-                                )
-                              }
-                              className="px-4 py-1.5 rounded-full bg-ink hover:bg-cobalt text-paper text-xs font-medium shrink-0 self-start md:self-center transition-colors cursor-pointer disabled:opacity-60"
-                            >
-                              Open in Posts →
-                            </button>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -1428,7 +1459,7 @@ export function VoiceStudio({
                   <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
                     No-Login Executive &amp; Client Links
                   </div>
-                  <h2 className="serif-display text-4xl font-medium text-ink leading-tight">
+                  <h2 className="font-display font-semibold tracking-[-0.03em] text-4xl text-ink leading-tight">
                     Collect a 2-minute voice note from someone else.
                   </h2>
                   <p className="text-[13px] text-ink-soft max-w-2xl leading-relaxed">
@@ -1503,7 +1534,7 @@ export function VoiceStudio({
                         type="button"
                         disabled={isPending}
                         onClick={handleMintExecLink}
-                        className="px-5 py-2.5 rounded-full bg-ink hover:bg-cobalt text-paper text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                        className="px-5 py-2.5 rounded-full bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
                       >
                         Create 2-Min Phone Link →
                       </button>
@@ -1582,7 +1613,7 @@ export function VoiceStudio({
                           "1. Share one quick lesson from this week."}
                       </div>
                       <div className="pt-1 space-y-2 text-center">
-                        <div className="w-full py-2.5 rounded-full bg-ink text-paper text-xs font-semibold flex items-center justify-center gap-2">
+                        <div className="w-full py-2.5 rounded-full bg-cobalt text-white text-xs font-semibold flex items-center justify-center gap-2">
                           <svg
                             className="w-3.5 h-3.5"
                             viewBox="0 0 24 24"
@@ -1635,7 +1666,7 @@ export function VoiceStudio({
                       aria-pressed={callEnabled}
                       onClick={() => handleSaveDailyCallSchedule(!callEnabled)}
                       className={`w-10 h-5 rounded-full transition-colors relative cursor-pointer ${
-                        callEnabled ? "bg-ink" : "bg-rule"
+                        callEnabled ? "bg-cobalt" : "bg-rule"
                       }`}
                     >
                       <span

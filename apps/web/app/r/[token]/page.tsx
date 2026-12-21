@@ -19,7 +19,7 @@ async function PublicTeamReviewContent({
           <div className="text-[11px] font-mono uppercase tracking-wider text-muted">
             BrandToPost Team Link
           </div>
-          <h1 className="serif-display text-2xl text-ink">
+          <h1 className="font-display font-semibold tracking-[-0.03em] text-2xl text-ink">
             {view.expired
               ? "This team draft link has expired"
               : "Team draft link not found"}

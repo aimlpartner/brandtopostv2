@@ -20,8 +20,8 @@ describe("BrandToPost transactional email templates", () => {
     expect(out.subject).toContain("BrandToPost");
     expect(out.htmlBody).toContain("<!DOCTYPE html>");
     expect(out.htmlBody).toContain("https://brandtopost.com/b2plogo-icon.png");
-    expect(out.htmlBody).toContain("#0D9488");
-    expect(out.htmlBody).toContain("#EBF4F6");
+    expect(out.htmlBody).toContain("#0562EF");
+    expect(out.htmlBody).toContain("#F7F9FC");
     expect(out.htmlBody).toContain("Sign in to BrandToPost");
     expect(out.htmlBody).toContain(
       "https://brandtopost.com/auth/callback?code=btp_ml.abc.sig"

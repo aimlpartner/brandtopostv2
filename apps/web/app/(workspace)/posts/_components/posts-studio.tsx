@@ -7,10 +7,15 @@ import type {
   WorkspaceCoreState,
   WorkspacePostRecord,
 } from "@brandtopost/db";
-import { computeLinkedInMobileFold } from "@brandtopost/lint";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import {
+  LinkedInDocumentViewer,
+  LinkedInPostCard,
+  formatLinkedInDocumentTitle,
+  type LinkedInDocumentSlideFallback,
+} from "../../../_components/linkedin";
 import {
   PostEditorModal,
   SchedulePostModal,
@@ -238,10 +243,6 @@ export function PostsStudio({
   const [openMenu, setOpenMenu] = useState<
     "type" | "voice" | "visual" | null
   >(null);
-
-  // Mobile card state: expanded "...more" IDs & carousel slide indices
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
-  const [slideIndices, setSlideIndices] = useState<Record<string, number>>({});
 
   // Custom visual upload hidden input
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
@@ -909,15 +910,15 @@ export function PostsStudio({
     e.target.value = "";
   }
 
-  function renderPostMediaBlock(post: WorkspacePostRecord) {
+  function renderPostMediaBlock(post: WorkspacePostRecord): React.ReactNode {
     const vp = visualProgressByPostId[post.id];
 
     const wrapWithVisualOverlay = (inner: React.ReactNode) => (
       <div className="relative">
         {inner}
         {vp && (
-          <div className="absolute inset-0 z-20 bg-[#F7F6F2]/88 backdrop-blur-sm flex flex-col items-center justify-center gap-2.5 p-5 text-center border-y border-rule">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-rule shadow-xs">
+          <div className="absolute inset-0 z-20 bg-white/88 backdrop-blur-sm flex flex-col items-center justify-center gap-2.5 p-5 text-center border-y border-rule">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-[#0562EF]/25 shadow-xs">
               <CircularProgressSpinner
                 percent={vp.percent}
                 size="xs"
@@ -932,9 +933,9 @@ export function PostsStudio({
 
     if (post.visualStatus === "generating" || post.visualStatus === "queued") {
       return wrapWithVisualOverlay(
-        <div className="border-y border-[#E0DFDC] bg-[#F6F5F1] p-6 flex flex-col items-center justify-center min-h-[240px] gap-2.5">
+        <div className="border-y border-black/[0.08] bg-sidebar p-6 flex flex-col items-center justify-center aspect-[4/5] gap-2.5">
           {!vp && (
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-rule shadow-xs">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-[#0562EF]/25 shadow-xs">
               <CircularProgressSpinner percent={55} size="xs" tone="cobalt" />
               <span className="text-xs font-medium text-ink">
                 Art Director designing 4:5 visual…
@@ -948,7 +949,7 @@ export function PostsStudio({
     // Engineering Rule 9: Degraded visual fallback never blocks post!
     if (post.visualStatus === "degraded_text_only") {
       return wrapWithVisualOverlay(
-        <div className="mx-3.5 mb-2.5 p-3 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-between gap-3 text-xs">
+        <div className="mx-4 mb-3 p-3 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-between gap-3 text-xs">
           <div className="text-amber-900">
             <span className="font-semibold">Text-only ready:</span> Visual
             render timed out — your post copy is safe to schedule.
@@ -973,70 +974,25 @@ export function PostsStudio({
     }
 
     if (post.visualFormat === "none" || post.visualStatus === "none") {
-      return wrapWithVisualOverlay(
-        <div className="px-3.5 pb-2.5 flex items-center gap-2">
-          <button
-            type="button"
-            disabled={isPending || Boolean(vp)}
-            onClick={() =>
-              runPostVisualStream(
-                post.id,
-                { action: "switch", targetFormat: "single" },
-                "Designing AI 4:5 visual…",
-                "Generated AI Art-Directed 4:5 visual"
-              )
-            }
-            className="flex-1 py-1.5 rounded-lg border border-dashed border-rule hover:border-ink text-[11px] text-muted hover:text-ink transition-colors disabled:opacity-60"
-          >
-            + Generate visual
-          </button>
-          <button
-            type="button"
-            disabled={isPending || Boolean(vp)}
-            onClick={() =>
-              runPostVisualStream(
-                post.id,
-                { action: "switch", targetFormat: "pdf_deck" },
-                "Building multi-slide PDF deck…",
-                "Generated multi-slide vector PDF deck"
-              )
-            }
-            className="flex-1 py-1.5 rounded-lg border border-dashed border-rule hover:border-ink text-[11px] text-muted hover:text-ink transition-colors disabled:opacity-60"
-          >
-            + Generate PDF deck
-          </button>
-          <button
-            type="button"
-            disabled={Boolean(vp)}
-            onClick={() => {
-              setUploadingPostId(post.id);
-              uploadInputRef.current?.click();
-            }}
-            className="px-2.5 py-1.5 rounded-lg border border-dashed border-rule hover:border-ink text-[11px] text-muted hover:text-ink transition-colors disabled:opacity-60"
-          >
-            Upload
-          </button>
-        </div>
-      );
+      return vp ? wrapWithVisualOverlay(<div className="h-28 bg-sidebar" />) : null;
     }
 
     if (post.visualFormat === "custom_upload" && post.uploadedMediaDataUrl) {
       return wrapWithVisualOverlay(
-        <div className="border-y border-[#E0DFDC]">
+        <div className="border-y border-black/[0.08] bg-[#F3F2EF]">
           <img
             src={post.uploadedMediaDataUrl}
             alt="Uploaded visual"
-            className="w-full max-h-[290px] object-cover block"
+            className="w-full max-h-[340px] object-cover block"
           />
-          {renderMediaControlFooter(post, "Switch to PDF")}
         </div>
       );
     }
 
     const spec = post.visualSpec;
     const slides = spec?.slides ?? [];
-    const accentHex = spec?.palette.accentHex ?? ws.brand.primaryHex;
-    const paperHex = spec?.palette.paperHex ?? "#F7F6F2";
+    const accentHex = spec?.palette.accentHex ?? ws.brand.primaryHex ?? "#0562EF";
+    const paperHex = spec?.palette.paperHex ?? "#F8FAFC";
     const footerSig =
       post.brandBlendUsed && ws.brand.companyBrandEnabled
         ? cleanBrandDomain
@@ -1055,187 +1011,45 @@ export function PostsStudio({
       ? `/api/posts/${encodeURIComponent(post.id)}/asset?kind=final&v=${post.version}`
       : null;
 
-    // Multi-Slide Vector LinkedIn PDF Deck Preview
+    // Exact LinkedIn Native Multi-Slide PDF / Document Carousel Viewer
     if (post.visualFormat === "pdf_deck" && slides.length > 0) {
-      const total = slides.length;
-      const activeIdx = ((slideIndices[post.id] ?? 0) % total + total) % total;
-      const activeSlide = slides[activeIdx] ?? slides[0];
-      const progressPct = ((activeIdx + 1) / total) * 100;
-      const isCoverDark =
-        activeIdx === 0 && post.brandBlendUsed && ws.brand.companyBrandEnabled;
-      const slideBg = isCoverDark ? accentHex : paperHex;
-      const slideFg = isCoverDark ? "#FAF7F2" : "#121210";
-      const coverPlateUrl =
-        activeIdx === 0 && slides[0]?.cleanPlateR2Key
-          ? `/api/posts/${encodeURIComponent(post.id)}/asset?kind=plate&v=${post.version}`
-          : null;
-      const showCoverPlate = Boolean(
-        coverPlateUrl && !failedAssetKeys[coverPlateUrl]
+      const docTitle = formatLinkedInDocumentTitle(
+        slides[0]?.headline ?? post.topic,
+        "LinkedIn Carousel Deck"
       );
-      const pdfSlug =
-        post.topic
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-|-$/g, "")
-          .slice(0, 28) || "operator-deck";
+      const fallbackSlides: LinkedInDocumentSlideFallback[] = slides.map(
+        (sl, idx) => ({
+          eyebrow: sl.eyebrow,
+          headline: sl.headline,
+          supportingText: sl.supportingText,
+          layoutMode: sl.layoutMode,
+          proofLabel: post.proof || undefined,
+          coverImageUrl:
+            idx === 0 && sl.cleanPlateR2Key
+              ? `/api/posts/${encodeURIComponent(post.id)}/asset?kind=plate&v=${post.version}`
+              : null,
+        })
+      );
 
       return wrapWithVisualOverlay(
-        <div className="border-y border-[#E0DFDC]">
-          <div className="px-3.5 py-2 bg-[#F3F2EF] flex items-center justify-between gap-2 text-[11.5px] text-[#00000099]">
-            <span className="truncate font-medium text-[#000000cc]">
-              {pdfSlug}.pdf{" "}
-              <span className="font-normal text-[#00000099]">
-                · {total} pages
-              </span>
-            </span>
-            {finalAssetUrl ? (
-              <a
-                href={`${finalAssetUrl}&download=1`}
-                className="text-[10.5px] font-mono text-cobalt hover:underline shrink-0"
-              >
-                Download PDF ↗
-              </a>
-            ) : (
-              <span className="text-[10.5px] font-mono text-[#00000099] shrink-0">
-                VECTOR PDF
-              </span>
-            )}
-          </div>
-
-          <div
-            className="relative w-full aspect-[4/4.3] p-5 flex flex-col justify-between select-none overflow-hidden"
-            style={{ background: slideBg, color: showCoverPlate ? "#FAF7F2" : slideFg }}
-          >
-            {showCoverPlate && coverPlateUrl && (
-              <>
-                <img
-                  src={coverPlateUrl}
-                  alt={activeSlide?.headline ?? post.topic}
-                  onError={() =>
-                    setFailedAssetKeys((prev) => ({
-                      ...prev,
-                      [coverPlateUrl]: true,
-                    }))
-                  }
-                  className="absolute inset-0 w-full h-full object-cover"
-                />
-                <div
-                  className="absolute inset-0 pointer-events-none"
-                  style={{
-                    background:
-                      "linear-gradient(180deg, rgba(12,12,11,0.52) 0%, rgba(12,12,11,0.72) 60%, rgba(12,12,11,0.82) 100%)",
-                  }}
-                />
-              </>
-            )}
-
-            <div className="relative z-10 flex items-center justify-between">
-              <span
-                className="w-6 h-6 rounded-full font-serif font-bold text-[10.5px] flex items-center justify-center overflow-hidden"
-                style={{
-                  background: isCoverDark || showCoverPlate ? "#FFFFFF" : "#121210",
-                  color: isCoverDark || showCoverPlate ? "#121210" : "#FAF7F2",
-                }}
-              >
-                {post.brandBlendUsed && ws.brand.logoDataUrl ? (
-                  <img
-                    src={ws.brand.logoDataUrl}
-                    alt=""
-                    className="w-4 h-4 object-contain"
-                  />
-                ) : (
-                  badgeMark
-                )}
-              </span>
-              <span className="bg-black/65 text-white text-[10.5px] font-mono px-2 py-0.5 rounded-full">
-                {activeIdx + 1} / {total}
-              </span>
-            </div>
-
-            <div className="relative z-10 my-auto pr-6 space-y-2">
-              {activeSlide?.eyebrow && (
-                <div className="font-mono text-[9.5px] uppercase tracking-[0.14em] opacity-75">
-                  {activeSlide.eyebrow}
-                </div>
-              )}
-              <div className="serif-display text-[22px] leading-[1.16] font-medium">
-                {activeSlide?.headline}
-              </div>
-              {activeSlide?.layoutMode === "svg_data" ? (
-                <div className="space-y-1.5 pt-2">
-                  <div className="space-y-0.5">
-                    <div className="flex justify-between font-mono text-[9.5px] opacity-70">
-                      <span>BEFORE</span>
-                      <span>Default Habit</span>
-                    </div>
-                    <div className="h-2.5 rounded-full bg-black/10 overflow-hidden">
-                      <div className="h-full w-[88%] bg-black/30 rounded-full" />
-                    </div>
-                  </div>
-                  <div className="space-y-0.5">
-                    <div className="flex justify-between font-mono text-[9.5px] font-semibold">
-                      <span>AFTER</span>
-                      <span>{post.proof || "Measured Lift"}</span>
-                    </div>
-                    <div className="h-2.5 rounded-full bg-black/10 overflow-hidden">
-                      <div
-                        className="h-full w-[32%] rounded-full"
-                        style={{ background: accentHex }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                activeSlide?.supportingText && (
-                  <p className="text-xs leading-relaxed opacity-85">
-                    {activeSlide.supportingText}
-                  </p>
-                )
-              )}
-            </div>
-
-            <div className="relative z-10 flex items-center justify-between text-[10.5px] opacity-80 pt-2 border-t border-current/15">
-              <span className="truncate pr-2">{footerSig}</span>
-              <span className="text-[10px] shrink-0">Swipe →</span>
-            </div>
-
-            {activeIdx > 0 && (
-              <button
-                type="button"
-                onClick={() =>
-                  setSlideIndices((prev) => ({
-                    ...prev,
-                    [post.id]: activeIdx - 1,
-                  }))
-                }
-                className="z-10 absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center text-sm shadow"
-              >
-                ‹
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() =>
-                setSlideIndices((prev) => ({
-                  ...prev,
-                  [post.id]: (activeIdx + 1) % total,
-                }))
-              }
-              className="z-10 absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center text-sm shadow"
-            >
-              ›
-            </button>
-          </div>
-
-          <div className="w-full h-[3px] bg-[#E0DFDC]">
-            <div
-              className="h-full bg-[#0A66C2] transition-all duration-200"
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
-
-          {renderMediaControlFooter(post, "Switch to Single")}
-        </div>
+        <LinkedInDocumentViewer
+          documentTitle={docTitle}
+          pdfUrl={finalAssetUrl}
+          downloadUrl={finalAssetUrl ? `${finalAssetUrl}&download=1` : null}
+          fallbackSlides={fallbackSlides}
+          fallbackStyle={{
+            accentHex,
+            paperHex,
+            inkHex: spec?.palette.inkHex ?? "#0A0A0A",
+            darkCover: post.brandBlendUsed && ws.brand.companyBrandEnabled,
+            footerSignature: footerSig,
+            badgeMark,
+            logoUrl:
+              post.brandBlendUsed && ws.brand.logoDataUrl
+                ? ws.brand.logoDataUrl
+                : null,
+          }}
+        />
       );
     }
 
@@ -1251,15 +1065,15 @@ export function PostsStudio({
     if (showRenderedImage && finalAssetUrl) {
       const isImgLoaded = Boolean(loadedAssetKeys[finalAssetUrl]);
       return wrapWithVisualOverlay(
-        <div className="border-y border-[#E0DFDC]">
+        <div className="border-y border-black/[0.08]">
           <button
             type="button"
             onClick={() => setLightboxPost(post)}
-            className="group relative block w-full aspect-[4/5] bg-[#EAE8E1] overflow-hidden text-left"
+            className="group relative block w-full aspect-[4/5] bg-surface overflow-hidden text-left"
             title="Click to inspect full 1080×1350 HD visual"
           >
             {!isImgLoaded && (
-              <div className="absolute inset-0 animate-pulse bg-[#EAE8E1] flex items-center justify-center text-[11px] font-mono text-muted">
+              <div className="absolute inset-0 animate-pulse bg-surface flex items-center justify-center text-[11px] font-mono text-muted">
                 Loading rendered 4:5 visual…
               </div>
             )}
@@ -1282,20 +1096,19 @@ export function PostsStudio({
                 isImgLoaded ? "opacity-100" : "opacity-0"
               }`}
             />
-            <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-ink/80 text-paper text-[10.5px] font-medium shadow">
+            <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-black/80 text-white text-[10.5px] font-medium shadow">
               View HD ↗
             </span>
           </button>
-          {renderMediaControlFooter(post, "Switch to PDF")}
         </div>
       );
     }
 
     // Refined editorial fallback preview (fake mode or missing R2 asset; zero internal debug labels or QC scores)
     return wrapWithVisualOverlay(
-      <div className="border-y border-[#E0DFDC]">
+      <div className="border-y border-black/[0.08]">
         {mode === "bottom_paper_band" ? (
-          <div className="w-full aspect-[4/4.5] flex flex-col overflow-hidden">
+          <div className="w-full aspect-[4/5] flex flex-col overflow-hidden">
             <div
               className="flex-1 relative p-4 flex flex-col justify-between"
               style={{
@@ -1308,16 +1121,16 @@ export function PostsStudio({
                 </div>
               )}
               <div className="my-auto flex items-center justify-end pr-4">
-                <div className="w-20 h-24 rounded-tr-3xl bg-[#EAE6DC]/90 shadow-lg mr-2" />
+                <div className="w-20 h-24 rounded-tr-3xl bg-white/85 shadow-lg mr-2" />
                 <div className="w-14 h-16 rounded-t-xl bg-white/30 backdrop-blur-xs" />
               </div>
             </div>
             <div
               className="px-5 py-4 flex items-center justify-between gap-3 border-t border-rule"
-              style={{ background: paperHex, color: "#121210" }}
+              style={{ background: paperHex, color: "#0A0A0A" }}
             >
               <div className="min-w-0 space-y-0.5">
-                <div className="serif-display text-[20px] leading-[1.15] font-medium">
+                <div className="font-display font-semibold tracking-[-0.02em] text-[20px] leading-[1.15]">
                   {primarySlide?.headline ?? post.topic}
                 </div>
                 {primarySlide?.supportingText && (
@@ -1326,7 +1139,7 @@ export function PostsStudio({
                   </div>
                 )}
               </div>
-              <span className="w-7 h-7 rounded-full bg-ink text-paper font-serif text-xs font-bold flex items-center justify-center shrink-0 overflow-hidden">
+              <span className="w-7 h-7 rounded-full bg-cobalt text-white font-display text-xs font-semibold flex items-center justify-center shrink-0 overflow-hidden">
                 {post.brandBlendUsed && ws.brand.logoDataUrl ? (
                   <img
                     src={ws.brand.logoDataUrl}
@@ -1341,17 +1154,17 @@ export function PostsStudio({
           </div>
         ) : mode === "svg_data" ? (
           <div
-            className="w-full aspect-[4/4.5] p-5 flex flex-col justify-between"
-            style={{ background: paperHex, color: "#121210" }}
+            className="w-full aspect-[4/5] p-5 flex flex-col justify-between"
+            style={{ background: paperHex, color: "#0A0A0A" }}
           >
             <div className="flex items-center justify-between text-[10px] text-muted font-mono uppercase tracking-wider">
               <span>{primarySlide?.eyebrow ?? post.postType.toUpperCase()}</span>
-              <span className="w-6 h-6 rounded-full bg-ink text-paper font-serif text-[10.5px] font-bold flex items-center justify-center">
+              <span className="w-6 h-6 rounded-full bg-cobalt text-white font-display text-[10.5px] font-semibold flex items-center justify-center">
                 {badgeMark}
               </span>
             </div>
             <div className="space-y-3 my-2">
-              <div className="serif-display text-[22px] leading-[1.15] font-medium">
+              <div className="font-display font-semibold tracking-[-0.02em] text-[22px] leading-[1.15]">
                 {primarySlide?.headline ?? post.topic}
               </div>
               <div className="space-y-2 pt-1">
@@ -1361,7 +1174,7 @@ export function PostsStudio({
                     <span>Default Workflow</span>
                   </div>
                   <div className="h-3 rounded-full bg-surface overflow-hidden">
-                    <div className="h-full w-[88%] bg-ink/35 rounded-full" />
+                    <div className="h-full w-[88%] bg-ink/30 rounded-full" />
                   </div>
                 </div>
                 <div className="space-y-1">
@@ -1386,17 +1199,17 @@ export function PostsStudio({
           </div>
         ) : (
           <div
-            className="w-full aspect-[4/4.5] p-5 flex flex-col justify-between"
+            className="w-full aspect-[4/5] p-5 flex flex-col justify-between"
             style={{
               background:
                 spec?.visualFamily === "ink_sketch"
-                  ? "#FAF9F5"
+                  ? "#F8FAFC"
                   : `linear-gradient(155deg, ${accentHex} 0%, #0D1624 100%)`,
               color:
-                spec?.visualFamily === "ink_sketch" ? "#121210" : "#FAF7F2",
+                spec?.visualFamily === "ink_sketch" ? "#0A0A0A" : "#FFFFFF",
               backgroundImage:
                 spec?.visualFamily === "ink_sketch"
-                  ? "radial-gradient(rgba(18,18,16,0.14) 1px, transparent 1px)"
+                  ? "radial-gradient(rgba(10,10,10,0.12) 1px, transparent 1px)"
                   : undefined,
               backgroundSize:
                 spec?.visualFamily === "ink_sketch" ? "14px 14px" : undefined,
@@ -1404,15 +1217,18 @@ export function PostsStudio({
           >
             <div className="flex items-center justify-between text-[10px] opacity-75 font-mono uppercase tracking-wider">
               <span className="truncate">
-                {primarySlide?.eyebrow || (post.brandBlendUsed && ws.brand.brandName ? ws.brand.brandName : post.postType)}
+                {primarySlide?.eyebrow ||
+                  (post.brandBlendUsed && ws.brand.brandName
+                    ? ws.brand.brandName
+                    : post.postType)}
               </span>
               <span
-                className="w-6 h-6 rounded-full font-serif text-[10.5px] font-bold flex items-center justify-center shrink-0"
+                className="w-6 h-6 rounded-full font-display text-[10.5px] font-semibold flex items-center justify-center shrink-0"
                 style={{
                   background:
-                    spec?.visualFamily === "ink_sketch" ? "#121210" : "#FFFFFF",
+                    spec?.visualFamily === "ink_sketch" ? "#0562EF" : "#FFFFFF",
                   color:
-                    spec?.visualFamily === "ink_sketch" ? "#FAF7F2" : "#121210",
+                    spec?.visualFamily === "ink_sketch" ? "#FFFFFF" : "#0A0A0A",
                 }}
               >
                 {badgeMark}
@@ -1420,7 +1236,7 @@ export function PostsStudio({
             </div>
 
             <div className="space-y-2 my-3">
-              <div className="serif-display text-[23px] leading-[1.16] font-medium">
+              <div className="font-display font-semibold tracking-[-0.02em] text-[23px] leading-[1.16]">
                 {primarySlide?.headline ?? post.topic}
               </div>
               {primarySlide?.supportingText && (
@@ -1435,25 +1251,80 @@ export function PostsStudio({
             </div>
           </div>
         )}
-
-        {renderMediaControlFooter(post, "Switch to PDF")}
       </div>
     );
   }
 
-  function renderMediaControlFooter(
-    post: WorkspacePostRecord,
-    switchLabel: "Switch to PDF" | "Switch to Single"
-  ) {
-    const nextFmt = switchLabel === "Switch to PDF" ? "pdf_deck" : "single";
-    const busy = Boolean(visualProgressByPostId[post.id]) || isPending;
+  function renderStudioVisualTray(post: WorkspacePostRecord) {
+    const vp = visualProgressByPostId[post.id];
+    const busy = Boolean(vp) || isPending;
+
+    if (
+      post.visualStatus === "generating" ||
+      post.visualStatus === "queued" ||
+      post.visualStatus === "degraded_text_only"
+    ) {
+      return null;
+    }
+
+    if (post.visualFormat === "none" || post.visualStatus === "none") {
+      return (
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              runPostVisualStream(
+                post.id,
+                { action: "switch", targetFormat: "single" },
+                "Designing AI 4:5 visual…",
+                "Generated AI Art-Directed 4:5 visual"
+              )
+            }
+            className="flex-1 py-1.5 rounded-lg border border-dashed border-rule bg-white hover:border-cobalt hover:text-cobalt text-[11px] font-medium text-muted transition-colors disabled:opacity-60"
+          >
+            + Visual
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              runPostVisualStream(
+                post.id,
+                { action: "switch", targetFormat: "pdf_deck" },
+                "Building multi-slide PDF deck…",
+                "Generated multi-slide vector PDF deck"
+              )
+            }
+            className="flex-1 py-1.5 rounded-lg border border-dashed border-rule bg-white hover:border-cobalt hover:text-cobalt text-[11px] font-medium text-muted transition-colors disabled:opacity-60"
+          >
+            + PDF Carousel
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setUploadingPostId(post.id);
+              uploadInputRef.current?.click();
+            }}
+            className="px-2.5 py-1.5 rounded-lg border border-dashed border-rule bg-white hover:border-cobalt hover:text-cobalt text-[11px] font-medium text-muted transition-colors disabled:opacity-60"
+          >
+            Upload
+          </button>
+        </div>
+      );
+    }
+
+    const isPdf = post.visualFormat === "pdf_deck";
+    const switchLabel = isPdf ? "Switch to Single" : "Switch to PDF";
+    const nextFmt = isPdf ? "single" : "pdf_deck";
     const downloadUrl = post.finalAssetR2Key
       ? `/api/posts/${encodeURIComponent(post.id)}/asset?kind=final&v=${post.version}&download=1`
       : null;
 
     return (
-      <div className="px-3.5 py-1.5 bg-[#FAF9F7] border-t border-[#E0DFDC] flex items-center justify-between gap-2 text-[11px] text-muted">
-        <div className="flex items-center gap-3">
+      <div className="px-2.5 py-1.5 rounded-lg bg-sidebar border border-rule/80 flex items-center justify-between gap-2 text-[11px] text-muted">
+        <div className="flex items-center gap-2.5 flex-wrap">
           <button
             type="button"
             disabled={busy}
@@ -1465,7 +1336,7 @@ export function PostsStudio({
                 "Regenerated AI art-directed visual"
               )
             }
-            className="hover:text-ink font-medium disabled:opacity-50"
+            className="hover:text-cobalt font-medium disabled:opacity-50"
           >
             ↻ Regenerate
           </button>
@@ -1484,7 +1355,7 @@ export function PostsStudio({
                   : "Switched to Single 4:5 Visual"
               )
             }
-            className="hover:text-ink disabled:opacity-50"
+            className="hover:text-cobalt disabled:opacity-50"
           >
             {switchLabel}
           </button>
@@ -1495,12 +1366,12 @@ export function PostsStudio({
               setUploadingPostId(post.id);
               uploadInputRef.current?.click();
             }}
-            className="hover:text-ink disabled:opacity-50"
+            className="hover:text-cobalt disabled:opacity-50"
           >
             Upload
           </button>
           {downloadUrl && (
-            <a href={downloadUrl} className="hover:text-ink">
+            <a href={downloadUrl} className="hover:text-cobalt">
               Download
             </a>
           )}
@@ -1516,7 +1387,7 @@ export function PostsStudio({
               "Removed visual (text-only post)"
             )
           }
-          className="hover:text-red-700 disabled:opacity-50"
+          className="hover:text-red-700 disabled:opacity-50 shrink-0"
         >
           Remove
         </button>
@@ -1529,7 +1400,9 @@ export function PostsStudio({
       {/* Header */}
       <header className="h-14 px-7 border-b border-rule bg-paper flex items-center justify-between shrink-0">
         <div className="flex items-center gap-5">
-          <h1 className="text-[15px] font-semibold text-ink">Posts</h1>
+          <h1 className="font-display text-[15px] font-semibold text-ink">
+            Posts
+          </h1>
           <div className="flex items-center gap-4 text-xs">
             {(
               [
@@ -1547,7 +1420,7 @@ export function PostsStudio({
                   onClick={() => setFilterTab(tab.id)}
                   className={`pb-0.5 transition-colors ${
                     active
-                      ? "font-semibold text-ink border-b-2 border-ink"
+                      ? "font-semibold text-cobalt border-b-2 border-cobalt"
                       : "font-medium text-muted hover:text-ink"
                   }`}
                 >
@@ -1560,7 +1433,7 @@ export function PostsStudio({
 
         <Link
           href="/voice"
-          className="text-xs font-medium text-ink-soft hover:text-ink transition-colors"
+          className="text-xs font-medium text-cobalt hover:underline transition-colors"
         >
           Record 2-min voice note →
         </Link>
@@ -1585,13 +1458,13 @@ export function PostsStudio({
                 <span className="text-[13px] font-semibold text-ink">
                   New post
                 </span>
-                <div className="inline-flex items-center bg-surface p-0.5 rounded-lg">
+                <div className="inline-flex items-center bg-surface p-0.5 rounded-lg border border-[#0562EF]/15">
                   <button
                     type="button"
                     onClick={() => setComposerMode("ai")}
                     className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
                       composerMode === "ai"
-                        ? "bg-ink text-paper"
+                        ? "bg-cobalt text-white"
                         : "text-ink-soft hover:text-ink"
                     }`}
                   >
@@ -1602,7 +1475,7 @@ export function PostsStudio({
                     onClick={() => setComposerMode("manual")}
                     className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
                       composerMode === "manual"
-                        ? "bg-ink text-paper"
+                        ? "bg-cobalt text-white"
                         : "text-ink-soft hover:text-ink"
                     }`}
                   >
@@ -1642,7 +1515,7 @@ export function PostsStudio({
                           }}
                           className={`px-2.5 py-1 rounded-full text-xs transition-colors ${
                             isSelected
-                              ? "bg-ink text-paper font-medium"
+                              ? "bg-cobalt text-white font-medium"
                               : "bg-surface/80 hover:bg-surface text-ink-soft hover:text-ink"
                           }`}
                         >
@@ -1777,7 +1650,7 @@ export function PostsStudio({
                     <button
                       type="submit"
                       disabled={isPending || genProgress.progress.active}
-                      className="w-full py-2.5 px-4 bg-ink hover:bg-cobalt text-paper text-[13px] font-medium rounded-lg transition-colors disabled:opacity-80 inline-flex items-center justify-center gap-2"
+                      className="w-full py-2.5 px-4 bg-cobalt hover:bg-cobalt-hover text-white text-[13px] font-semibold rounded-lg transition-colors disabled:opacity-80 inline-flex items-center justify-center gap-2"
                     >
                       {genProgress.progress.active ? (
                         <>
@@ -1815,7 +1688,7 @@ export function PostsStudio({
                     <button
                       type="submit"
                       disabled={isPending || genProgress.progress.active}
-                      className="py-2 px-5 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors disabled:opacity-80 inline-flex items-center justify-center gap-2"
+                      className="py-2 px-5 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors disabled:opacity-80 inline-flex items-center justify-center gap-2"
                     >
                       {genProgress.progress.active ? (
                         <>
@@ -2059,7 +1932,7 @@ export function PostsStudio({
                                 }}
                                 className={`cursor-pointer active:scale-[0.98] px-2 py-1.5 rounded-lg border text-[10.5px] text-left transition-colors ${
                                   brandAssetMode === "none"
-                                    ? "bg-ink text-paper border-ink font-semibold"
+                                    ? "bg-cobalt text-white border-cobalt font-semibold"
                                     : "bg-paper border-rule text-ink-soft hover:text-ink"
                                 }`}
                               >
@@ -2074,7 +1947,7 @@ export function PostsStudio({
                                 }}
                                 className={`cursor-pointer active:scale-[0.98] px-2 py-1.5 rounded-lg border text-[10.5px] text-left transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
                                   brandAssetMode === "auto"
-                                    ? "bg-ink text-paper border-ink font-semibold"
+                                    ? "bg-cobalt text-white border-cobalt font-semibold"
                                     : "bg-paper border-rule text-ink-soft hover:text-ink"
                                 }`}
                               >
@@ -2091,7 +1964,7 @@ export function PostsStudio({
                                 }}
                                 className={`cursor-pointer active:scale-[0.98] px-2 py-1.5 rounded-lg border text-[10.5px] text-left transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
                                   brandAssetMode === "selected"
-                                    ? "bg-ink text-paper border-ink font-semibold"
+                                    ? "bg-cobalt text-white border-cobalt font-semibold"
                                     : "bg-paper border-rule text-ink-soft hover:text-ink"
                                 }`}
                               >
@@ -2199,8 +2072,8 @@ export function PostsStudio({
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-muted">
-                LinkedIn mobile preview · Auto-assembled from your voice, My
-                Brain &amp; optional Brand DNA (50ch fold)
+                Exact LinkedIn feed preview · Auto-assembled from your voice, My
+                Brain &amp; optional Brand DNA
               </span>
             </div>
 
@@ -2224,51 +2097,26 @@ export function PostsStudio({
                       </span>
                     </div>
 
-                    <div className="li-mobile-card bg-white border border-cobalt/35 rounded-xl overflow-hidden flex flex-col justify-between shadow-[0_2px_10px_rgba(19,78,142,0.08)]">
-                      <div>
-                        <div className="px-3.5 pt-3 pb-2 flex items-start gap-2.5 min-w-0">
-                          <div className="w-11 h-11 rounded-full overflow-hidden bg-ink text-paper text-xs font-semibold flex items-center justify-center shrink-0">
-                            {safeAuthorAvatar ? (
-                              <img
-                                src={safeAuthorAvatar}
-                                alt={ws.brain.displayName}
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <span>{authorInitials}</span>
-                            )}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1 leading-[1.2]">
-                              <span className="text-[14px] font-semibold text-[#000000e6] truncate">
-                                {ws.brain.displayName}
-                              </span>
-                              <span className="text-[12px] text-[#00000099] shrink-0">
-                                · 1st
-                              </span>
-                            </div>
-                            <div className="text-[12px] text-[#00000099] leading-[1.25] truncate mt-0.5">
-                              {authorHeadline}
-                            </div>
-                            <div className="text-[11.5px] text-[#00000099] mt-0.5">
-                              Just now · 🌐
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="px-3.5 pb-3 text-[13.5px] leading-[1.42] text-[#000000e6] whitespace-pre-line break-words">
-                          {genProgress.progress.partialHook ? (
-                            genProgress.progress.partialHook
-                          ) : (
-                            <span className="text-[#00000099]">
-                              {pendingCardMeta.topic}
-                            </span>
-                          )}
-                        </div>
-
-                        {pendingCardMeta.wantsVisual && (
-                          <div className="border-y border-[#E0DFDC] bg-[#F7F6F2] aspect-[4/5] p-6 flex flex-col items-center justify-center gap-3">
-                            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-rule shadow-xs">
+                    <LinkedInPostCard
+                      highlightBorder
+                      author={{
+                        name: ws.brain.displayName,
+                        headline: authorHeadline,
+                        avatarUrl: safeAuthorAvatar || null,
+                        initials: authorInitials,
+                        avatarBg: "#0562EF",
+                        connectionDegree: "1st",
+                        timestampLabel: "Just now",
+                      }}
+                      bodyText={
+                        genProgress.progress.partialHook ||
+                        pendingCardMeta.topic
+                      }
+                      hasMedia={pendingCardMeta.wantsVisual}
+                      mediaSlot={
+                        pendingCardMeta.wantsVisual ? (
+                          <div className="border-y border-black/[0.08] bg-sidebar aspect-[4/5] p-6 flex flex-col items-center justify-center gap-3">
+                            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-[#0562EF]/20 shadow-xs">
                               <CircularProgressSpinner
                                 percent={genProgress.progress.percent}
                                 size="xs"
@@ -2278,7 +2126,7 @@ export function PostsStudio({
                                 {genProgress.progress.label}
                               </span>
                             </div>
-                            <div className="w-full max-w-[220px] h-1 rounded-full bg-surface overflow-hidden">
+                            <div className="w-full max-w-[220px] h-1.5 rounded-full bg-surface overflow-hidden">
                               <div
                                 className="h-full bg-cobalt rounded-full transition-all duration-200"
                                 style={{
@@ -2290,16 +2138,13 @@ export function PostsStudio({
                               />
                             </div>
                           </div>
-                        )}
-                      </div>
-
-                      <div className="px-3.5 py-2 flex items-center justify-between text-[11px] text-[#00000099] bg-[#FAF9F7]">
-                        <span>{genProgress.progress.label}</span>
-                        <span className="font-mono font-semibold text-cobalt tabular-nums">
-                          {Math.round(genProgress.progress.percent)}%
-                        </span>
-                      </div>
-                    </div>
+                        ) : null
+                      }
+                      engagement={{
+                        mode: "preview",
+                        rightLabel: `${Math.round(genProgress.progress.percent)}% ready`,
+                      }}
+                    />
                   </div>
                 )}
 
@@ -2308,11 +2153,6 @@ export function PostsStudio({
                     post.visualFormat !== "none" &&
                     post.visualStatus !== "none" &&
                     post.visualStatus !== "degraded_text_only";
-                  const fold = computeLinkedInMobileFold(
-                    post.bodyText,
-                    hasMedia
-                  );
-                  const isExpanded = Boolean(expandedIds[post.id]);
                   const statusDot =
                     post.status === "scheduled" || post.status === "published"
                       ? "bg-emerald-600"
@@ -2321,6 +2161,8 @@ export function PostsStudio({
                         : post.status === "failed"
                           ? "bg-red-600"
                           : "bg-muted";
+
+                  const mediaSlot = renderPostMediaBlock(post);
 
                   return (
                     <div key={post.id} className="flex flex-col gap-2">
@@ -2337,128 +2179,46 @@ export function PostsStudio({
                         </span>
                       </div>
 
-                      {/* Exact LinkedIn Mobile Feed Card */}
-                      <div className="li-mobile-card bg-white border border-[#E0DFDC] rounded-xl overflow-hidden flex flex-col justify-between shadow-[0_1px_3px_rgba(0,0,0,0.05)]">
-                        <div>
-                          {/* Author Header */}
-                          <div className="px-3.5 pt-3 pb-2 flex items-start justify-between gap-2">
-                            <div className="flex items-start gap-2.5 min-w-0">
-                              <div className="w-11 h-11 rounded-full overflow-hidden bg-ink text-paper text-xs font-semibold flex items-center justify-center shrink-0">
-                                {safeAuthorAvatar ? (
-                                  <img
-                                    src={safeAuthorAvatar}
-                                    alt={ws.brain.displayName}
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <span>{authorInitials}</span>
-                                )}
-                              </div>
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1 leading-[1.2]">
-                                  <span className="text-[14px] font-semibold text-[#000000e6] truncate">
-                                    {ws.brain.displayName}
-                                  </span>
-                                  <span className="text-[12px] text-[#00000099] shrink-0">
-                                    · 1st
-                                  </span>
-                                </div>
-                                <div className="text-[12px] text-[#00000099] leading-[1.25] truncate mt-0.5">
-                                  {authorHeadline}
-                                </div>
-                                <div className="text-[11.5px] text-[#00000099] mt-0.5">
-                                  1h · 🌐
-                                </div>
-                              </div>
-                            </div>
-                          </div>
+                      {/* Exact LinkedIn Feed Post Replica */}
+                      <LinkedInPostCard
+                        author={{
+                          name: ws.brain.displayName,
+                          headline: authorHeadline,
+                          avatarUrl: safeAuthorAvatar || null,
+                          initials: authorInitials,
+                          avatarBg: ws.brand.primaryHex || "#0562EF",
+                          connectionDegree: "1st",
+                          timestampLabel:
+                            post.status === "published" ? "Live" : "1h",
+                        }}
+                        bodyText={post.bodyText}
+                        hasMedia={hasMedia}
+                        mediaSlot={mediaSlot}
+                        firstCommentText={post.firstCommentText || null}
+                        onMoreClick={() => setEditingPost(post)}
+                        engagement={{
+                          mode:
+                            post.status === "published" ? "live" : "preview",
+                          rightLabel:
+                            post.status === "scheduled"
+                              ? "Queued"
+                              : post.status === "planned"
+                                ? "Planned"
+                                : post.status === "published"
+                                  ? "Synced"
+                                  : undefined,
+                        }}
+                      />
 
-                          {/* LinkedIn Mobile Body with ...more Fold */}
-                          <div className="px-3.5 pb-2.5 text-[13.5px] leading-[1.42] text-[#000000e6] whitespace-pre-line break-words">
-                            {!fold.needsFold || isExpanded ? (
-                              <>
-                                {fold.fullText}
-                                {fold.needsFold && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setExpandedIds((prev) => ({
-                                        ...prev,
-                                        [post.id]: false,
-                                      }))
-                                    }
-                                    className="text-[#00000099] hover:text-[#0A66C2] font-normal ml-1"
-                                  >
-                                    ...less
-                                  </button>
-                                )}
-                              </>
-                            ) : (
-                              <>
-                                {fold.previewText}
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setExpandedIds((prev) => ({
-                                      ...prev,
-                                      [post.id]: true,
-                                    }))
-                                  }
-                                  className="text-[#00000099] hover:text-[#0A66C2] font-normal"
-                                >
-                                  ...more
-                                </button>
-                              </>
-                            )}
-                          </div>
+                      {/* BrandToPost Studio Visual Controls Below LinkedIn Card */}
+                      {renderStudioVisualTray(post)}
 
-                          {/* Edge-to-Edge Media Block */}
-                          {renderPostMediaBlock(post)}
-                        </div>
-
-                        {/* Auto First Comment Indicator + LinkedIn Social Footer */}
-                        <div>
-                          {post.firstCommentText && (
-                            <div className="px-3.5 py-1.5 bg-[#F8F7F4] border-t border-[#EBEBEB] text-[11px] text-ink-soft truncate">
-                              <span className="font-semibold text-cobalt">
-                                Auto 1st Comment (+1m):
-                              </span>{" "}
-                              {post.firstCommentText}
-                            </div>
-                          )}
-
-                          <div className="px-3.5 py-2 flex items-center justify-between text-[11.5px] text-[#00000099] border-b border-[#EBEBEB]">
-                            <span>
-                              {post.status === "published"
-                                ? "Live on LinkedIn"
-                                : "LinkedIn mobile preview"}
-                            </span>
-                            <span>
-                              {post.status === "scheduled"
-                                ? "Queued to publish"
-                                : post.status === "planned"
-                                  ? "Planned slot"
-                                  : post.status === "published"
-                                    ? "Synced"
-                                    : "Not published yet"}
-                            </span>
-                          </div>
-
-                          <div className="px-1 py-1.5 grid grid-cols-4 text-[#00000099] text-[11px] font-semibold text-center">
-                            <div className="py-1">Like</div>
-                            <div className="py-1">Comment</div>
-                            <div className="py-1">Repost</div>
-                            <div className="py-1">Send</div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Clean Borderless Card Actions Below Mobile Preview */}
+                      {/* Clean Studio Actions Below Card */}
                       <div className="px-1 pt-0.5 flex items-center justify-between gap-2">
                         <button
                           type="button"
                           onClick={() => setEditingPost(post)}
-                          className="text-xs font-medium text-ink-soft hover:text-ink transition-colors"
+                          className="text-xs font-medium text-ink-soft hover:text-cobalt transition-colors"
                         >
                           Edit copy
                         </button>
@@ -2470,7 +2230,7 @@ export function PostsStudio({
                           <button
                             type="button"
                             onClick={() => setSchedulingPost(post)}
-                            className="px-3.5 py-1.5 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors"
+                            className="px-3.5 py-1.5 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors"
                           >
                             {post.status === "scheduled"
                               ? "Reschedule"
@@ -2490,6 +2250,15 @@ export function PostsStudio({
       {/* Shared Focused Post Editor Modal (#post-editor-modal) */}
       <PostEditorModal
         post={editingPost}
+        author={{
+          name: ws.brain.displayName,
+          headline: authorHeadline,
+          avatarUrl: safeAuthorAvatar || null,
+          initials: authorInitials,
+          avatarBg: ws.brand.primaryHex || "#0562EF",
+          connectionDegree: "1st",
+          timestampLabel: "Just now",
+        }}
         extraBannedPhrases={ws.brain.bannedPhrases}
         isPending={isPending}
         onClose={() => setEditingPost(null)}
@@ -2582,20 +2351,20 @@ export function PostsStudio({
               <div className="flex items-center gap-2 shrink-0">
                 <a
                   href={`/api/posts/${encodeURIComponent(lightboxPost.id)}/asset?kind=final&v=${lightboxPost.version}&download=1`}
-                  className="px-3 py-1.5 rounded-lg bg-ink hover:bg-cobalt text-paper text-xs font-medium transition-colors"
+                  className="px-3 py-1.5 rounded-lg bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors"
                 >
                   Download PNG ↗
                 </a>
                 <button
                   type="button"
                   onClick={() => setLightboxPost(null)}
-                  className="px-2.5 py-1.5 rounded-lg border border-rule text-xs text-ink-soft hover:text-ink"
+                  className="px-2.5 py-1.5 rounded-lg border border-rule text-xs text-ink-soft hover:text-cobalt hover:border-cobalt"
                 >
                   Close
                 </button>
               </div>
             </div>
-            <div className="bg-[#EAE8E1] max-h-[78vh] flex items-center justify-center p-3 overflow-auto">
+            <div className="bg-surface max-h-[78vh] flex items-center justify-center p-3 overflow-auto">
               <img
                 src={`/api/posts/${encodeURIComponent(lightboxPost.id)}/asset?kind=final&v=${lightboxPost.version}`}
                 alt={lightboxPost.visualSpec?.slides?.[0]?.headline ?? lightboxPost.topic}

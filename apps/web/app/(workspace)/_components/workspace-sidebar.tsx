@@ -254,7 +254,7 @@ export function WorkspaceSidebar({
           <Link
             href="/posts?new=1"
             prefetch={false}
-            className="w-full py-2 px-3 bg-ink hover:bg-cobalt text-paper text-[13px] font-medium rounded-lg transition-colors flex items-center justify-center gap-2"
+            className="w-full py-2 px-3 bg-cobalt hover:bg-cobalt-hover text-white text-[13px] font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 shadow-xs"
           >
             <svg
               className="w-3.5 h-3.5"

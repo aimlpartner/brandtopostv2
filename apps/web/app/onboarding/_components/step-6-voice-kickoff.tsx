@@ -212,10 +212,10 @@ export function Step6VoiceKickoff({
         {/* Left Column: Editorial Context + Quick Takes */}
         <div className="lg:col-span-5 flex flex-col justify-between py-1">
           <div>
-            <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-muted">
+            <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-cobalt">
               Quick Story · Optional
             </span>
-            <h2 className="serif-heading text-3xl sm:text-[42px] leading-[1.1] font-normal text-ink mt-1.5 mb-2.5">
+            <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl sm:text-[42px] leading-[1.1] text-ink mt-1.5 mb-2.5">
               Let’s pull out one real story.
             </h2>
             <p className="text-sm text-ink-soft leading-relaxed">
@@ -383,7 +383,7 @@ export function Step6VoiceKickoff({
             type="button"
             disabled={isSaving}
             onClick={() => handleAdvance(false)}
-            className="px-6 py-3 bg-ink hover:bg-cobalt disabled:opacity-60 text-paper text-sm font-medium rounded-xl transition-colors cursor-pointer"
+            className="px-6 py-3 bg-cobalt hover:bg-cobalt-hover disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer"
           >
             {isSaving ? "Combining…" : "Bring Everything Together →"}
           </button>

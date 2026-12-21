@@ -310,7 +310,7 @@ export function StylesStudio({
     <section className="flex flex-col h-full overflow-hidden relative">
       <header className="h-14 px-7 border-b border-rule bg-paper flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <h1 className="text-[15px] font-semibold text-ink shrink-0">
+          <h1 className="font-display text-[15px] font-semibold text-ink shrink-0">
             Writing Styles
           </h1>
           <span className="hidden sm:inline text-xs text-muted truncate">
@@ -360,7 +360,7 @@ export function StylesStudio({
             <button
               type="submit"
               disabled={isPending || cloneProgress.isRunning}
-              className="px-5 py-2.5 bg-ink hover:bg-cobalt text-paper text-xs font-semibold rounded-lg transition-colors shrink-0 disabled:opacity-75 inline-flex items-center gap-2"
+              className="px-5 py-2.5 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors shrink-0 disabled:opacity-75 inline-flex items-center gap-2"
             >
               {cloneProgress.isRunning ? (
                 <>
@@ -545,7 +545,7 @@ export function StylesStudio({
                 )}
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="serif-display text-3xl font-medium text-ink leading-tight">
+                    <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink leading-tight">
                       {inspectedStyle.name}
                     </h2>
                     {inspectedStyle.type !== "Vault" && (
@@ -600,7 +600,7 @@ export function StylesStudio({
                   type="button"
                   disabled={isPending}
                   onClick={() => handleUseInWriter(inspectedStyle.id)}
-                  className="px-4 py-1.5 rounded-full bg-ink hover:bg-cobalt text-paper text-xs font-medium transition-colors"
+                  className="px-4 py-1.5 rounded-full bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors"
                 >
                   Write in this voice →
                 </button>

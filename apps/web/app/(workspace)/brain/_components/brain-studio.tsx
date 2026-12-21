@@ -392,7 +392,7 @@ export function BrainStudio({
     <section className="flex flex-col h-full overflow-hidden relative">
       <header className="h-14 px-7 border-b border-rule bg-paper flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <h1 className="text-[15px] font-semibold text-ink shrink-0">
+          <h1 className="font-display text-[15px] font-semibold text-ink shrink-0">
             My Brain
           </h1>
           <span className="text-xs text-muted truncate">
@@ -544,7 +544,7 @@ export function BrainStudio({
                     <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
                       Page 01 / 07
                     </div>
-                    <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                    <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                       Personal Identity &amp; Story Arc
                     </h2>
                     <p className="text-xs text-muted mt-1">
@@ -561,7 +561,7 @@ export function BrainStudio({
                       type="button"
                       disabled={isPending}
                       onClick={() => persistIdentity()}
-                      className="px-3 py-1 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors"
+                      className="px-3 py-1 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors"
                     >
                       Save identity
                     </button>
@@ -727,7 +727,7 @@ export function BrainStudio({
                             onClick={() => handleToggleGoal(goal)}
                             className={`px-2.5 py-1.5 rounded-full text-xs font-medium border transition-colors ${
                               selected
-                                ? "bg-ink text-paper border-ink"
+                                ? "bg-cobalt text-white border-cobalt"
                                 : "bg-paper text-ink-soft border-rule hover:border-ink"
                             }`}
                           >
@@ -839,7 +839,7 @@ export function BrainStudio({
                     <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
                       Page 02 / 07
                     </div>
-                    <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                    <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                       Voice Fingerprint (Compiled Spec v6)
                     </h2>
                     <p className="text-xs text-muted mt-1">
@@ -889,7 +889,7 @@ export function BrainStudio({
                               </span>
                             </div>
                             <div className="h-1.5 bg-surface rounded-full overflow-hidden">
-                              <div className="h-full bg-ink w-[86%]" />
+                              <div className="h-full bg-cobalt w-[86%]" />
                             </div>
                           </div>
                           <div>
@@ -900,7 +900,7 @@ export function BrainStudio({
                               </span>
                             </div>
                             <div className="h-1.5 bg-surface rounded-full overflow-hidden">
-                              <div className="h-full bg-ink w-[92%]" />
+                              <div className="h-full bg-cobalt w-[92%]" />
                             </div>
                           </div>
                           <div>
@@ -911,7 +911,7 @@ export function BrainStudio({
                               </span>
                             </div>
                             <div className="h-1.5 bg-surface rounded-full overflow-hidden">
-                              <div className="h-full bg-ink w-[76%]" />
+                              <div className="h-full bg-cobalt w-[76%]" />
                             </div>
                           </div>
                           <div>
@@ -922,7 +922,7 @@ export function BrainStudio({
                               </span>
                             </div>
                             <div className="h-1.5 bg-surface rounded-full overflow-hidden">
-                              <div className="h-full bg-ink w-[88%]" />
+                              <div className="h-full bg-cobalt w-[88%]" />
                             </div>
                           </div>
                         </div>
@@ -1026,7 +1026,7 @@ export function BrainStudio({
                   <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
                     Page 03 / 07
                   </div>
-                  <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                  <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                     Beliefs &amp; Contrarian Point of View
                   </h2>
                   <p className="text-xs text-muted mt-1">
@@ -1068,7 +1068,7 @@ export function BrainStudio({
                     <button
                       type="submit"
                       disabled={isPending}
-                      className="md:col-span-2 px-3 py-2 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors"
+                      className="md:col-span-2 px-3 py-2 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors"
                     >
                       + Add take
                     </button>
@@ -1157,7 +1157,7 @@ export function BrainStudio({
                     <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
                       Page 04 / 07
                     </div>
-                    <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                    <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                       Personal Story &amp; Lived Proof Vault
                     </h2>
                     <p className="text-xs text-muted mt-1">
@@ -1187,7 +1187,7 @@ export function BrainStudio({
                             onClick={() => setStoryCategory(cat)}
                             className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
                               active
-                                ? "bg-ink text-paper"
+                                ? "bg-cobalt text-white"
                                 : "bg-surface text-ink-soft hover:text-ink"
                             }`}
                           >
@@ -1222,7 +1222,7 @@ export function BrainStudio({
                     <button
                       type="submit"
                       disabled={isPending}
-                      className="md:col-span-2 px-3 py-2 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors"
+                      className="md:col-span-2 px-3 py-2 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors"
                     >
                       + Save story
                     </button>
@@ -1296,7 +1296,7 @@ export function BrainStudio({
                   <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
                     Page 05 / 07
                   </div>
-                  <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                  <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                     Content Pillars &amp; My Readers
                   </h2>
                   <p className="text-xs text-muted mt-1">
@@ -1330,7 +1330,7 @@ export function BrainStudio({
                           </div>
                           <div className="h-1 bg-surface rounded-full overflow-hidden">
                             <div
-                              className="h-full bg-ink"
+                              className="h-full bg-cobalt"
                               style={{ width: `${pillar.weightPct}%` }}
                             />
                           </div>
@@ -1392,7 +1392,7 @@ export function BrainStudio({
                   <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
                     Page 06 / 07
                   </div>
-                  <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                  <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                     Hard Guardrails (&ldquo;Not For Me&rdquo;)
                   </h2>
                   <p className="text-xs text-muted mt-1">
@@ -1452,7 +1452,7 @@ export function BrainStudio({
                       <button
                         type="submit"
                         disabled={isPending}
-                        className="px-3 py-1.5 bg-ink text-paper text-xs font-medium rounded-lg"
+                        className="px-3 py-1.5 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg"
                       >
                         + Ban
                       </button>
@@ -1520,7 +1520,7 @@ export function BrainStudio({
                     <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
                       Page 07 / 07
                     </div>
-                    <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                    <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                       Personal Notes &amp; Memory Files (.md)
                     </h2>
                     <p className="text-xs text-muted mt-1">
@@ -1543,7 +1543,7 @@ export function BrainStudio({
                     <button
                       type="submit"
                       disabled={isPending}
-                      className="px-3 py-1.5 bg-ink text-paper text-xs font-medium rounded-lg"
+                      className="px-3 py-1.5 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg"
                     >
                       + New file
                     </button>
@@ -1579,7 +1579,7 @@ export function BrainStudio({
                         type="button"
                         disabled={isPending}
                         onClick={handleSaveMemoryFile}
-                        className="px-3 py-1 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors"
+                        className="px-3 py-1 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors"
                       >
                         Save file
                       </button>

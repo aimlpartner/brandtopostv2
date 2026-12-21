@@ -11,6 +11,10 @@ import type {
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
+  LinkedInPostCard,
+  deriveLinkedInInitials,
+} from "../../../_components/linkedin";
+import {
   addInspirationTopicAction,
   followCreatorAction,
   remixInspirationPostAction,
@@ -31,19 +35,12 @@ const SORT_OPTIONS: ReadonlyArray<{ key: InspirationSort; label: string }> = [
   { key: "comments", label: "Most Comments" },
 ];
 
-function formatCompactNum(n: number): string {
-  if (n >= 1000) {
-    return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`;
-  }
-  return String(n);
-}
-
 function InspirationMediaView({ item }: { item: InspirationPostItem }) {
   const m = item.media;
 
   if (m.kind === "editorial-dark-quote") {
     return (
-      <div className="rounded-xl overflow-hidden bg-[#0E0E0D] text-white border border-rule/60">
+      <div className="overflow-hidden bg-[#0E0E0D] text-white border-y border-black/[0.08]">
         <div className="relative h-52 overflow-hidden bg-gradient-to-b from-neutral-800 to-black flex items-center justify-center">
           <img
             src={m.portrait}
@@ -80,11 +77,11 @@ function InspirationMediaView({ item }: { item: InspirationPostItem }) {
 
   if (m.kind === "candid-photo") {
     return (
-      <div className="rounded-xl overflow-hidden border border-rule/70 bg-surface">
+      <div className="overflow-hidden border-y border-black/[0.08] bg-surface">
         <img
           src={m.img}
           alt={item.author}
-          className="w-full h-64 object-cover"
+          className="w-full h-64 object-cover block"
         />
       </div>
     );
@@ -92,10 +89,10 @@ function InspirationMediaView({ item }: { item: InspirationPostItem }) {
 
   if (m.kind === "article-card") {
     return (
-      <div className="rounded-xl overflow-hidden border border-rule bg-white">
+      <div className="overflow-hidden border-y border-black/[0.08] bg-white">
         <div className="px-4 py-2 border-b border-rule/80 flex items-center justify-between text-ink">
           <span className="text-xs text-muted">☰</span>
-          <span className="serif-display text-lg font-bold tracking-wider">
+          <span className="font-display text-lg font-bold tracking-wider">
             {m.publication}
           </span>
           <span className="w-3" />
@@ -104,7 +101,7 @@ function InspirationMediaView({ item }: { item: InspirationPostItem }) {
           <div className="text-[9.5px] font-semibold tracking-[0.15em] uppercase text-muted">
             {m.section}
           </div>
-          <div className="serif-display text-[20px] font-semibold leading-[1.16] text-ink">
+          <div className="font-display text-[20px] font-semibold leading-[1.16] text-ink">
             {m.headline}
           </div>
           <p className="text-[11.5px] text-ink-soft leading-snug">{m.dek}</p>
@@ -112,7 +109,7 @@ function InspirationMediaView({ item }: { item: InspirationPostItem }) {
         <img
           src={m.img}
           alt={m.headline}
-          className="w-full h-36 object-cover border-t border-rule/60"
+          className="w-full h-36 object-cover border-t border-rule/60 block"
         />
       </div>
     );
@@ -120,12 +117,12 @@ function InspirationMediaView({ item }: { item: InspirationPostItem }) {
 
   if (m.kind === "compare-card") {
     return (
-      <div className="rounded-xl overflow-hidden bg-ink text-paper p-4 space-y-3.5 border border-rule">
+      <div className="overflow-hidden bg-ink text-paper p-4 space-y-3.5 border-y border-black/[0.08]">
         <div>
           <div className="font-mono text-[9.5px] tracking-[0.16em] uppercase text-paper/60">
             {m.kicker}
           </div>
-          <div className="serif-display text-[21px] leading-[1.18] font-medium mt-1">
+          <div className="font-display text-[21px] leading-[1.18] font-semibold mt-1">
             {m.headline}
           </div>
         </div>
@@ -155,44 +152,56 @@ function InspirationMediaView({ item }: { item: InspirationPostItem }) {
 
   if (m.kind === "carousel-preview") {
     return (
-      <div
-        className="rounded-xl overflow-hidden text-white p-5 min-h-[236px] flex flex-col justify-between relative"
-        style={{ background: m.bg }}
-      >
-        <div className="flex items-center justify-between">
-          <span className="font-mono text-[10px] tracking-[0.14em] uppercase opacity-75">
-            {m.kicker}
-          </span>
-          <span className="px-2 py-0.5 rounded-full bg-black/30 font-mono text-[10px]">
-            {m.slides}
-          </span>
+      <div className="border-y border-black/[0.08] overflow-hidden">
+        <div className="bg-[#38434F] text-white px-3.5 py-1.5 flex items-center justify-between text-[11px]">
+          <span className="font-semibold truncate">{m.headline}</span>
+          <span className="text-white/75 shrink-0 ml-2">{m.slides}</span>
         </div>
-        <div className="my-auto py-4">
-          <div className="serif-display text-[24px] leading-[1.15] font-medium">
-            {m.headline}
+        <div
+          className="text-white p-5 min-h-[224px] flex flex-col justify-between relative"
+          style={{ background: m.bg }}
+        >
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-[10px] tracking-[0.14em] uppercase opacity-75">
+              {m.kicker}
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-black/45 font-mono text-[10px]">
+              1 / {m.slides.replace(/\D/g, "") || "5"}
+            </span>
           </div>
-          <div className="text-xs opacity-80 mt-2.5">{m.sub}</div>
+          <div className="my-auto py-4">
+            <div className="font-display text-[23px] leading-[1.15] font-semibold">
+              {m.headline}
+            </div>
+            <div className="text-xs opacity-80 mt-2.5">{m.sub}</div>
+          </div>
+          <div className="pt-3 border-t border-white/20 flex items-center justify-between text-[11px] opacity-80">
+            <span>{item.author}</span>
+            <span>Swipe PDF →</span>
+          </div>
         </div>
-        <div className="pt-3 border-t border-white/20 flex items-center justify-between text-[11px] opacity-80">
-          <span>{item.author}</span>
-          <span>Swipe PDF →</span>
+        <div className="bg-[#38434F] h-7 px-3 flex items-center gap-2.5">
+          <div className="flex-1 h-1 bg-white/25 rounded-full overflow-hidden">
+            <div className="h-full w-1/4 bg-white rounded-full" />
+          </div>
+          <span className="text-[10px] text-white/80 font-mono">PDF</span>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="rounded-xl overflow-hidden bg-paper border border-rule p-4 space-y-3">
+    <div className="overflow-hidden bg-sidebar border-y border-black/[0.08] p-4 space-y-3">
       <div className="font-mono text-[9.5px] tracking-[0.16em] uppercase text-cobalt font-semibold">
         {m.kicker}
       </div>
-      <div className="serif-display text-[20px] leading-[1.18] font-medium text-ink">
+      <div className="font-display text-[20px] leading-[1.18] font-semibold text-ink">
         {m.title}
       </div>
       <div className="divide-y divide-rule/70 border-t border-rule/70">
         {m.steps.map((st) => (
           <div key={st.num} className="py-2 flex items-center gap-2.5 text-xs">
-            <span className="w-5 h-5 rounded-full bg-ink text-paper font-mono text-[10px] flex items-center justify-center shrink-0">
+            <span className="w-5 h-5 rounded-full bg-cobalt text-white font-mono text-[10px] flex items-center justify-center shrink-0">
               {st.num}
             </span>
             <span className="text-ink font-medium">{st.label}</span>
@@ -220,7 +229,6 @@ export function InspirationStudio({
     null
   );
   const [followingOnly, setFollowingOnly] = useState(false);
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [openMenu, setOpenMenu] = useState<
     "time" | "sort" | "follow" | "add_topic" | null
   >(null);
@@ -354,7 +362,7 @@ export function InspirationStudio({
       {/* Top Row: Title + Rounded Pill Search + Custom Popovers (Zero <select>) */}
       <header className="px-7 py-3.5 border-b border-rule bg-paper flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-4 flex-1 min-w-[260px]">
-          <h1 className="text-[18px] font-semibold text-ink tracking-tight shrink-0">
+          <h1 className="font-display text-[18px] font-semibold text-ink tracking-tight shrink-0">
             Inspiration
           </h1>
           <div className="relative flex-1 max-w-xs">
@@ -523,7 +531,7 @@ export function InspirationStudio({
                   <button
                     type="submit"
                     disabled={isPending}
-                    className="px-3 py-1.5 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg disabled:opacity-60"
+                    className="px-3 py-1.5 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg disabled:opacity-60"
                   >
                     Follow
                   </button>
@@ -602,7 +610,7 @@ export function InspirationStudio({
                 />
                 <button
                   type="submit"
-                  className="px-2.5 py-1.5 bg-ink text-paper text-xs font-medium rounded-lg"
+                  className="px-2.5 py-1.5 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg"
                 >
                   Add
                 </button>
@@ -633,8 +641,8 @@ export function InspirationStudio({
                 }
                 className={`px-3 py-1 rounded-full border text-xs font-medium transition-colors ${
                   active
-                    ? "border-ink bg-ink text-paper"
-                    : "border-rule bg-white hover:border-ink text-ink-soft hover:text-ink"
+                    ? "border-cobalt bg-cobalt text-white"
+                    : "border-rule bg-white hover:border-cobalt text-ink-soft hover:text-cobalt"
                 }`}
               >
                 {sig.label}
@@ -663,7 +671,7 @@ export function InspirationStudio({
                 setFollowingOnly(false);
                 setSearchQuery("");
               }}
-              className="px-4 py-1.5 rounded-full bg-ink text-paper text-xs font-medium"
+              className="px-4 py-1.5 rounded-full bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold"
             >
               Reset filters
             </button>
@@ -675,130 +683,90 @@ export function InspirationStudio({
                 key={`lane-${laneIdx}`}
                 className="flex-1 min-w-0 flex flex-col gap-5"
               >
-                {lane.map((item) => {
-                  const isExpanded = Boolean(expandedIds[item.id]);
-                  return (
-                    <article
-                      key={item.id}
-                      className="bg-white border border-rule rounded-2xl overflow-hidden flex flex-col justify-between shadow-[0_1px_2px_rgba(18,18,16,0.03)] hover:border-muted/80 transition-colors"
-                    >
-                      <div className="p-4 space-y-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <img
-                              src={item.avatar}
-                              alt={item.author}
-                              className="w-10 h-10 rounded-full object-cover bg-surface border border-rule/60 shrink-0"
-                            />
-                            <div className="min-w-0">
-                              <div className="text-[13.5px] font-semibold text-ink truncate leading-tight">
-                                {item.author}
-                              </div>
-                              <div className="text-[11px] text-muted mt-0.5 truncate">
-                                {item.role} · {item.dateLabel}
-                              </div>
-                            </div>
-                          </div>
-                          <span
-                            className="w-5 h-5 rounded bg-linkedin text-white flex items-center justify-center shrink-0 text-[10px] font-bold"
-                            title="LinkedIn post"
-                          >
-                            in
-                          </span>
-                        </div>
+                {lane.map((item) => (
+                  <div key={item.id} className="flex flex-col gap-2">
+                    <LinkedInPostCard
+                      author={{
+                        name: item.author,
+                        headline: item.role,
+                        avatarUrl: item.avatar || null,
+                        initials: deriveLinkedInInitials(item.author),
+                        avatarBg: "#0562EF",
+                        connectionDegree: "2nd",
+                        timestampLabel: item.dateLabel,
+                      }}
+                      bodyText={item.full}
+                      hasMedia
+                      mediaSlot={<InspirationMediaView item={item} />}
+                      engagement={{
+                        mode: "metrics",
+                        likes: item.likes,
+                        comments: item.comments,
+                        reposts: item.reposts,
+                      }}
+                    />
 
-                        <div className="text-[13px] leading-[1.45] text-ink whitespace-pre-line">
-                          {isExpanded ? item.full : item.preview}{" "}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedIds((prev) => ({
-                                ...prev,
-                                [item.id]: !prev[item.id],
-                              }))
-                            }
-                            className="text-muted hover:text-ink font-medium"
-                          >
-                            {isExpanded ? "...less" : "...more"}
-                          </button>
-                        </div>
-
-                        <InspirationMediaView item={item} />
+                    <div className="px-2.5 py-2 rounded-lg bg-sidebar border border-rule/80 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          title={`${item.outlier}× their usual LinkedIn baseline`}
+                          className={`font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full border ${
+                            item.outlier >= 2.0
+                              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                              : "bg-surface border-rule text-ink-soft"
+                          }`}
+                        >
+                          {item.outlier.toFixed(1)}×
+                        </span>
+                        <span className="text-[11px] text-muted truncate">
+                          {item.topic}
+                        </span>
                       </div>
 
-                      <div>
-                        <div className="px-4 py-2.5 flex items-center justify-between text-[11.5px] text-muted">
-                          <span className="font-medium text-ink-soft">
-                            {formatCompactNum(item.likes)} reactions
-                          </span>
-                          <span>
-                            {item.comments} comments · {item.reposts} reposts
-                          </span>
-                        </div>
-
-                        <div className="px-4 py-2.5 border-t border-rule/70 bg-paper/60 flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span
-                              title={`${item.outlier}× their usual LinkedIn baseline`}
-                              className={`font-mono text-[10.5px] font-semibold px-2 py-0.5 rounded-full border ${
-                                item.outlier >= 2.0
-                                  ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                                  : "bg-surface border-rule text-ink-soft"
-                              }`}
-                            >
-                              {item.outlier.toFixed(1)}×
-                            </span>
-                            <span className="text-[11px] text-muted truncate">
-                              {item.topic}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              disabled={isPending}
-                              onClick={() => {
-                                startTransition(async () => {
-                                  const res = await toggleSaveSwipeAction({
-                                    postId: item.id,
-                                  });
-                                  setState(res.state);
-                                  setToast(
-                                    res.saved
-                                      ? "Saved to Swipe Vault"
-                                      : "Removed from Swipes"
-                                  );
-                                });
-                              }}
-                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
-                                item.saved
-                                  ? "bg-ink text-paper border-ink"
-                                  : "bg-white border-rule text-ink-soft hover:border-ink hover:text-ink"
-                              }`}
-                            >
-                              {item.saved ? "Saved ✓" : "Save"}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isPending}
-                              onClick={() => {
-                                startTransition(async () => {
-                                  await remixInspirationPostAction({
-                                    postId: item.id,
-                                  });
-                                  router.push("/posts");
-                                });
-                              }}
-                              className="px-2.5 py-1 rounded-lg bg-surface hover:bg-ink hover:text-paper text-[11px] font-medium text-ink transition-colors"
-                            >
-                              Use post →
-                            </button>
-                          </div>
-                        </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => {
+                            startTransition(async () => {
+                              const res = await toggleSaveSwipeAction({
+                                postId: item.id,
+                              });
+                              setState(res.state);
+                              setToast(
+                                res.saved
+                                  ? "Saved to Swipe Vault"
+                                  : "Removed from Swipes"
+                              );
+                            });
+                          }}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+                            item.saved
+                              ? "bg-cobalt text-white border-cobalt"
+                              : "bg-white border-rule text-ink-soft hover:border-cobalt hover:text-cobalt"
+                          }`}
+                        >
+                          {item.saved ? "Saved ✓" : "Save"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => {
+                            startTransition(async () => {
+                              await remixInspirationPostAction({
+                                postId: item.id,
+                              });
+                              router.push("/posts");
+                            });
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-surface hover:bg-cobalt hover:text-white text-[11px] font-semibold text-cobalt transition-colors"
+                        >
+                          Use post →
+                        </button>
                       </div>
-                    </article>
-                  );
-                })}
+                    </div>
+                  </div>
+                ))}
               </div>
             ))}
           </div>

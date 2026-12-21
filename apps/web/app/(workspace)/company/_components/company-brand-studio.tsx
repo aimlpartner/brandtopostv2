@@ -577,7 +577,7 @@ export function CompanyBrandStudio({
     <section className="flex flex-col h-full overflow-hidden relative">
       <header className="h-14 px-7 border-b border-rule bg-paper flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <h1 className="text-[15px] font-semibold text-ink shrink-0">
+          <h1 className="font-display text-[15px] font-semibold text-ink shrink-0">
             Company Brand DNA
           </h1>
           <span className="text-xs text-muted truncate">
@@ -743,7 +743,7 @@ export function CompanyBrandStudio({
                       <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
                         Page 01 / 07
                       </div>
-                      <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                      <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                         Overview &amp; Category Positioning
                       </h2>
                       <p className="text-xs text-muted mt-1">
@@ -774,7 +774,7 @@ export function CompanyBrandStudio({
                         type="button"
                         disabled={isPending}
                         onClick={handleSaveOverview}
-                        className="px-3 py-1 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors"
+                        className="px-3 py-1 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors"
                       >
                         Save overview
                       </button>
@@ -863,7 +863,7 @@ export function CompanyBrandStudio({
                         <button
                           type="submit"
                           disabled={isPending}
-                          className="px-3 py-1.5 bg-ink text-paper text-xs font-medium rounded-lg"
+                          className="px-3 py-1.5 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg"
                         >
                           + Crawl URL
                         </button>
@@ -991,7 +991,7 @@ export function CompanyBrandStudio({
                       <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
                         Page 02 / 07
                       </div>
-                      <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                      <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                         Visual Identity &amp; Brand Kit
                       </h2>
                       <p className="text-xs text-muted mt-1">
@@ -1128,7 +1128,7 @@ export function CompanyBrandStudio({
                         type="button"
                         disabled={isPending}
                         onClick={handleSaveVisualKit}
-                        className="px-3.5 py-1.5 rounded-lg bg-ink text-paper text-xs font-medium hover:bg-ink/90 disabled:opacity-60"
+                        className="px-3.5 py-1.5 rounded-lg bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold disabled:opacity-60"
                       >
                         Save Visual Kit
                       </button>
@@ -1402,7 +1402,7 @@ export function CompanyBrandStudio({
                           type="button"
                           disabled={uploadingMedia}
                           onClick={() => mediaUploadInputRef.current?.click()}
-                          className="cursor-pointer active:scale-[0.98] px-3.5 py-1.5 rounded-lg bg-ink hover:bg-cobalt text-paper text-xs font-medium transition-colors disabled:opacity-60"
+                          className="cursor-pointer active:scale-[0.98] px-3.5 py-1.5 rounded-lg bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors disabled:opacity-60"
                         >
                           {uploadingMedia ? "Uploading…" : "+ Upload images"}
                         </button>
@@ -1513,7 +1513,7 @@ export function CompanyBrandStudio({
                                   title={asset.sourcePageUrl ?? undefined}
                                   className={`absolute top-2 left-2 max-w-[160px] truncate px-1.5 py-0.5 rounded text-[10px] font-mono font-medium ${
                                     asset.source === "upload"
-                                      ? "bg-ink text-paper"
+                                      ? "bg-cobalt text-white"
                                       : "bg-white/95 text-ink border border-rule"
                                   }`}
                                 >
@@ -1642,7 +1642,7 @@ export function CompanyBrandStudio({
                       <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
                         Page 03 / 07
                       </div>
-                      <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                      <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                         Products, Offers &amp; Pricing Truth
                       </h2>
                       <p className="text-xs text-muted mt-1">
@@ -1664,7 +1664,7 @@ export function CompanyBrandStudio({
                           showToast("Saved Offers & Pricing doc");
                         });
                       }}
-                      className="px-3 py-1 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors"
+                      className="px-3 py-1 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors"
                     >
                       Save offers
                     </button>
@@ -1749,7 +1749,7 @@ export function CompanyBrandStudio({
                       <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
                         Page 04 / 07
                       </div>
-                      <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                      <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                         ICP Personas &amp; Anti-Audience
                       </h2>
                       <p className="text-xs text-muted mt-1">
@@ -1769,7 +1769,7 @@ export function CompanyBrandStudio({
                           showToast("Saved ICP Personas doc");
                         });
                       }}
-                      className="px-3 py-1 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors"
+                      className="px-3 py-1 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors"
                     >
                       Save ICPs
                     </button>
@@ -1815,7 +1815,7 @@ export function CompanyBrandStudio({
                       <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
                         Page 05 / 07
                       </div>
-                      <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                      <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                         Verified Proof, Stats &amp; Case Studies
                       </h2>
                       <p className="text-xs text-muted mt-1">
@@ -1851,7 +1851,7 @@ export function CompanyBrandStudio({
                         <button
                           type="submit"
                           disabled={isPending}
-                          className="px-3 py-1.5 bg-ink text-paper text-xs font-medium rounded-lg"
+                          className="px-3 py-1.5 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg"
                         >
                           + Add
                         </button>
@@ -1907,7 +1907,7 @@ export function CompanyBrandStudio({
                       <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
                         Page 06 / 07
                       </div>
-                      <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                      <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                         Competitive Battlecards &amp; Objections
                       </h2>
                       <p className="text-xs text-muted mt-1">
@@ -1927,7 +1927,7 @@ export function CompanyBrandStudio({
                           showToast("Saved Competitors & Objections doc");
                         });
                       }}
-                      className="px-3 py-1 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors"
+                      className="px-3 py-1 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors"
                     >
                       Save positioning
                     </button>
@@ -1972,7 +1972,7 @@ export function CompanyBrandStudio({
                     <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
                       Page 07 / 07
                     </div>
-                    <h2 className="serif-display text-3xl font-medium text-ink mt-1">
+                    <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                       Brand Voice, Lexicon &amp; Knowledge Docs
                     </h2>
                     <p className="text-xs text-muted mt-1">
@@ -1990,7 +1990,7 @@ export function CompanyBrandStudio({
                         type="button"
                         disabled={isPending}
                         onClick={handleSaveDoc}
-                        className="px-3 py-1 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors"
+                        className="px-3 py-1 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors"
                       >
                         Save doc
                       </button>
@@ -2008,7 +2008,7 @@ export function CompanyBrandStudio({
                             onClick={() => handleSelectDoc(key)}
                             className={`px-3 py-1.5 rounded-lg font-mono text-xs border transition-colors ${
                               active
-                                ? "bg-ink text-paper border-ink"
+                                ? "bg-cobalt text-white border-cobalt"
                                 : "bg-white text-ink-soft border-rule hover:border-ink"
                             }`}
                           >
@@ -2071,7 +2071,7 @@ export function CompanyBrandStudio({
               <button
                 type="submit"
                 disabled={isPending}
-                className="px-4 py-2 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors shrink-0"
+                className="px-4 py-2 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors shrink-0"
               >
                 Scan Website
               </button>

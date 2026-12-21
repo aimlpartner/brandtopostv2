@@ -302,11 +302,11 @@ export function Step7BrandBrain({
     <section id="step-7" className="w-full max-w-5xl mx-auto">
       {/* Compact Widescreen Header */}
       <div className="mb-5">
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50/90 border border-emerald-200/80 text-[11px] font-medium text-emerald-800">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface border border-[#0562EF]/20 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-cobalt">
           ✓ Ready to generate
         </span>
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mt-1.5">
-          <h2 className="serif-heading text-3xl sm:text-[40px] leading-[1.1] font-normal text-ink">
+          <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl sm:text-[40px] leading-[1.1] text-ink">
             Your complete Brand Brain is ready.
           </h2>
           <p className="text-xs sm:text-sm text-ink-soft shrink-0">
@@ -797,7 +797,7 @@ export function Step7BrandBrain({
                         onClick={() => setVoiceTab(tab.key)}
                         className={`px-2 py-1 text-[11px] font-medium rounded-lg transition-colors cursor-pointer ${
                           voiceTab === tab.key
-                            ? "bg-ink text-paper"
+                            ? "bg-cobalt text-white"
                             : "bg-paper text-ink-soft hover:text-ink border border-rule"
                         }`}
                       >
@@ -827,8 +827,8 @@ export function Step7BrandBrain({
                         }
                         className={`text-left px-3 py-2 rounded-xl border transition-colors flex items-center justify-between gap-2.5 cursor-pointer ${
                           isSelected
-                            ? "bg-white border-ink shadow-xs"
-                            : "bg-paper/65 border-rule hover:bg-white hover:border-muted/60"
+                            ? "bg-[#EEF4FF]/45 border-cobalt shadow-xs"
+                            : "bg-paper/65 border-rule hover:bg-white hover:border-cobalt/40"
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -847,7 +847,7 @@ export function Step7BrandBrain({
                         </div>
 
                         {isSelected ? (
-                          <span className="w-4 h-4 rounded-full bg-ink text-paper text-[10px] flex items-center justify-center shrink-0">
+                          <span className="w-4 h-4 rounded-full bg-cobalt text-white text-[10px] flex items-center justify-center shrink-0">
                             ✓
                           </span>
                         ) : null}
@@ -874,7 +874,7 @@ export function Step7BrandBrain({
                     type="button"
                     disabled={isCloning}
                     onClick={handleCloneSubmit}
-                    className="px-3 py-1.5 bg-ink hover:bg-cobalt disabled:opacity-60 text-paper text-xs font-medium rounded-xl transition-colors shrink-0 cursor-pointer"
+                    className="px-3 py-1.5 bg-cobalt hover:bg-cobalt-hover disabled:opacity-60 text-white text-xs font-semibold rounded-xl transition-colors shrink-0 cursor-pointer"
                   >
                     {isCloning ? "…" : "Clone"}
                   </button>
@@ -899,7 +899,7 @@ export function Step7BrandBrain({
           type="button"
           disabled={isGenerating || Boolean(generateProgress?.active)}
           onClick={() => startGenerate(onGenerateStarterPosts)}
-          className="w-full sm:w-auto px-7 py-3 bg-ink hover:bg-cobalt disabled:opacity-75 text-paper text-sm font-medium rounded-xl transition-colors shadow-xs cursor-pointer inline-flex items-center justify-center gap-2.5"
+          className="w-full sm:w-auto px-7 py-3 bg-cobalt hover:bg-cobalt-hover disabled:opacity-75 text-white text-sm font-semibold rounded-xl transition-colors shadow-xs cursor-pointer inline-flex items-center justify-center gap-2.5"
         >
           {generateProgress?.active ? (
             <>

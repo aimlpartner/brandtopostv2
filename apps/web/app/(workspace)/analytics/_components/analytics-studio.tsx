@@ -125,16 +125,16 @@ export function AnalyticsStudio({
     <section className="flex flex-col h-full overflow-hidden bg-paper">
       <header className="h-14 px-7 border-b border-rule bg-paper flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-4 min-w-0">
-          <h1 className="text-[15px] font-semibold text-ink shrink-0">
+          <h1 className="font-display text-[15px] font-semibold text-ink shrink-0">
             Analytics &amp; MCP
           </h1>
-          <div className="inline-flex bg-surface p-0.5 rounded-lg border border-rule/80 shrink-0">
+          <div className="inline-flex bg-surface p-0.5 rounded-lg border border-[#0562EF]/15 shrink-0">
             <button
               type="button"
               onClick={() => setTab("analytics")}
               className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
                 tab === "analytics"
-                  ? "bg-ink text-paper"
+                  ? "bg-cobalt text-white"
                   : "text-ink-soft hover:text-ink"
               }`}
             >
@@ -145,7 +145,7 @@ export function AnalyticsStudio({
               onClick={() => setTab("mcp")}
               className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
                 tab === "mcp"
-                  ? "bg-ink text-paper"
+                  ? "bg-cobalt text-white"
                   : "text-ink-soft hover:text-ink"
               }`}
             >
@@ -317,7 +317,7 @@ export function AnalyticsStudio({
                               className={`w-full max-w-[44px] rounded-t-md transition-all ${
                                 bar.peak
                                   ? "bg-cobalt"
-                                  : "bg-ink/80 group-hover:bg-ink"
+                                  : "bg-cobalt/80 group-hover:bg-cobalt"
                               }`}
                             />
                           </div>
@@ -360,9 +360,9 @@ export function AnalyticsStudio({
                             style={{ width: `${fmt.barWidthPct}%` }}
                             className={`h-full ${
                               fmt.tone === "emerald"
-                                ? "bg-ink"
+                                ? "bg-cobalt"
                                 : fmt.tone === "ink"
-                                  ? "bg-ink/75"
+                                  ? "bg-cobalt/75"
                                   : "bg-muted/60"
                             }`}
                           />
@@ -595,7 +595,7 @@ export function AnalyticsStudio({
                         "Copied MCP URL!"
                       )
                     }
-                    className="px-3.5 py-2 rounded-lg bg-ink hover:bg-cobalt text-paper text-xs font-medium transition-colors shrink-0"
+                    className="px-3.5 py-2 rounded-lg bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors shrink-0"
                   >
                     Copy
                   </button>
@@ -838,7 +838,7 @@ export function AnalyticsStudio({
                             window.location.assign(checkoutUrl);
                           });
                         }}
-                        className="px-2.5 py-1 rounded-md bg-ink hover:bg-cobalt text-paper text-[11px] font-medium transition-colors"
+                        className="px-2.5 py-1 rounded-md bg-cobalt hover:bg-cobalt-hover text-white text-[11px] font-semibold transition-colors"
                       >
                         Upgrade to Pro ($39/mo)
                       </button>

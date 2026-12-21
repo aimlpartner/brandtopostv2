@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "installCommand": "cd ../.. && pnpm install --frozen-lockfile",
-  "buildCommand": "cd ../.. && pnpm turbo run build --filter=@brandtopost/web",
+  "buildCommand": "cd ../.. && node -e \"require('fs').rmSync('apps/web/.next/cache',{recursive:true,force:true})\" && pnpm turbo run build --filter=@brandtopost/web",
   "functions": {
     "app/**": {
       "maxDuration": 60

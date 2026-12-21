@@ -2,6 +2,7 @@
 
 import type { PublicTeamDraftCardView } from "@brandtopost/core";
 import { useState } from "react";
+import { LinkedInPostCard } from "@/app/_components/linkedin";
 
 export function TeamReviewCardClient({
   token,
@@ -72,12 +73,12 @@ export function TeamReviewCardClient({
 
   return (
     <div className="min-h-screen bg-paper text-ink px-5 py-10">
-      <div className="max-w-3xl mx-auto space-y-7">
+      <div className="max-w-2xl mx-auto space-y-7">
         <div className="pb-5 border-b border-rule space-y-1.5">
-          <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
+          <div className="text-[11px] font-mono font-semibold uppercase tracking-[0.14em] text-cobalt">
             BrandToPost · No-Login Team Draft
           </div>
-          <h1 className="serif-display text-3xl text-ink">
+          <h1 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink">
             Your tailored LinkedIn draft from {senderName}
           </h1>
           <p className="text-xs text-ink-soft leading-relaxed">
@@ -89,37 +90,12 @@ export function TeamReviewCardClient({
           {cards.map((card) => {
             const textVal = edits[card.draftId] ?? card.bodyText;
             return (
-              <div
-                key={card.draftId}
-                className="bg-white border border-rule rounded-2xl p-6 space-y-4 shadow-sm"
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    {card.avatarUrl ? (
-                      <img
-                        src={card.avatarUrl}
-                        alt={card.memberName}
-                        className="w-10 h-10 rounded-full object-cover border border-rule"
-                      />
-                    ) : (
-                      <span
-                        className="w-10 h-10 rounded-full text-white text-xs font-semibold flex items-center justify-center"
-                        style={{ backgroundColor: card.avatarBg }}
-                      >
-                        {card.initials}
-                      </span>
-                    )}
-                    <div>
-                      <div className="text-sm font-semibold text-ink">
-                        {card.memberName}
-                      </div>
-                      <div className="text-xs text-muted">
-                        {card.roleTitle} · Recommended stagger +
-                        {card.staggerMinutes}m
-                      </div>
-                    </div>
-                  </div>
-                  <span className="text-xs font-medium text-emerald-700">
+              <div key={card.draftId} className="space-y-2.5">
+                <div className="px-1 flex items-center justify-between gap-2 text-xs">
+                  <span className="font-mono text-[11px] text-muted">
+                    Recommended stagger +{card.staggerMinutes}m
+                  </span>
+                  <span className="text-xs font-semibold text-emerald-700">
                     {card.status === "copied"
                       ? "Copied ✓"
                       : card.status === "scheduled"
@@ -128,21 +104,35 @@ export function TeamReviewCardClient({
                   </span>
                 </div>
 
-                <textarea
-                  rows={7}
-                  value={textVal}
-                  onChange={(e) =>
-                    setEdits((prev) => ({
-                      ...prev,
-                      [card.draftId]: e.target.value,
-                    }))
-                  }
-                  className="clean-input w-full rounded-xl p-4 text-[13.5px] leading-relaxed text-ink bg-paper/40 resize-y"
+                <LinkedInPostCard
+                  author={{
+                    name: card.memberName,
+                    headline: card.roleTitle,
+                    avatarUrl: card.avatarUrl || null,
+                    initials: card.initials,
+                    avatarBg: card.avatarBg,
+                    connectionDegree: "1st",
+                    timestampLabel: "Just now",
+                  }}
+                  bodyText={textVal}
+                  editable={{
+                    value: textVal,
+                    onChange: (val) =>
+                      setEdits((prev) => ({
+                        ...prev,
+                        [card.draftId]: val,
+                      })),
+                    rows: 7,
+                  }}
+                  engagement={{
+                    mode: "preview",
+                    rightLabel: "Editable draft",
+                  }}
                 />
 
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-3 px-1 pt-0.5">
                   <span className="text-[11px] text-muted">
-                    Tweak any word above before copying — zero login needed
+                    Tweak any word inside the preview — zero login needed
                   </span>
                   <div className="flex items-center gap-2.5">
                     <button
@@ -151,7 +141,7 @@ export function TeamReviewCardClient({
                       onClick={() =>
                         void submitAction(card, "approve_schedule")
                       }
-                      className="px-3.5 py-2 rounded-lg border border-rule bg-white hover:border-ink text-xs font-medium text-ink cursor-pointer"
+                      className="px-3.5 py-2 rounded-xl border border-rule bg-white hover:border-cobalt hover:text-cobalt text-xs font-medium text-ink transition-colors cursor-pointer"
                     >
                       Approve to Calendar
                     </button>
@@ -159,7 +149,7 @@ export function TeamReviewCardClient({
                       type="button"
                       disabled={busyId === card.draftId}
                       onClick={() => void submitAction(card, "copied")}
-                      className="px-4 py-2 rounded-lg bg-ink hover:bg-cobalt text-paper text-xs font-semibold cursor-pointer"
+                      className="px-4 py-2 rounded-xl bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors cursor-pointer"
                     >
                       Copy for LinkedIn →
                     </button>

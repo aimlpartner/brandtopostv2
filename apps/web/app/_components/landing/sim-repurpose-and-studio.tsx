@@ -625,7 +625,7 @@ export function InspirationAndRepurposeSim({
                     <div
                       style={{
                         fontFamily:
-                          'var(--font-instrument-serif), Georgia, "Times New Roman", serif',
+                          'var(--font-display), var(--font-inter), sans-serif',
                       }}
                       className="text-[24px] sm:text-[27px] text-[#1C1917] leading-[1.08] max-w-[78%]"
                     >
@@ -651,7 +651,7 @@ export function InspirationAndRepurposeSim({
                     <h4
                       style={{
                         fontFamily:
-                          'var(--font-instrument-serif), Georgia, "Times New Roman", serif',
+                          'var(--font-display), var(--font-inter), sans-serif',
                       }}
                       className="text-[28px] sm:text-[32px] font-normal leading-[1.08] text-[#19332A]"
                     >
@@ -1163,7 +1163,7 @@ export function PostsStudioSim() {
                   <span
                     style={{
                       fontFamily:
-                        'var(--font-instrument-serif), Georgia, "Times New Roman", serif',
+                        'var(--font-display), var(--font-inter), sans-serif',
                     }}
                     className="text-[19px] leading-tight text-[#1C1917]"
                   >

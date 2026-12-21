@@ -58,10 +58,10 @@ export function Step2Goals({
   return (
     <section id="step-2" className="max-w-2xl mx-auto">
       <div className="text-center mb-5">
-        <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-cobalt">
+        <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-cobalt">
           {roleLabel} Endgame
         </span>
-        <h2 className="serif-heading text-4xl sm:text-[42px] leading-tight font-normal text-ink mt-1 mb-1">
+        <h2 className="font-display font-semibold tracking-[-0.03em] text-4xl sm:text-[42px] leading-tight text-ink mt-1.5 mb-1">
           Be honest—what do you actually want from LinkedIn?
         </h2>
         <p className="text-sm text-ink-soft">
@@ -113,7 +113,7 @@ export function Step2Goals({
             <button
               type="button"
               onClick={handleAddCustomGoal}
-              className="px-4 py-2 bg-ink text-paper text-xs font-medium rounded-xl cursor-pointer"
+              className="px-4 py-2 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-xl cursor-pointer"
             >
               Add
             </button>
@@ -133,7 +133,7 @@ export function Step2Goals({
           type="button"
           disabled={isPending}
           onClick={handleContinue}
-          className="px-8 py-3 bg-ink hover:bg-cobalt disabled:opacity-60 text-paper text-sm font-medium rounded-xl transition-colors cursor-pointer"
+          className="px-8 py-3 bg-cobalt hover:bg-cobalt-hover disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer"
         >
           {isPending ? "Saving…" : "Next →"}
         </button>

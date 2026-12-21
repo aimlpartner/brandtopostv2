@@ -42,10 +42,10 @@ export function Step4BrandScope({
   return (
     <section id="step-4" className="max-w-xl mx-auto">
       <div className="text-center mb-5">
-        <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-cobalt">
+        <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-cobalt">
           Brand Scope
         </span>
-        <h2 className="serif-heading text-4xl sm:text-[42px] leading-tight font-normal text-ink mt-1 mb-1.5">
+        <h2 className="font-display font-semibold tracking-[-0.03em] text-4xl sm:text-[42px] leading-tight text-ink mt-1.5 mb-1.5">
           {config.step4Heading}
         </h2>
         <p className="text-sm text-ink-soft">{config.step4Sub}</p>
@@ -122,7 +122,7 @@ export function Step4BrandScope({
           type="button"
           disabled={isPending}
           onClick={handleContinue}
-          className="px-8 py-3 bg-ink hover:bg-cobalt disabled:opacity-60 text-paper text-sm font-medium rounded-xl transition-colors cursor-pointer"
+          className="px-8 py-3 bg-cobalt hover:bg-cobalt-hover disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer"
         >
           {isPending
             ? "Starting…"

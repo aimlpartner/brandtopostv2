@@ -51,10 +51,10 @@ export function Step3LinkedIn({
       </div>
 
       <div className="text-center mb-6">
-        <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-cobalt">
+        <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-cobalt">
           Automatic Voice Sync
         </span>
-        <h2 className="serif-heading text-4xl sm:text-[42px] leading-tight font-normal text-ink mt-1 mb-2">
+        <h2 className="font-display font-semibold tracking-[-0.03em] text-4xl sm:text-[42px] leading-tight text-ink mt-1.5 mb-2">
           Connect LinkedIn in one click.
         </h2>
         <p className="text-sm text-ink-soft max-w-md mx-auto">
@@ -75,7 +75,7 @@ export function Step3LinkedIn({
           isLiveMode ? (
             <a
               href="/api/linkedin/connect?returnTo=/onboarding"
-              className="w-full py-4 px-5 bg-linkedin hover:bg-cobalt text-white text-sm font-semibold rounded-xl transition-all flex items-center justify-center gap-3 shadow-sm cursor-pointer"
+              className="w-full py-4 px-5 bg-linkedin hover:bg-[#004182] text-white text-sm font-semibold rounded-xl transition-all flex items-center justify-center gap-3 shadow-sm cursor-pointer"
             >
               <span className="w-6 h-6 rounded bg-white text-linkedin font-bold text-xs flex items-center justify-center">
                 in
@@ -87,7 +87,7 @@ export function Step3LinkedIn({
               type="button"
               disabled={isConnecting}
               onClick={() => startConnect(onConnectOneClick)}
-              className="w-full py-4 px-5 bg-linkedin hover:bg-cobalt disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-all flex items-center justify-center gap-3 shadow-sm cursor-pointer"
+              className="w-full py-4 px-5 bg-linkedin hover:bg-[#004182] disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-all flex items-center justify-center gap-3 shadow-sm cursor-pointer"
             >
               <span className="w-6 h-6 rounded bg-white text-linkedin font-bold text-xs flex items-center justify-center">
                 in
@@ -155,7 +155,7 @@ export function Step3LinkedIn({
         <button
           type="button"
           onClick={onContinue}
-          className="px-8 py-3 bg-ink hover:bg-cobalt text-paper text-sm font-medium rounded-xl transition-colors cursor-pointer"
+          className="px-8 py-3 bg-cobalt hover:bg-cobalt-hover text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer"
         >
           Continue →
         </button>

@@ -19,7 +19,7 @@ async function PublicCallPreviewContent({
           <div className="text-[11px] font-mono uppercase tracking-wider text-muted">
             BrandToPost Call Preview
           </div>
-          <h1 className="serif-display text-2xl text-ink">
+          <h1 className="font-display font-semibold tracking-[-0.03em] text-2xl text-ink">
             {view.expired
               ? "This 15-minute preview link has expired"
               : "Preview link not found"}

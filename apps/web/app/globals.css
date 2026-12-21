@@ -9,7 +9,8 @@
   --color-muted: #64748B;
   --color-rule: #E2E8F0;
   --color-cobalt: #0562EF;
-  --color-linkedin: #0562EF;
+  --color-cobalt-hover: #0452C9;
+  --color-linkedin: #0A66C2;
 
   --font-sans: var(--font-inter), -apple-system, BlinkMacSystemFont, sans-serif;
   --font-serif: var(--font-display), var(--font-inter), sans-serif;
@@ -45,15 +46,15 @@ body {
   cursor: pointer;
 }
 .tap-card:hover {
-  border-color: #93B4F5;
+  border-color: #0562EF;
 }
 .tap-card.selected {
-  background-color: #0A0A0A;
+  background-color: #0562EF;
   color: #FFFFFF;
   border-color: #0562EF;
 }
 .tap-card.selected .sub {
-  color: #CBD5E1;
+  color: rgba(255, 255, 255, 0.84);
 }
 
 .tap-pill {
@@ -61,10 +62,10 @@ body {
   cursor: pointer;
 }
 .tap-pill:hover {
-  border-color: #93B4F5;
+  border-color: #0562EF;
 }
 .tap-pill.selected {
-  background-color: #0A0A0A;
+  background-color: #0562EF;
   color: #FFFFFF;
   border-color: #0562EF;
 }
@@ -109,9 +110,10 @@ body {
 .rec-active .eq-bar:nth-child(4) { animation-delay: 0.06s; }
 .rec-active .eq-bar:nth-child(5) { animation-delay: 0.14s; }
 
-/* Workspace Shell & Linear/Typefully Utility Controls */
+/* Workspace Shell & LinkedIn Feed Post Replica Font Scope */
+.li-post-card,
 .li-mobile-card {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: -apple-system, system-ui, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Fira Sans", Ubuntu, Oxygen, "Oxygen Sans", Cantarell, Arial, sans-serif;
 }
 
 ::-webkit-scrollbar {
@@ -149,9 +151,10 @@ body {
 }
 .nav-item.active {
   background-color: #FFFFFF;
-  color: #0A0A0A;
+  color: #0562EF;
+  font-weight: 600;
   box-shadow: 0 1px 3px rgba(5, 98, 239, 0.08);
-  border: 1px solid #D9E4F7;
+  border: 1px solid rgba(5, 98, 239, 0.22);
   padding: 6px 9px;
 }
 .nav-item svg {

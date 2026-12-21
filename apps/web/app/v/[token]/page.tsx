@@ -19,7 +19,7 @@ async function PublicExecVoiceContent({
           <div className="text-[11px] font-mono uppercase tracking-wider text-muted">
             BrandToPost Magic Link
           </div>
-          <h1 className="serif-display text-2xl text-ink">
+          <h1 className="font-display font-semibold tracking-[-0.03em] text-2xl text-ink">
             {view.expired
               ? "This recording link has expired"
               : "Recording link not found"}

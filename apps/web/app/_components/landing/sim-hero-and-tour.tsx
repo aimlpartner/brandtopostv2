@@ -624,7 +624,7 @@ export function HeroWorkspaceSim() {
                             <div
                               style={{
                                 fontFamily:
-                                  'var(--font-instrument-serif), Georgia, "Times New Roman", serif',
+                                  'var(--font-display), var(--font-inter), sans-serif',
                               }}
                               className="text-[20px] text-[#1C1917] leading-[1.1]"
                             >
@@ -734,7 +734,7 @@ export function HeroWorkspaceSim() {
                             <div
                               style={{
                                 fontFamily:
-                                  'var(--font-instrument-serif), Georgia, "Times New Roman", serif',
+                                  'var(--font-display), var(--font-inter), sans-serif',
                               }}
                               className="text-[22px] leading-[1.1] max-w-[88%]"
                             >
@@ -1312,7 +1312,7 @@ export function FullWorkspaceTourSim({
                         <div
                           style={{
                             fontFamily:
-                              'var(--font-instrument-serif), Georgia, "Times New Roman", serif',
+                              'var(--font-display), var(--font-inter), sans-serif',
                           }}
                           className="text-[19px] leading-tight text-[#1C1917]"
                         >

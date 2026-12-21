@@ -6,10 +6,11 @@ export interface RenderedEmailTemplate {
 
 const DEFAULT_PUBLIC_APP_URL = "https://brandtopost.com";
 const FONT_SANS =
-  "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
-const FONT_SERIF = "Georgia, 'Times New Roman', Times, serif";
+  "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+const FONT_DISPLAY =
+  "'Space Grotesk', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
 const FONT_MONO =
-  "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace";
+  "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace";
 
 export function escapeHtml(input: string): string {
   return input
@@ -61,7 +62,7 @@ function deriveInitials(name: string): string {
 function formatPostBodyHtml(rawBody: string): string {
   const normalized = rawBody.replace(/\r\n/g, "\n").trim();
   if (!normalized) {
-    return `<p style="margin:0;font-family:${FONT_SANS};font-size:14px;line-height:1.65;color:#5F7785;font-style:italic;">No draft text yet.</p>`;
+    return `<p style="margin:0;font-family:${FONT_SANS};font-size:14px;line-height:1.65;color:#64748B;font-style:italic;">No draft text yet.</p>`;
   }
 
   const clipped =
@@ -78,7 +79,7 @@ function formatPostBodyHtml(rawBody: string): string {
     .map((para, idx) => {
       const marginBottom = idx === paragraphs.length - 1 ? "0" : "12px";
       const htmlLines = escapeHtml(para).replace(/\n/g, "<br />");
-      return `<p style="margin:0 0 ${marginBottom} 0;font-family:${FONT_SANS};font-size:14px;line-height:1.65;color:#0F1B24;word-break:break-word;">${htmlLines}</p>`;
+      return `<p style="margin:0 0 ${marginBottom} 0;font-family:${FONT_SANS};font-size:14px;line-height:1.65;color:#0A0A0A;word-break:break-word;">${htmlLines}</p>`;
     })
     .join("");
 }
@@ -87,9 +88,9 @@ type BadgeTone = "teal" | "amber" | "slate";
 
 function renderBadge(label: string, tone: BadgeTone): string {
   const styles: Record<BadgeTone, { bg: string; border: string; text: string }> = {
-    teal: { bg: "#E6F6F4", border: "#BDE5DF", text: "#0F766E" },
+    teal: { bg: "#EEF4FF", border: "#BFDBFE", text: "#0562EF" },
     amber: { bg: "#FEF3C7", border: "#FDE68A", text: "#92400E" },
-    slate: { bg: "#EBF4F6", border: "#C2D7DC", text: "#374E5C" },
+    slate: { bg: "#F7F9FC", border: "#E2E8F0", text: "#334155" },
   };
   const s = styles[tone];
   return `<span style="display:inline-block;padding:4px 10px;border-radius:999px;background-color:${s.bg};border:1px solid ${s.border};font-family:${FONT_MONO};font-size:10px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;color:${s.text};line-height:1.2;white-space:nowrap;">${escapeHtml(label)}</span>`;
@@ -99,7 +100,7 @@ function renderPrimaryButton(label: string, href: string): string {
   const safeHref = escapeHtml(sanitizeUrl(href));
   return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
   <tr>
-    <td align="center" bgcolor="#0F1B24" style="background-color:#0F1B24;border-radius:10px;">
+    <td align="center" bgcolor="#0562EF" style="background-color:#0562EF;border-radius:10px;">
       <a href="${safeHref}" target="_blank" style="display:inline-block;padding:13px 24px;font-family:${FONT_SANS};font-size:14px;font-weight:600;line-height:1.2;color:#FFFFFF;text-decoration:none;border-radius:10px;letter-spacing:0.01em;">${escapeHtml(label)}</a>
     </td>
   </tr>
@@ -110,8 +111,8 @@ function renderSecondaryButton(label: string, href: string): string {
   const safeHref = escapeHtml(sanitizeUrl(href));
   return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
   <tr>
-    <td align="center" bgcolor="#F6FBFB" style="background-color:#F6FBFB;border:1px solid #C2D7DC;border-radius:10px;">
-      <a href="${safeHref}" target="_blank" style="display:inline-block;padding:12px 20px;font-family:${FONT_SANS};font-size:13px;font-weight:600;line-height:1.2;color:#0F1B24;text-decoration:none;border-radius:10px;">${escapeHtml(label)}</a>
+    <td align="center" bgcolor="#FFFFFF" style="background-color:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;">
+      <a href="${safeHref}" target="_blank" style="display:inline-block;padding:12px 20px;font-family:${FONT_SANS};font-size:13px;font-weight:600;line-height:1.2;color:#0A0A0A;text-decoration:none;border-radius:10px;">${escapeHtml(label)}</a>
     </td>
   </tr>
 </table>`;
@@ -125,20 +126,20 @@ function renderLinkedInDraftCard(input: {
   metaPill?: string;
 }): string {
   const initials = deriveInitials(input.authorName);
-  const avatarBg = input.avatarBg ?? "#0F1B24";
+  const avatarBg = input.avatarBg ?? "#0562EF";
   const bodyHtml = formatPostBodyHtml(input.bodyText);
 
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background-color:#F6FBFB;border:1px solid #D2E4E8;border-radius:12px;border-collapse:separate;">
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background-color:#FFFFFF;border:1px solid #E0DFDC;border-radius:10px;border-collapse:separate;">
   <tr>
-    <td style="padding:18px 20px 14px 20px;border-bottom:1px solid #E2EFF2;">
+    <td style="padding:18px 20px 14px 20px;border-bottom:1px solid #EBEBEB;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
         <tr>
           <td width="36" valign="middle" style="width:36px;padding-right:12px;">
-            <div style="width:34px;height:34px;border-radius:999px;background-color:${escapeHtml(avatarBg)};color:#FFFFFF;font-family:${FONT_SANS};font-size:12px;font-weight:700;line-height:34px;text-align:center;letter-spacing:0.04em;">${escapeHtml(initials)}</div>
+            <div style="width:36px;height:36px;border-radius:999px;background-color:${escapeHtml(avatarBg)};color:#FFFFFF;font-family:${FONT_SANS};font-size:12px;font-weight:700;line-height:36px;text-align:center;letter-spacing:0.04em;">${escapeHtml(initials)}</div>
           </td>
           <td valign="middle">
-            <div style="font-family:${FONT_SANS};font-size:13px;font-weight:600;color:#0F1B24;line-height:1.3;">${escapeHtml(input.authorName)}</div>
-            <div style="font-family:${FONT_SANS};font-size:12px;color:#5F7785;line-height:1.35;margin-top:1px;">${escapeHtml(input.authorSubtitle)}</div>
+            <div style="font-family:${FONT_SANS};font-size:13.5px;font-weight:600;color:#191919;line-height:1.3;">${escapeHtml(input.authorName)}</div>
+            <div style="font-family:${FONT_SANS};font-size:12px;color:#666666;line-height:1.35;margin-top:1px;">${escapeHtml(input.authorSubtitle)}</div>
           </td>
           ${
             input.metaPill
@@ -177,12 +178,12 @@ function renderEmailShell(input: {
   const fallbackBlock = input.fallbackUrl
     ? `<tr>
         <td style="padding:22px 32px 0 32px;">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid #E4EFF2;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid #E2E8F0;">
             <tr>
-              <td style="padding-top:18px;font-family:${FONT_SANS};font-size:12px;line-height:1.55;color:#5F7785;">
+              <td style="padding-top:18px;font-family:${FONT_SANS};font-size:12px;line-height:1.55;color:#64748B;">
                 ${escapeHtml(input.fallbackLabel ?? "Button not working? Copy and paste this link into your browser:")}
-                <div style="margin-top:6px;padding:10px 12px;background-color:#F6FBFB;border:1px solid #D9E8EC;border-radius:8px;font-family:${FONT_MONO};font-size:11px;line-height:1.5;color:#374E5C;word-break:break-all;">
-                  <a href="${escapeHtml(sanitizeUrl(input.fallbackUrl))}" target="_blank" style="color:#0D9488;text-decoration:none;word-break:break-all;">${escapeHtml(sanitizeUrl(input.fallbackUrl))}</a>
+                <div style="margin-top:6px;padding:10px 12px;background-color:#F7F9FC;border:1px solid #E2E8F0;border-radius:8px;font-family:${FONT_MONO};font-size:11px;line-height:1.5;color:#334155;word-break:break-all;">
+                  <a href="${escapeHtml(sanitizeUrl(input.fallbackUrl))}" target="_blank" style="color:#0562EF;text-decoration:none;word-break:break-all;">${escapeHtml(sanitizeUrl(input.fallbackUrl))}</a>
                 </div>
               </td>
             </tr>
@@ -205,7 +206,7 @@ function renderEmailShell(input: {
     body, table, td, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
     table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
     img { -ms-interpolation-mode: bicubic; border: 0; height: auto; line-height: 100%; outline: none; text-decoration: none; }
-    body { margin: 0 !important; padding: 0 !important; width: 100% !important; background-color: #EBF4F6; }
+    body { margin: 0 !important; padding: 0 !important; width: 100% !important; background-color: #F7F9FC; }
     @media only screen and (max-width: 600px) {
       .btp-outer { padding: 20px 12px 28px 12px !important; }
       .btp-pad { padding-left: 22px !important; padding-right: 22px !important; }
@@ -214,32 +215,32 @@ function renderEmailShell(input: {
     }
   </style>
 </head>
-<body style="margin:0;padding:0;background-color:#EBF4F6;color:#0F1B24;-webkit-font-smoothing:antialiased;">
-  <div style="display:none;max-height:0;overflow:hidden;opacity:0;font-size:1px;line-height:1px;color:#EBF4F6;">
+<body style="margin:0;padding:0;background-color:#F7F9FC;color:#0A0A0A;-webkit-font-smoothing:antialiased;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;font-size:1px;line-height:1px;color:#F7F9FC;">
     ${escapeHtml(input.preheader)}${preheaderPadding}
   </div>
 
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#EBF4F6" style="width:100%;background-color:#EBF4F6;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F7F9FC" style="width:100%;background-color:#F7F9FC;">
     <tr>
       <td align="center" class="btp-outer" style="padding:36px 16px 44px 16px;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;width:100%;margin:0 auto;">
           <tr>
             <td>
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#FFFFFF" style="width:100%;background-color:#FFFFFF;border:1px solid #C2D7DC;border-radius:16px;border-collapse:separate;box-shadow:0 14px 36px -20px rgba(15,27,36,0.18);">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#FFFFFF" style="width:100%;background-color:#FFFFFF;border:1px solid #E2E8F0;border-radius:16px;border-collapse:separate;box-shadow:0 14px 36px -20px rgba(5,98,239,0.14);">
                 <!-- Brand Header -->
                 <tr>
-                  <td class="btp-header" bgcolor="#F6FBFB" style="padding:18px 32px;background-color:#F6FBFB;border-bottom:1px solid #E2EFF2;border-radius:16px 16px 0 0;">
+                  <td class="btp-header" bgcolor="#FFFFFF" style="padding:18px 32px;background-color:#FFFFFF;border-bottom:1px solid #E2E8F0;border-radius:16px 16px 0 0;">
                     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                       <tr>
                         <td valign="middle" align="left">
-                          <a href="${siteUrl}" target="_blank" style="text-decoration:none;color:#0F1B24;">
+                          <a href="${siteUrl}" target="_blank" style="text-decoration:none;color:#0A0A0A;">
                             <table role="presentation" cellpadding="0" cellspacing="0" border="0">
                               <tr>
                                 <td valign="middle" style="padding-right:10px;">
                                   <img src="${logoUrl}" width="24" height="24" alt="BrandToPost" style="display:block;width:24px;height:24px;border-radius:6px;" />
                                 </td>
-                                <td valign="middle" style="font-family:${FONT_SANS};font-size:12px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;color:#0F1B24;line-height:1;">
-                                  BRANDTOPOST
+                                <td valign="middle" style="font-family:${FONT_DISPLAY};font-size:14px;font-weight:700;letter-spacing:-0.02em;color:#0A0A0A;line-height:1;">
+                                  BrandToPost
                                 </td>
                               </tr>
                             </table>
@@ -256,13 +257,13 @@ function renderEmailShell(input: {
                 <!-- Eyebrow + Heading + Intro -->
                 <tr>
                   <td class="btp-pad" style="padding:32px 32px 0 32px;">
-                    <div style="font-family:${FONT_MONO};font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#0D9488;margin:0 0 10px 0;">
+                    <div style="font-family:${FONT_MONO};font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#0562EF;margin:0 0 10px 0;">
                       ${escapeHtml(input.eyebrow)}
                     </div>
-                    <h1 class="btp-h1" style="margin:0 0 12px 0;font-family:${FONT_SERIF};font-size:29px;font-weight:400;line-height:1.18;letter-spacing:-0.015em;color:#0F1B24;">
+                    <h1 class="btp-h1" style="margin:0 0 12px 0;font-family:${FONT_DISPLAY};font-size:28px;font-weight:600;line-height:1.15;letter-spacing:-0.03em;color:#0A0A0A;">
                       ${input.headingHtml}
                     </h1>
-                    <p style="margin:0;font-family:${FONT_SANS};font-size:15px;line-height:1.62;color:#374E5C;">
+                    <p style="margin:0;font-family:${FONT_SANS};font-size:15px;line-height:1.62;color:#334155;">
                       ${escapeHtml(input.introText)}
                     </p>
                   </td>
@@ -285,11 +286,11 @@ function renderEmailShell(input: {
           <!-- Minimal Footer -->
           <tr>
             <td align="center" style="padding:22px 16px 0 16px;">
-              <p style="margin:0 0 6px 0;font-family:${FONT_SANS};font-size:12px;line-height:1.5;color:#5F7785;">
+              <p style="margin:0 0 6px 0;font-family:${FONT_SANS};font-size:12px;line-height:1.5;color:#64748B;">
                 ${escapeHtml(input.footerReason)}
               </p>
-              <p style="margin:0;font-family:${FONT_MONO};font-size:11px;line-height:1.5;color:#5F7785;">
-                <a href="${siteUrl}" target="_blank" style="color:#374E5C;text-decoration:none;font-weight:600;">BrandToPost</a>
+              <p style="margin:0;font-family:${FONT_MONO};font-size:11px;line-height:1.5;color:#64748B;">
+                <a href="${siteUrl}" target="_blank" style="color:#334155;text-decoration:none;font-weight:600;">BrandToPost</a>
                 &nbsp;&middot;&nbsp; LinkedIn Personal Brand OS
               </p>
             </td>
@@ -321,10 +322,10 @@ export function renderMagicLinkEmail(input: {
   </tr>
   <tr>
     <td class="btp-pad" style="padding:18px 32px 0 32px;">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#F6FBFB;border:1px solid #D9E8EC;border-radius:10px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#EEF4FF;border:1px solid #D9E4F7;border-radius:10px;">
         <tr>
-          <td style="padding:13px 16px;font-family:${FONT_SANS};font-size:13px;line-height:1.55;color:#374E5C;">
-            <strong style="color:#0F1B24;">Single-use security link:</strong> expires in ${expiresMins} minutes. If you didn&rsquo;t request this sign-in, you can safely ignore this email.
+          <td style="padding:13px 16px;font-family:${FONT_SANS};font-size:13px;line-height:1.55;color:#334155;">
+            <strong style="color:#0A0A0A;">Single-use security link:</strong> expires in ${expiresMins} minutes. If you didn&rsquo;t request this sign-in, you can safely ignore this email.
           </td>
         </tr>
       </table>
@@ -336,7 +337,7 @@ export function renderMagicLinkEmail(input: {
     badgeLabel: "Workspace Access",
     badgeTone: "teal",
     eyebrow: "Welcome Back",
-    headingHtml: `Sign in to <em style="font-style:italic;color:#0D9488;">your studio.</em>`,
+    headingHtml: `Sign in to <span style="color:#0562EF;">your studio.</span>`,
     introText: `${greetingPrefix} below to pick up right where your last voice note left off.`,
     bodySectionsHtml,
     fallbackUrl: input.magicLinkUrl,
@@ -382,7 +383,7 @@ export function renderCallPreviewEmail(input: {
       ? `Auto-publishes at ${input.publishTimeLabel} unless cancelled`
       : `Scheduled for LinkedIn · ${input.publishTimeLabel}`,
     bodyText: input.postBody,
-    avatarBg: "#0F1B24",
+    avatarBg: "#0562EF",
     metaPill,
   });
 
@@ -412,11 +413,11 @@ export function renderCallPreviewEmail(input: {
   </tr>
   <tr>
     <td class="btp-pad" style="padding:8px 32px 0 32px;">
-      <p style="margin:0;font-family:${FONT_SANS};font-size:13px;line-height:1.55;color:#5F7785;">
+      <p style="margin:0;font-family:${FONT_SANS};font-size:13px;line-height:1.55;color:#64748B;">
         ${
           is15mPreview
-            ? `No action needed if this looks good — BrandToPost will publish it to LinkedIn at <strong style="color:#0F1B24;">${escapeHtml(input.publishTimeLabel)}</strong>.`
-            : `Need to tweak a line before it goes live? Tap either button above anytime before <strong style="color:#0F1B24;">${escapeHtml(input.publishTimeLabel)}</strong>.`
+            ? `No action needed if this looks good — BrandToPost will publish it to LinkedIn at <strong style="color:#0A0A0A;">${escapeHtml(input.publishTimeLabel)}</strong>.`
+            : `Need to tweak a line before it goes live? Tap either button above anytime before <strong style="color:#0A0A0A;">${escapeHtml(input.publishTimeLabel)}</strong>.`
         }
       </p>
     </td>
@@ -430,8 +431,8 @@ export function renderCallPreviewEmail(input: {
     badgeTone: is15mPreview ? "amber" : "teal",
     eyebrow: is15mPreview ? "Auto-Publish Safety Window" : "Draft Ready",
     headingHtml: is15mPreview
-      ? `Your post publishes at <em style="font-style:italic;color:#0D9488;">${escapeHtml(input.publishTimeLabel)}.</em>`
-      : `Your LinkedIn post is <em style="font-style:italic;color:#0D9488;">lined up.</em>`,
+      ? `Your post publishes at <span style="color:#0562EF;">${escapeHtml(input.publishTimeLabel)}.</span>`
+      : `Your LinkedIn post is <span style="color:#0562EF;">lined up.</span>`,
     introText: is15mPreview
       ? `Here is the LinkedIn post drafted from your call. You have a 15-minute window to edit or cancel before it publishes automatically.`
       : `Here is the LinkedIn post drafted from your call and queued for ${input.publishTimeLabel}.`,
@@ -475,7 +476,7 @@ export function renderTeammateDraftEmail(input: {
       ? `Tailored for ${input.roleTitle}`
       : "Tailored LinkedIn Draft",
     bodyText: input.postBody,
-    avatarBg: "#0D9488",
+    avatarBg: "#0562EF",
     metaPill: "1-Click Copy",
   });
 
@@ -491,7 +492,7 @@ export function renderTeammateDraftEmail(input: {
   </tr>
   <tr>
     <td class="btp-pad" style="padding:14px 32px 0 32px;">
-      <p style="margin:0;font-family:${FONT_SANS};font-size:13px;line-height:1.55;color:#5F7785;">
+      <p style="margin:0;font-family:${FONT_SANS};font-size:13px;line-height:1.55;color:#64748B;">
         No BrandToPost account required — your personal link opens directly to this draft so you can tweak a line or copy it straight into LinkedIn.
       </p>
     </td>
@@ -502,7 +503,7 @@ export function renderTeammateDraftEmail(input: {
     badgeLabel: "Team Draft",
     badgeTone: "teal",
     eyebrow: "No Login Required",
-    headingHtml: `A LinkedIn post is ready for <em style="font-style:italic;color:#0D9488;">${escapeHtml(firstName)}.</em>`,
+    headingHtml: `A LinkedIn post is ready for <span style="color:#0562EF;">${escapeHtml(firstName)}.</span>`,
     introText: `${input.senderName} tailored this LinkedIn draft specifically for your perspective${input.roleTitle ? ` as ${input.roleTitle}` : ""}.`,
     bodySectionsHtml,
     fallbackUrl: input.shareUrl,
@@ -539,9 +540,9 @@ export function renderExecVoiceInviteEmail(input: {
     .map(
       (q, i) => `<tr>
         <td width="28" valign="top" style="padding:0 0 ${i === input.prompts.length - 1 ? "0" : "10px"} 0;">
-          <div style="width:20px;height:20px;border-radius:999px;background-color:#E6F6F4;border:1px solid #BDE5DF;color:#0F766E;font-family:${FONT_MONO};font-size:10px;font-weight:700;line-height:20px;text-align:center;">${i + 1}</div>
+          <div style="width:20px;height:20px;border-radius:999px;background-color:#EEF4FF;border:1px solid #BFDBFE;color:#0562EF;font-family:${FONT_MONO};font-size:10px;font-weight:700;line-height:20px;text-align:center;">${i + 1}</div>
         </td>
-        <td valign="top" style="padding:1px 0 ${i === input.prompts.length - 1 ? "0" : "10px"} 8px;font-family:${FONT_SANS};font-size:14px;line-height:1.55;color:#0F1B24;">
+        <td valign="top" style="padding:1px 0 ${i === input.prompts.length - 1 ? "0" : "10px"} 8px;font-family:${FONT_SANS};font-size:14px;line-height:1.55;color:#0A0A0A;">
           ${escapeHtml(q.replace(/^\d+\.\s*/, ""))}
         </td>
       </tr>`
@@ -550,10 +551,10 @@ export function renderExecVoiceInviteEmail(input: {
 
   const bodySectionsHtml = `<tr>
     <td class="btp-pad" style="padding:24px 32px 0 32px;">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#F6FBFB;border:1px solid #D2E4E8;border-radius:12px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#F7F9FC;border:1px solid #E2E8F0;border-radius:12px;">
         <tr>
           <td style="padding:18px 20px;">
-            <div style="font-family:${FONT_MONO};font-size:10px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;color:#5F7785;margin-bottom:12px;">
+            <div style="font-family:${FONT_MONO};font-size:10px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;color:#64748B;margin-bottom:12px;">
               Questions to riff on
             </div>
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
@@ -575,7 +576,7 @@ export function renderExecVoiceInviteEmail(input: {
     badgeLabel: "Voice Capture",
     badgeTone: "teal",
     eyebrow: "2-Minute Voice Note",
-    headingHtml: `Share your take, <em style="font-style:italic;color:#0D9488;">${escapeHtml(firstName)}.</em>`,
+    headingHtml: `Share your take, <span style="color:#0562EF;">${escapeHtml(firstName)}.</span>`,
     introText: `${input.senderName} sent you a private recording link. Talk naturally for two minutes in your browser — no app or login required.`,
     bodySectionsHtml,
     fallbackUrl: input.recordUrl,

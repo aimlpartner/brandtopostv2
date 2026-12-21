@@ -403,8 +403,8 @@ export function OnboardingFlow({
       style={{ ["--brand-primary" as string]: state.primaryHex }}
     >
       {/* Clean Unnumbered Top Bar */}
-      <header className="w-full border-b border-rule/80 bg-paper/95 sticky top-0 z-30">
-        <div className="max-w-5xl mx-auto px-6 h-12 flex items-center justify-between gap-4">
+      <header className="w-full border-b border-[#0562EF]/15 bg-paper/95 sticky top-0 z-30">
+        <div className="max-w-6xl mx-auto px-6 h-12 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <img
               src="/b2plogo.png"
@@ -416,15 +416,15 @@ export function OnboardingFlow({
             <span className="font-display text-sm font-semibold text-ink">
               BrandToPost
             </span>
-            <span className="hidden sm:inline-block text-[10px] font-medium px-2.5 py-0.5 rounded-full bg-surface text-ink-soft border border-rule">
+            <span className="hidden sm:inline-block text-[10px] font-medium px-2.5 py-0.5 rounded-full bg-surface text-cobalt border border-[#0562EF]/20">
               {state.hasCompanyBrand ? cfg.badge : `${cfg.badge} · Personal`}
             </span>
           </div>
 
           <div className="flex items-center gap-3 flex-1 max-w-xs mx-4">
-            <div className="w-full h-1 bg-rule/80 rounded-full overflow-hidden">
+            <div className="w-full h-1.5 bg-surface rounded-full overflow-hidden">
               <div
-                className="h-full bg-ink rounded-full transition-all duration-300"
+                className="h-full bg-cobalt rounded-full transition-all duration-300"
                 style={{ width: `${progressWidthPct}%` }}
               />
             </div>
@@ -479,7 +479,11 @@ export function OnboardingFlow({
 
       {/* Main Stage */}
       <main className="flex-1 flex items-center justify-center px-6 py-4">
-        <div className="w-full max-w-5xl">
+        <div
+          className={`w-full ${
+            state.onboardingStep === 8 ? "max-w-[1240px]" : "max-w-5xl"
+          }`}
+        >
           {state.onboardingStep === 1 ? (
             <Step1Icp
               initialIcp={state.icpRole}
@@ -642,6 +646,18 @@ export function OnboardingFlow({
             <Step8StarterPosts
               cards={state.starterPosts}
               activeVoiceLabel={activeVoiceLabel}
+              authorName={
+                state.linkedinAccount?.displayName ||
+                state.fullName ||
+                "Your Name"
+              }
+              authorHeadline={
+                state.linkedinAccount?.headline ||
+                (state.hasCompanyBrand && state.brandName
+                  ? `${displayRole} at ${state.brandName}`
+                  : displayRole)
+              }
+              authorAvatarUrl={state.linkedinAccount?.avatarUrl || ""}
               visualTheme={state.visualTheme}
               primaryHex={state.primaryHex}
               secondaryHex={state.secondaryHex}

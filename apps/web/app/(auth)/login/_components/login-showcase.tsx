@@ -40,7 +40,7 @@ const SLIDES: readonly ShowcaseSlide[] = [
 const LINKEDIN_FONT =
   '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
 const EDITORIAL_SERIF =
-  'var(--font-instrument-serif), Georgia, "Times New Roman", serif';
+  'var(--font-display), var(--font-inter), sans-serif';
 const BOOK_SERIF = 'Georgia, "Times New Roman", serif';
 
 const WAVE_BARS = [6, 11, 8, 15, 10, 14, 7, 12, 9, 13, 6, 10];

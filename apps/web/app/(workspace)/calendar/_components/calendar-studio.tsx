@@ -552,7 +552,7 @@ export function CalendarStudio({
             <span
               className={
                 isToday
-                  ? "w-6 h-6 rounded-full bg-ink text-paper text-xs font-semibold flex items-center justify-center"
+                  ? "w-6 h-6 rounded-full bg-cobalt text-white text-xs font-semibold flex items-center justify-center"
                   : isCurrentMonth
                     ? "text-xs font-medium text-ink pl-0.5"
                     : "text-xs font-normal text-muted/60 pl-0.5"
@@ -610,7 +610,7 @@ export function CalendarStudio({
               onClick={() =>
                 openPlanModal({ prefillDate: formatIsoDate(year, month, 1) })
               }
-              className="px-5 py-2 rounded-full bg-ink hover:bg-cobalt text-paper text-xs font-semibold transition-colors"
+              className="px-5 py-2 rounded-full bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors"
             >
               Plan a post
             </button>
@@ -659,7 +659,7 @@ export function CalendarStudio({
                   <span
                     className={
                       isToday
-                        ? "w-6 h-6 rounded-full bg-ink text-paper text-xs font-semibold flex items-center justify-center"
+                        ? "w-6 h-6 rounded-full bg-cobalt text-white text-xs font-semibold flex items-center justify-center"
                         : "text-xs font-semibold text-ink"
                     }
                   >
@@ -776,7 +776,7 @@ export function CalendarStudio({
               {dt.getDate()}, {dt.getFullYear()}
             </span>
             {isToday && (
-              <span className="px-2 py-0.5 rounded-full bg-ink text-paper text-[10px] font-medium">
+              <span className="px-2 py-0.5 rounded-full bg-cobalt text-white text-[10px] font-semibold">
                 Today
               </span>
             )}
@@ -882,7 +882,7 @@ export function CalendarStudio({
             <button
               type="button"
               onClick={() => openPlanModal()}
-              className="px-5 py-2 rounded-full bg-ink text-paper text-xs font-semibold"
+              className="px-5 py-2 rounded-full bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold"
             >
               Plan a post
             </button>
@@ -906,7 +906,7 @@ export function CalendarStudio({
                   {dt.getDate()}
                 </span>
                 {isToday && (
-                  <span className="px-2 py-0.5 rounded-full bg-ink text-paper text-[10px] font-medium">
+                  <span className="px-2 py-0.5 rounded-full bg-cobalt text-white text-[10px] font-semibold">
                     Today
                   </span>
                 )}
@@ -1205,7 +1205,7 @@ export function CalendarStudio({
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <h1 className="text-[16px] font-semibold text-ink tracking-tight">
+            <h1 className="font-display text-[16px] font-semibold text-ink tracking-tight">
               Calendar
             </h1>
             <span className="hidden md:inline text-xs text-muted">
@@ -1316,7 +1316,7 @@ export function CalendarStudio({
             <button
               type="button"
               onClick={() => openPlanModal()}
-              className="ml-1 px-4 py-1.5 rounded-full bg-ink hover:bg-cobalt text-paper text-xs font-semibold flex items-center gap-1.5 transition-colors"
+              className="ml-1 px-4 py-1.5 rounded-full bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
             >
               <svg
                 className="w-3.5 h-3.5"
@@ -1409,7 +1409,7 @@ export function CalendarStudio({
                 </svg>
                 <span>Filters</span>
                 {activeFilterCount > 0 && (
-                  <span className="px-1.5 py-0.2 rounded-full bg-ink text-paper text-[10px] font-mono">
+                  <span className="px-1.5 py-0.2 rounded-full bg-cobalt text-white text-[10px] font-mono">
                     {activeFilterCount}
                   </span>
                 )}
@@ -1436,7 +1436,7 @@ export function CalendarStudio({
                           onClick={() => setStatusFilter(st.id)}
                           className={`px-2.5 py-1 rounded-full text-[11px] font-medium ${
                             statusFilter === st.id
-                              ? "bg-ink text-paper"
+                              ? "bg-cobalt text-white"
                               : "bg-surface text-ink-soft hover:text-ink"
                           }`}
                         >
@@ -1465,7 +1465,7 @@ export function CalendarStudio({
                           onClick={() => setVisualFilter(vis)}
                           className={`px-2.5 py-1 rounded-full text-[11px] font-medium ${
                             visualFilter === vis
-                              ? "bg-ink text-paper"
+                              ? "bg-cobalt text-white"
                               : "bg-surface text-ink-soft hover:text-ink"
                           }`}
                         >
@@ -1677,7 +1677,7 @@ export function CalendarStudio({
                           }}
                           className={`px-2 py-0.5 rounded-full text-[10px] truncate max-w-[180px] transition-colors ${
                             isPicked
-                              ? "bg-ink text-paper"
+                              ? "bg-cobalt text-white"
                               : "bg-surface hover:bg-rule text-ink-soft hover:text-ink"
                           }`}
                         >
@@ -1719,7 +1719,7 @@ export function CalendarStudio({
                           onClick={() => setPlanTime(tOpt.value)}
                           className={`px-2 py-1 rounded-md border text-[11px] font-mono transition-colors ${
                             active
-                              ? "border-ink bg-ink text-paper"
+                              ? "border-cobalt bg-cobalt text-white"
                               : "border-rule bg-paper text-ink-soft hover:border-ink"
                           }`}
                         >
@@ -1784,7 +1784,7 @@ export function CalendarStudio({
                       onClick={() => setPlanVisual(vis)}
                       className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
                         planVisual === vis
-                          ? "bg-ink text-paper"
+                          ? "bg-cobalt text-white"
                           : "bg-surface text-ink-soft hover:text-ink"
                       }`}
                     >
@@ -1866,7 +1866,7 @@ export function CalendarStudio({
                   <button
                     type="submit"
                     disabled={isPending}
-                    className="px-4 py-1.5 rounded-lg bg-ink hover:bg-cobalt text-paper text-xs font-semibold transition-colors disabled:opacity-60"
+                    className="px-4 py-1.5 rounded-lg bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors disabled:opacity-60"
                   >
                     {isPending ? "Saving…" : "Save to Calendar"}
                   </button>

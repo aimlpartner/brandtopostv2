@@ -25,6 +25,7 @@
     "@brandtopost/ui": "workspace:*",
     "inngest": "^4.27.0",
     "next": "16.4.6",
+    "pdfjs-dist": "^6.5.438",
     "posthog-js": "^1.467.2",
     "react": "19.3.0",
     "react-dom": "19.3.0",

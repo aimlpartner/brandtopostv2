@@ -3,6 +3,7 @@
 import type { VoiceAndTeamWorkspaceState } from "@brandtopost/db";
 import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
+import { LinkedInPostCard } from "../../../_components/linkedin";
 import {
   generateTeamDraftsAction,
   rewriteTeamDraftAction,
@@ -214,7 +215,7 @@ export function TeamStudio({
       {/* Header */}
       <header className="h-14 px-7 border-b border-rule bg-paper flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <h1 className="text-[15px] font-semibold text-ink shrink-0">
+          <h1 className="font-display text-[15px] font-semibold text-ink shrink-0">
             Team Posts
           </h1>
           <span className="hidden sm:inline text-xs text-muted truncate">
@@ -265,7 +266,7 @@ export function TeamStudio({
                 <button
                   type="submit"
                   disabled={isPending}
-                  className="w-full py-1.5 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg cursor-pointer"
+                  className="w-full py-1.5 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg cursor-pointer"
                 >
                   Add to team
                 </button>
@@ -330,8 +331,8 @@ export function TeamStudio({
                       onClick={() => handleToggleMember(m.id)}
                       className={`px-2.5 py-1 rounded-full text-xs flex items-center gap-1.5 border transition-colors cursor-pointer ${
                         m.selected
-                          ? "bg-ink text-paper border-ink font-medium"
-                          : "bg-white text-ink-soft border-rule hover:border-ink"
+                          ? "bg-cobalt text-white border-cobalt font-medium"
+                          : "bg-white text-ink-soft border-rule hover:border-cobalt"
                       }`}
                     >
                       {m.avatarUrl ? (
@@ -361,7 +362,7 @@ export function TeamStudio({
                 type="button"
                 disabled={isPending}
                 onClick={handleGenerateTeamPosts}
-                className="px-5 py-2 bg-ink hover:bg-cobalt text-paper text-xs font-semibold rounded-lg transition-colors shrink-0 cursor-pointer disabled:opacity-60"
+                className="px-5 py-2 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors shrink-0 cursor-pointer disabled:opacity-60"
               >
                 {isPending
                   ? "Writing drafts…"
@@ -438,77 +439,66 @@ export function TeamStudio({
                   return (
                     <div
                       key={member.id}
-                      className="pt-4 border-t border-rule flex flex-col justify-between gap-4"
+                      className="flex flex-col justify-between gap-2.5"
                     >
-                      <div className="space-y-3.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            {member.avatarUrl ? (
-                              <img
-                                src={member.avatarUrl}
-                                alt={member.fullName}
-                                className="w-9 h-9 rounded-full object-cover shrink-0 border border-rule"
-                              />
-                            ) : (
-                              <span
-                                className="w-9 h-9 rounded-full text-white text-xs font-semibold flex items-center justify-center shrink-0"
-                                style={{ backgroundColor: member.avatarBg }}
-                              >
-                                {member.initials}
-                              </span>
-                            )}
-                            <div className="min-w-0">
-                              <div className="text-[13.5px] font-semibold text-ink truncate">
-                                {member.fullName}
-                              </div>
-                              <div className="text-[11px] text-muted truncate">
-                                {member.roleTitle} · {member.angleLabel}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="font-mono text-[10px] text-muted bg-surface px-1.5 py-0.5 rounded">
-                              +{staggerMins}m
-                            </span>
-                            <span
-                              className={`text-[11px] font-medium ${
-                                draft?.status === "sent" ||
-                                draft?.status === "copied" ||
-                                draft?.status === "scheduled"
-                                  ? "text-emerald-700"
-                                  : "text-muted"
-                              }`}
-                            >
-                              {statusLabel}
-                            </span>
-                          </div>
+                      <div className="px-1 flex items-center justify-between gap-2 text-[11.5px]">
+                        <span className="text-muted truncate">
+                          {member.angleLabel}
+                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="font-mono text-[10px] text-cobalt bg-surface px-1.5 py-0.5 rounded">
+                            +{staggerMins}m
+                          </span>
+                          <span
+                            className={`text-[11px] font-medium ${
+                              draft?.status === "sent" ||
+                              draft?.status === "copied" ||
+                              draft?.status === "scheduled"
+                                ? "text-emerald-700"
+                                : "text-muted"
+                            }`}
+                          >
+                            {statusLabel}
+                          </span>
                         </div>
-
-                        {draft ? (
-                          <textarea
-                            rows={7}
-                            value={bodyVal}
-                            onChange={(e) =>
-                              setDraftEdits((prev) => ({
-                                ...prev,
-                                [draft.id]: e.target.value,
-                              }))
-                            }
-                            onBlur={() =>
-                              handleBlurSaveDraft(draft.id, draft.bodyText)
-                            }
-                            className="w-full text-[13.5px] text-ink leading-[1.55] focus:outline-none bg-white/80 border border-rule/80 focus:border-ink rounded-xl p-4 min-h-[175px] resize-y"
-                          />
-                        ) : (
-                          <div className="bg-white/60 border border-rule/80 rounded-xl p-4 min-h-[175px] flex items-center justify-center text-xs text-muted">
-                            Click &quot;Write unique posts →&quot; above to
-                            generate {member.firstName}&apos;s draft.
-                          </div>
-                        )}
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 pt-1 text-xs">
+                      {draft ? (
+                        <LinkedInPostCard
+                          author={{
+                            name: member.fullName,
+                            headline: member.roleTitle,
+                            avatarUrl: member.avatarUrl || null,
+                            initials: member.initials,
+                            avatarBg: member.avatarBg,
+                            connectionDegree: "1st",
+                            timestampLabel: `+${staggerMins}m stagger`,
+                          }}
+                          bodyText={bodyVal}
+                          editable={{
+                            value: bodyVal,
+                            onChange: (val) =>
+                              setDraftEdits((prev) => ({
+                                ...prev,
+                                [draft.id]: val,
+                              })),
+                            onBlur: () =>
+                              handleBlurSaveDraft(draft.id, draft.bodyText),
+                            rows: 7,
+                          }}
+                          engagement={{
+                            mode: "preview",
+                            rightLabel: statusLabel,
+                          }}
+                        />
+                      ) : (
+                        <div className="bg-white border border-rule rounded-xl p-6 min-h-[220px] flex items-center justify-center text-xs text-muted text-center">
+                          Click &quot;Write unique posts →&quot; above to
+                          generate {member.firstName}&apos;s LinkedIn post.
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between gap-2 px-1 pt-0.5 text-xs">
                         <div className="flex items-center gap-3 text-ink-soft">
                           <button
                             type="button"
@@ -518,7 +508,7 @@ export function TeamStudio({
                                 `Copied ${member.firstName}'s post!`
                               )
                             }
-                            className="hover:text-ink font-medium cursor-pointer"
+                            className="hover:text-cobalt font-medium cursor-pointer"
                           >
                             Copy
                           </button>
@@ -528,7 +518,7 @@ export function TeamStudio({
                             onClick={() =>
                               handleRewriteSingle(member.id, member.firstName)
                             }
-                            className="hover:text-ink font-medium cursor-pointer"
+                            className="hover:text-cobalt font-medium cursor-pointer"
                           >
                             Rewrite
                           </button>
@@ -536,7 +526,7 @@ export function TeamStudio({
                             <Link
                               href={`/r/${draft.shareToken}`}
                               target="_blank"
-                              className="hover:text-ink font-medium"
+                              className="hover:text-cobalt font-medium"
                             >
                               Preview ↗
                             </Link>
@@ -549,10 +539,10 @@ export function TeamStudio({
                           onClick={() =>
                             handleSendToTeammate(member.id, member.firstName)
                           }
-                          className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer disabled:opacity-60 ${
+                          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
                             draft?.status === "sent"
                               ? "border border-emerald-200 bg-emerald-50 text-emerald-800"
-                              : "bg-ink hover:bg-cobalt text-paper"
+                              : "bg-cobalt hover:bg-cobalt-hover text-white"
                           }`}
                         >
                           {draft?.status === "sent"

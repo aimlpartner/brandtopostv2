@@ -174,7 +174,7 @@ export function ContextualNudgeCard() {
           <button
             type="button"
             onClick={handleCta}
-            className="px-3 py-1.5 rounded-lg bg-ink text-paper text-[11.5px] font-medium hover:opacity-90 transition-opacity"
+            className="px-3 py-1.5 rounded-lg bg-cobalt hover:bg-cobalt-hover text-white text-[11.5px] font-semibold transition-colors"
           >
             {nudge.ctaLabel} →
           </button>

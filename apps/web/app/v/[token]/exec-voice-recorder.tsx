@@ -174,7 +174,7 @@ export function ExecVoiceRecorder({
           <div className="text-[10.5px] font-mono uppercase tracking-[0.14em] text-cobalt">
             BrandToPost · 2-Min Voice Note
           </div>
-          <h1 className="serif-display text-3xl text-ink leading-tight">
+          <h1 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink leading-tight">
             Hi {recipientName},
           </h1>
           <p className="text-xs text-ink-soft leading-relaxed">
@@ -235,7 +235,7 @@ export function ExecVoiceRecorder({
             <button
               type="button"
               onClick={() => void handleStopAndSubmit()}
-              className="w-full py-3 rounded-full bg-ink hover:bg-cobalt text-paper text-xs font-semibold transition-colors cursor-pointer"
+              className="w-full py-3 rounded-full bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors cursor-pointer"
             >
               Finish &amp; Send Answer →
             </button>
@@ -251,7 +251,7 @@ export function ExecVoiceRecorder({
               type="button"
               disabled={stage === "uploading"}
               onClick={() => void handleStartRecording()}
-              className="w-full py-3 rounded-full bg-ink hover:bg-cobalt text-paper text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              className="w-full py-3 rounded-full bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
             >
               <svg
                 className="w-4 h-4"

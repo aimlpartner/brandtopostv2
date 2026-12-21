@@ -74,11 +74,11 @@ export function Step5Guardrails({
   return (
     <section id="step-5" className="w-full max-w-5xl mx-auto">
       <div className="mb-5">
-        <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-muted">
+        <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-cobalt">
           Voice &amp; Tone
         </span>
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mt-1">
-          <h2 className="serif-heading text-3xl sm:text-[36px] leading-[1.1] font-normal text-ink">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mt-1.5">
+          <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl sm:text-[36px] leading-[1.1] text-ink">
             How do you talk—and what makes you cringe?
           </h2>
           <p className="text-xs sm:text-sm text-ink-soft shrink-0">
@@ -100,8 +100,8 @@ export function Step5Guardrails({
                 onClick={() => toggleVibe(vibe.title)}
                 className={`group text-left px-4 py-3.5 rounded-2xl border transition-all cursor-pointer flex items-start justify-between gap-3 ${
                   isSelected
-                    ? "bg-white border-ink shadow-[0_2px_12px_rgba(18,18,16,0.06)]"
-                    : "bg-white/65 border-rule/90 hover:bg-white hover:border-muted/60"
+                    ? "bg-[#EEF4FF]/45 border-cobalt shadow-[0_2px_12px_rgba(5,98,239,0.10)]"
+                    : "bg-white border-rule hover:border-cobalt/50"
                 }`}
               >
                 <div className="min-w-0">
@@ -116,8 +116,8 @@ export function Step5Guardrails({
                   aria-hidden="true"
                   className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] shrink-0 mt-0.5 transition-colors ${
                     isSelected
-                      ? "bg-ink text-paper"
-                      : "border border-rule group-hover:border-muted/70 text-transparent"
+                      ? "bg-cobalt text-white"
+                      : "border border-rule group-hover:border-cobalt/60 text-transparent"
                   }`}
                 >
                   ✓
@@ -196,7 +196,7 @@ export function Step5Guardrails({
               <button
                 type="button"
                 onClick={handleAddPeeve}
-                className="px-3.5 py-2 bg-ink text-paper text-xs font-medium rounded-xl cursor-pointer"
+                className="px-3.5 py-2 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-xl cursor-pointer"
               >
                 Add
               </button>
@@ -217,7 +217,7 @@ export function Step5Guardrails({
           type="button"
           disabled={isPending}
           onClick={handleContinue}
-          className="px-8 py-3 bg-ink hover:bg-cobalt disabled:opacity-60 text-paper text-sm font-medium rounded-xl transition-colors cursor-pointer"
+          className="px-8 py-3 bg-cobalt hover:bg-cobalt-hover disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer"
         >
           {isPending ? "Saving…" : "Next →"}
         </button>

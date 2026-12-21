@@ -220,7 +220,7 @@ export function ProfileStudio({
       {/* Top Bar */}
       <header className="h-14 shrink-0 border-b border-rule/80 bg-paper/95 px-6 sm:px-8 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
-          <h1 className="text-[15px] font-semibold text-ink tracking-tight">
+          <h1 className="font-display text-[15px] font-semibold text-ink tracking-tight">
             Profile &amp; Account
           </h1>
           <span className="hidden sm:inline-block text-[11px] font-mono text-muted">
@@ -250,7 +250,7 @@ export function ProfileStudio({
             type="button"
             disabled={!isDirty || isSaving}
             onClick={handleSave}
-            className="px-4 py-1.5 bg-ink hover:bg-cobalt disabled:opacity-40 text-paper text-xs font-medium rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1.5"
+            className="px-4 py-1.5 bg-cobalt hover:bg-cobalt-hover disabled:opacity-40 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1.5"
           >
             {isSaving ? (
               <>
@@ -286,7 +286,7 @@ export function ProfileStudio({
           {/* Full-Width Editorial Identity Strip */}
           <section className="pb-7 border-b border-rule flex flex-col lg:flex-row lg:items-center justify-between gap-6">
             <div className="flex items-center gap-4 min-w-0">
-              <div className="w-14 h-14 rounded-full overflow-hidden bg-ink text-paper text-base font-serif font-semibold flex items-center justify-center shrink-0">
+              <div className="w-14 h-14 rounded-full overflow-hidden bg-cobalt text-white text-base font-display font-semibold flex items-center justify-center shrink-0">
                 {avatarUrl && !avatarFailed ? (
                   <img
                     src={avatarUrl}
@@ -301,7 +301,7 @@ export function ProfileStudio({
 
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="serif-heading text-[26px] sm:text-[28px] leading-tight text-ink truncate">
+                  <h2 className="font-display font-semibold tracking-[-0.03em] text-[26px] sm:text-[28px] leading-tight text-ink truncate">
                     {form.displayName || "Account Owner"}
                   </h2>
                   <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-md bg-surface text-ink-soft">
@@ -490,8 +490,8 @@ export function ProfileStudio({
                           }
                           className={`text-[11px] px-2.5 py-0.5 rounded-full border cursor-pointer transition-colors ${
                             form.cadence === preset
-                              ? "border-ink bg-ink text-paper"
-                              : "border-rule bg-paper text-ink-soft hover:border-ink/40 hover:text-ink"
+                              ? "border-cobalt bg-cobalt text-white"
+                              : "border-rule bg-paper text-ink-soft hover:border-cobalt/50 hover:text-cobalt"
                           }`}
                         >
                           {preset}
@@ -535,7 +535,7 @@ export function ProfileStudio({
                     type="button"
                     disabled={!isDirty || isSaving}
                     onClick={handleSave}
-                    className="px-5 py-2 bg-ink hover:bg-cobalt disabled:opacity-40 text-paper text-xs font-medium rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                    className="px-5 py-2 bg-cobalt hover:bg-cobalt-hover disabled:opacity-40 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1.5"
                   >
                     {isSaving ? (
                       <>
@@ -768,7 +768,7 @@ export function ProfileStudio({
                   <div className="flex flex-wrap items-center gap-3 pt-0.5">
                     <a
                       href="/api/linkedin/connect?returnTo=%2Fprofile"
-                      className="px-3.5 py-2 bg-ink hover:bg-cobalt text-paper text-xs font-medium rounded-lg transition-colors"
+                      className="px-3.5 py-2 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors"
                     >
                       {linkedin.connected
                         ? "Reconnect LinkedIn →"

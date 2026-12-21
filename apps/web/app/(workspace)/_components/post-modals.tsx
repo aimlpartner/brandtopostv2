@@ -8,6 +8,11 @@ import {
   inspectAndCleanCaption,
 } from "@brandtopost/lint";
 import { useEffect, useState } from "react";
+import {
+  LinkedInPostCard,
+  deriveLinkedInInitials,
+  type LinkedInPostAuthor,
+} from "../../_components/linkedin";
 import { CircularProgressSpinner } from "../../_components/progress-spinner";
 
 function usePendingActionPercent(active: boolean) {
@@ -28,6 +33,7 @@ function usePendingActionPercent(active: boolean) {
 
 export interface PostEditorModalProps {
   post: WorkspacePostRecord | null;
+  author?: LinkedInPostAuthor;
   extraBannedPhrases: string[];
   isPending: boolean;
   onClose: () => void;
@@ -43,6 +49,7 @@ export interface PostEditorModalProps {
 
 export function PostEditorModal({
   post,
+  author,
   extraBannedPhrases,
   isPending,
   onClose,
@@ -51,6 +58,7 @@ export function PostEditorModal({
 }: PostEditorModalProps) {
   const [bodyText, setBodyText] = useState("");
   const [firstCommentText, setFirstCommentText] = useState("");
+  const [editorTab, setEditorTab] = useState<"write" | "preview">("write");
   const [activeBtn, setActiveBtn] = useState<"save" | "planned" | null>(null);
   const editorPercent = usePendingActionPercent(isPending && activeBtn !== null);
 
@@ -58,6 +66,7 @@ export function PostEditorModal({
     if (post) {
       setBodyText(post.bodyText);
       setFirstCommentText(post.firstCommentText);
+      setEditorTab("write");
       setActiveBtn(null);
     }
   }, [post]);
@@ -91,9 +100,35 @@ export function PostEditorModal({
         aria-label="Edit Post"
         className="bg-paper border border-rule rounded-2xl w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden shadow-xl"
       >
-        <div className="h-14 px-5 border-b border-rule bg-paper flex items-center justify-between shrink-0">
+        <div className="h-14 px-5 border-b border-rule bg-paper flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 flex-wrap">
-            <span className="text-sm font-semibold text-ink">Edit Post</span>
+            <span className="font-display text-sm font-semibold text-ink">
+              Edit Post
+            </span>
+            <div className="inline-flex items-center bg-surface p-0.5 rounded-lg border border-rule/80">
+              <button
+                type="button"
+                onClick={() => setEditorTab("write")}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                  editorTab === "write"
+                    ? "bg-cobalt text-white"
+                    : "text-ink-soft hover:text-ink"
+                }`}
+              >
+                Write
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditorTab("preview")}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                  editorTab === "preview"
+                    ? "bg-cobalt text-white"
+                    : "text-ink-soft hover:text-ink"
+                }`}
+              >
+                LinkedIn Preview
+              </button>
+            </div>
             {inspection.antiSlopClean ? (
               <div className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-medium">
                 Anti-Slop: Clean
@@ -127,59 +162,84 @@ export function PostEditorModal({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          <textarea
-            rows={9}
-            maxLength={3000}
-            value={bodyText}
-            onChange={(e) => setBodyText(e.target.value)}
-            className="clean-input w-full rounded-xl p-4 text-[14px] leading-[1.6] text-ink resize-none"
-          />
-
-          {!inspection.antiSlopClean && (
-            <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1.5">
-              <div className="font-semibold">
-                Detected LinkedIn reach killers:
-              </div>
-              <ul className="list-disc list-inside space-y-0.5 text-[11.5px]">
-                {inspection.issues.slice(0, 4).map((iss, idx) => (
-                  <li key={idx}>{iss}</li>
-                ))}
-              </ul>
-              <button
-                type="button"
-                onClick={() => {
-                  const cleaned = autoCleanCaptionText(
-                    bodyText,
-                    extraBannedPhrases
-                  );
-                  setBodyText(cleaned.cleanedText);
-                  const firstUrl = cleaned.extractedUrls[0];
-                  if (firstUrl && !firstCommentText.trim()) {
-                    setFirstCommentText(
-                      `Full link & details here: ${firstUrl}`
-                    );
+          {editorTab === "preview" ? (
+            <div className="max-w-[520px] mx-auto py-1">
+              <LinkedInPostCard
+                author={
+                  author ?? {
+                    name: "Your LinkedIn Profile",
+                    headline: "Founder · BrandToPost",
+                    initials: deriveLinkedInInitials("Your LinkedIn Profile"),
+                    connectionDegree: "1st",
+                    timestampLabel: "Just now",
                   }
-                  onAutoCleaned?.();
+                }
+                bodyText={bodyText}
+                hasMedia={hasMedia}
+                firstCommentText={firstCommentText.trim() || null}
+                engagement={{
+                  mode: "preview",
+                  rightLabel: "Live draft preview",
                 }}
-                className="mt-1.5 underline font-semibold text-amber-950"
-              >
-                Auto-clean now
-              </button>
+              />
             </div>
-          )}
+          ) : (
+            <>
+              <textarea
+                rows={9}
+                maxLength={3000}
+                value={bodyText}
+                onChange={(e) => setBodyText(e.target.value)}
+                className="clean-input w-full rounded-xl p-4 text-[14px] leading-[1.6] text-ink resize-none"
+              />
 
-          <div>
-            <label className="block text-[11px] font-medium text-ink-soft mb-1">
-              Auto First Comment (optional — posted +1 min via bundle.social)
-            </label>
-            <input
-              type="text"
-              value={firstCommentText}
-              onChange={(e) => setFirstCommentText(e.target.value)}
-              placeholder="Drop your link or lead magnet here..."
-              className="clean-input w-full rounded-lg px-3 py-2 text-xs text-ink"
-            />
-          </div>
+              {!inspection.antiSlopClean && (
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1.5">
+                  <div className="font-semibold">
+                    Detected LinkedIn reach killers:
+                  </div>
+                  <ul className="list-disc list-inside space-y-0.5 text-[11.5px]">
+                    {inspection.issues.slice(0, 4).map((iss, idx) => (
+                      <li key={idx}>{iss}</li>
+                    ))}
+                  </ul>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cleaned = autoCleanCaptionText(
+                        bodyText,
+                        extraBannedPhrases
+                      );
+                      setBodyText(cleaned.cleanedText);
+                      const firstUrl = cleaned.extractedUrls[0];
+                      if (firstUrl && !firstCommentText.trim()) {
+                        setFirstCommentText(
+                          `Full link & details here: ${firstUrl}`
+                        );
+                      }
+                      onAutoCleaned?.();
+                    }}
+                    className="mt-1.5 underline font-semibold text-amber-950"
+                  >
+                    Auto-clean now
+                  </button>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-medium text-ink-soft mb-1">
+                  Auto First Comment (optional — posted +1 min via bundle.social)
+                </label>
+                <input
+                  type="text"
+                  value={firstCommentText}
+                  onChange={(e) => setFirstCommentText(e.target.value)}
+                  placeholder="Drop your link or lead magnet here..."
+                  className="clean-input w-full rounded-lg px-3 py-2 text-xs text-ink"
+                />
+              </div>
+            </>
+          )}
         </div>
 
         <div className="px-5 py-3.5 border-t border-rule bg-paper flex items-center justify-between gap-2 shrink-0">
@@ -236,7 +296,7 @@ export function PostEditorModal({
                   firstCommentText,
                 });
               }}
-              className="px-4 py-2 text-xs font-medium rounded-lg bg-ink hover:bg-cobalt text-paper disabled:opacity-50 inline-flex items-center gap-1.5"
+              className="px-4 py-2 text-xs font-semibold rounded-lg bg-cobalt hover:bg-cobalt-hover text-white disabled:opacity-50 inline-flex items-center gap-1.5"
             >
               {isPending && activeBtn === "save" ? (
                 <>
@@ -334,7 +394,7 @@ export function SchedulePostModal({
       >
         <div className="flex items-center justify-between pb-3 border-b border-rule">
           <div>
-            <div className="text-sm font-semibold text-ink">
+            <div className="font-display text-sm font-semibold text-ink">
               Schedule to LinkedIn
             </div>
             <div className="text-[11px] text-muted mt-0.5">
@@ -448,7 +508,7 @@ export function SchedulePostModal({
                   autoFirstComment,
                 });
               }}
-              className="px-4 py-2 text-xs font-medium rounded-lg bg-ink hover:bg-cobalt text-paper transition-colors disabled:opacity-70 inline-flex items-center gap-1.5"
+              className="px-4 py-2 text-xs font-semibold rounded-lg bg-cobalt hover:bg-cobalt-hover text-white transition-colors disabled:opacity-70 inline-flex items-center gap-1.5"
             >
               {isPending && activeBtn === "schedule" ? (
                 <>

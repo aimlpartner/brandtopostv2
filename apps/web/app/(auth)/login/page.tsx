@@ -130,7 +130,7 @@ export default function LoginPage(props: {
           <form action={startGoogleOAuthAction}>
             <button
               type="submit"
-              className="w-full py-3.5 px-4 rounded-xl bg-ink hover:bg-[#0562EF] text-paper text-xs font-semibold transition-colors flex items-center justify-center gap-2.5 shadow-[0_14px_30px_-14px_rgba(5,98,239,0.35)] cursor-pointer"
+              className="w-full py-3.5 px-4 rounded-xl bg-[#0562EF] hover:bg-[#0452C9] text-white text-xs font-semibold transition-colors flex items-center justify-center gap-2.5 shadow-[0_14px_30px_-14px_rgba(5,98,239,0.45)] cursor-pointer"
             >
               <svg
                 aria-hidden="true"
