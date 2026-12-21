@@ -506,6 +506,8 @@ export class LiveKitVoiceAgentAdapter implements VoiceAgentPort {
     founderName?: string;
     questions?: string[];
     sessionId?: string;
+    promptId?: string;
+    interviewStyle?: "guided_3q" | "freestyle";
   }) {
     const creds = this.credentials;
     if (!creds.wsUrl || !creds.apiKey || !creds.apiSecret) {
@@ -529,6 +531,8 @@ export class LiveKitVoiceAgentAdapter implements VoiceAgentPort {
       ...(input.questions && input.questions.length > 0
         ? { questions: input.questions }
         : {}),
+      ...(input.promptId ? { promptId: input.promptId } : {}),
+      ...(input.interviewStyle ? { interviewStyle: input.interviewStyle } : {}),
       sessionKind: input.sessionKind,
       model: GEMINI_MODELS.liveVoice,
       contextSummary: input.contextSummary,

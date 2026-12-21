@@ -7,10 +7,12 @@ import {
   buildVerificationCallScript,
   buildVerificationSpokenDigits,
   cleanSpokenTranscript,
+  createBrowserInterviewTools,
   createDailyCallAgentTools,
   parseLiveKitVoiceRoomMetadata,
   postSignedLiveKitWebhook,
   processSpokenTurn,
+  resolveBrowserInterviewStyle,
   signLiveKitWebhookPayload,
   VOICE_AGENT_RUNTIME_MODEL,
   VoiceInterviewSessionRuntime,
@@ -539,11 +541,196 @@ describe("@brandtopost/voice-agent", () => {
         sessionId: "sess-123",
         roomName: "btp_studio_ws-studio-1",
         founderName: "Garvit",
+        promptId: "free",
         questions: ["Q1", "Q2", "Q3"],
       })
     );
     expect(studioCfg?.mode).toBe("browser_self");
     expect(studioCfg?.sessionId).toBe("sess-123");
+    expect(studioCfg?.promptId).toBe("free");
+    expect(studioCfg?.interviewStyle).toBe("freestyle");
+    expect(resolveBrowserInterviewStyle(studioCfg!)).toBe("freestyle");
     expect(studioCfg?.questions).toEqual(["Q1", "Q2", "Q3"]);
+  });
+
+  it("allows browser_self sessions beyond 3 minutes without premature TCPA cutoff or spoken opt-out", () => {
+    const midBrowser = processSpokenTurn({
+      utterance: "I told my sales reps to stop calling cold leads and focus on inbound stories.",
+      elapsedSeconds: 271,
+      mode: "browser_self",
+    });
+    expect(midBrowser.shouldTerminateImmediately).toBe(false);
+    expect(midBrowser.optedOut).toBe(false);
+
+    const browserCap = processSpokenTurn({
+      utterance: "Wrapping up at ten minutes",
+      elapsedSeconds: 600,
+      mode: "browser_self",
+    });
+    expect(browserCap.shouldTerminateImmediately).toBe(true);
+    expect(browserCap.reason).toBe("MAX_CALL_DURATION_REACHED");
+  });
+
+  it("drives guided 1-2-3 browser interviews hands-free via advance_question and complete_interview tools", async () => {
+    const config = {
+      workspaceId: "00000000-0000-4000-a000-000000000001",
+      sessionId: "00000000-0000-4000-a000-000000000030",
+      founderName: "Garvit",
+      mode: "browser_self" as const,
+      promptId: "call",
+      interviewStyle: "guided_3q" as const,
+      questions: [
+        "What came up on a customer call recently?",
+        "Was there a specific number or quote?",
+        "What is the one takeaway people should remember?",
+      ],
+    };
+
+    const instructions = buildInterviewInstructions(config);
+    expect(instructions).toContain("advance_question");
+    expect(instructions).toContain("complete_interview");
+
+    const runtime = new VoiceInterviewSessionRuntime(config);
+    runtime.start();
+
+    const advancedEvents: Array<{ questionIndex: number; questionText: string }> =
+      [];
+    const completedEvents: Array<{ reason: string }> = [];
+
+    const tools = createBrowserInterviewTools(runtime, {
+      interviewStyle: "guided_3q",
+      onQuestionAdvanced: (evt) => {
+        advancedEvents.push({
+          questionIndex: evt.questionIndex,
+          questionText: evt.questionText,
+        });
+      },
+      onInterviewCompleted: (evt) => {
+        completedEvents.push({ reason: evt.reason });
+      },
+    });
+
+    const advanceToQ2Out = JSON.stringify({
+      ok: true,
+      questionNumber: 2,
+      nextQuestionText: "Was there a specific number or quote?",
+      instruction:
+        'Now react briefly in one short sentence and ask Question 2: "Was there a specific number or quote?"',
+    });
+    const completeOut = JSON.stringify({
+      ok: true,
+      status: "wrapping_up",
+      instruction:
+        "Say one short, warm closing sentence letting them know you're wrapping up their 3 LinkedIn drafts now, then stop asking questions.",
+    });
+
+    const fakeLlm = new voice.testing.FakeLLM([
+      {
+        input: "A customer told me they hate staring at blank LinkedIn docs.",
+        toolCalls: [
+          {
+            name: "advance_question",
+            args: { nextQuestionIndex: 1, realMomentCaptured: true },
+          },
+        ],
+      },
+      {
+        input: advanceToQ2Out,
+        content:
+          "That blank-page friction is so real — was there a specific number or quote from that call?",
+      },
+      {
+        input: "Always wear both developer and user hats. I'm done!",
+        toolCalls: [
+          {
+            name: "complete_interview",
+            args: {
+              reason: "all_questions_answered",
+              clearTakeawayCaptured: true,
+            },
+          },
+        ],
+      },
+      {
+        input: completeOut,
+        content:
+          "Awesome takeaway — I'm wrapping up your 3 LinkedIn drafts now!",
+      },
+    ]);
+
+    const session = new voice.AgentSession({ llm: fakeLlm, vad: null });
+    const agent = new voice.Agent({ instructions, tools });
+    await session.start({ agent });
+
+    const r1 = await session
+      .run({
+        userInput:
+          "A customer told me they hate staring at blank LinkedIn docs.",
+      })
+      .wait();
+    r1.expect
+      .nextEvent()
+      .isFunctionCall({
+        name: "advance_question",
+        args: { nextQuestionIndex: 1, realMomentCaptured: true },
+      });
+    r1.expect.nextEvent().isFunctionCallOutput({ output: advanceToQ2Out });
+    r1.expect.nextEvent().isMessage({ role: "assistant" });
+    r1.expect.noMoreEvents();
+
+    const r2 = await session
+      .run({
+        userInput: "Always wear both developer and user hats. I'm done!",
+      })
+      .wait();
+    r2.expect
+      .nextEvent()
+      .isFunctionCall({
+        name: "complete_interview",
+        args: {
+          reason: "all_questions_answered",
+          clearTakeawayCaptured: true,
+        },
+      });
+    r2.expect.nextEvent().isFunctionCallOutput({ output: completeOut });
+    r2.expect.nextEvent().isMessage({ role: "assistant" });
+    r2.expect.noMoreEvents();
+
+    await session.close();
+
+    expect(advancedEvents).toEqual([
+      {
+        questionIndex: 1,
+        questionText: "Was there a specific number or quote?",
+      },
+    ]);
+    expect(completedEvents).toEqual([{ reason: "all_questions_answered" }]);
+    expect(runtime.getCurrentQuestionIndex()).toBe(1);
+    expect(runtime.isBrowserInterviewCompleted()).toBe(true);
+  });
+
+  it("configures freestyle browser_self as an uninterrupted monologue without advance_question", () => {
+    const config = {
+      workspaceId: "00000000-0000-4000-a000-000000000001",
+      founderName: "Garvit",
+      mode: "browser_self" as const,
+      promptId: "free",
+      interviewStyle: "freestyle" as const,
+    };
+
+    const greeting = buildMandatoryAiDisclosureGreeting(config);
+    expect(greeting).toContain("talk freely");
+    expect(greeting).toContain("I'm done");
+
+    const instructions = buildInterviewInstructions(config);
+    expect(instructions).toContain("FREESTYLE");
+    expect(instructions).toContain("Do NOT force a 3-question interview");
+    expect(instructions).toContain("complete_interview");
+
+    const runtime = new VoiceInterviewSessionRuntime(config);
+    const tools = createBrowserInterviewTools(runtime, {
+      interviewStyle: "freestyle",
+    });
+    expect(tools).toHaveLength(1);
   });
 });

@@ -4,7 +4,10 @@ import {
   getTimezoneOption,
   VOICE_INTERVIEW_PROMPTS,
 } from "@brandtopost/config";
-import type { DailyCallPublishMode } from "@brandtopost/contracts";
+import type {
+  BrowserInterviewCoverage,
+  DailyCallPublishMode,
+} from "@brandtopost/contracts";
 import type {
   VoiceAndTeamWorkspaceState,
   WorkspaceCoreState,
@@ -14,6 +17,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import {
   BrowserAudioRecorder,
+  type GeminiAgentTurnState,
   LiveKitGeminiVoiceClient,
 } from "@/lib/livekit-voice-client";
 import {
@@ -150,6 +154,19 @@ export function VoiceStudio({
   // Live browser interview state
   const [liveSessionId, setLiveSessionId] = useState<string | null>(null);
   const [liveEngine, setLiveEngine] = useState<LiveVoiceEngine>("demo");
+  const [agentTurnState, setAgentTurnState] =
+    useState<GeminiAgentTurnState>("initializing");
+  const [wrapUpState, setWrapUpState] = useState<{
+    active: boolean;
+    secondsLeft: number;
+    reason: string;
+    canKeepTalking: boolean;
+  } | null>(null);
+  const [agentCoverage, setAgentCoverage] = useState<BrowserInterviewCoverage>({
+    realMoment: false,
+    specificNumber: false,
+    clearTakeaway: false,
+  });
   const [isTranscribingAudio, setIsTranscribingAudio] =
     useState<boolean>(false);
   const [audioPlaybackBlocked, setAudioPlaybackBlocked] =
@@ -171,6 +188,11 @@ export function VoiceStudio({
   const manualRepliesRef = useRef<string[]>([]);
   const simTimersRef = useRef<number[]>([]);
   const timerIntervalRef = useRef<number | null>(null);
+  const isFinishingRef = useRef<boolean>(false);
+  const liveSessionIdRef = useRef<string | null>(null);
+  const elapsedSecRef = useRef<number>(0);
+  const wrapUpActiveRef = useRef<boolean>(false);
+  const transcriptScrollRef = useRef<HTMLDivElement | null>(null);
 
   // Mode 2: Exec magic link state
   const [execName, setExecName] = useState<string>(isLiveMode ? "" : "Rohan (CTO)");
@@ -307,24 +329,66 @@ export function VoiceStudio({
     setAudioPlaybackBlocked(false);
     setMicLevel(0);
     setHasDetectedMicSignal(false);
+    setWrapUpState(null);
+    wrapUpActiveRef.current = false;
+    isFinishingRef.current = false;
   }
 
   useEffect(() => {
     return () => clearLiveTimers();
   }, []);
 
-  // Live MM:SS clock while recording
   useEffect(() => {
-    if (subState !== "live" || paused) return;
+    liveSessionIdRef.current = liveSessionId;
+  }, [liveSessionId]);
+
+  useEffect(() => {
+    elapsedSecRef.current = elapsedSec;
+  }, [elapsedSec]);
+
+  useEffect(() => {
+    wrapUpActiveRef.current = Boolean(wrapUpState?.active);
+  }, [wrapUpState]);
+
+  // Auto-scroll live transcript to newest turn
+  useEffect(() => {
+    if (subState !== "live") return;
+    const el = transcriptScrollRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [liveRows, subState]);
+
+  // Live MM:SS clock while recording (freezes when paused or wrapping up)
+  useEffect(() => {
+    if (subState !== "live" || paused || wrapUpState?.active) return;
     const interval = window.setInterval(() => {
       setElapsedSec((prev) => prev + 1);
     }, 1000);
     timerIntervalRef.current = interval;
     return () => window.clearInterval(interval);
-  }, [subState, paused]);
+  }, [subState, paused, wrapUpState?.active]);
+
+  // 3-second auto-generate countdown after the AI finishes wrapping up
+  useEffect(() => {
+    if (!wrapUpState?.active || subState !== "live") return;
+    if (wrapUpState.secondsLeft <= 0) {
+      void handleFinishInterview();
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      setWrapUpState((prev) =>
+        prev && prev.active
+          ? { ...prev, secondsLeft: Math.max(0, prev.secondsLeft - 1) }
+          : prev
+      );
+    }, 1000);
+    return () => window.clearTimeout(timeout);
+  }, [wrapUpState?.active, wrapUpState?.secondsLeft, subState]);
 
   const activePrompt =
     VOICE_INTERVIEW_PROMPTS[promptIdx] ?? VOICE_INTERVIEW_PROMPTS[0]!;
+  const isFreestyle = activePrompt.id === "free";
   const activeRecording =
     voiceTeam.recordings.find((r) => r.id === activeRecId) ??
     voiceTeam.recordings[0] ??
@@ -339,14 +403,72 @@ export function VoiceStudio({
   const tzOpt = getTimezoneOption(ws.timezone);
   const founderFirst = ws.brain.displayName.split(" ")[0] ?? "Arjun";
 
-  // Story coverage flags during live interview
-  const joinedLive = capturedReplies.join(" ");
+  // Story coverage flags during live interview (agent-confirmed + real content signals)
+  const joinedLive = capturedReplies.join(" ").trim();
+  const liveWordCount = joinedLive ? joinedLive.split(/\s+/).length : 0;
   const hasStoryMoment =
-    capturedReplies.length >= 1 ||
-    /\b(call|week|customer|founder|shipped|fixed)\b/i.test(joinedLive);
+    Boolean(agentCoverage.realMoment) ||
+    (!isFreestyle && qIdx >= 1) ||
+    liveWordCount >= 18 ||
+    /\b(call|week|customer|client|founder|shipped|fixed|yesterday|today)\b/i.test(
+      joinedLive
+    );
   const hasSpecificMetric =
-    capturedReplies.length >= 2 || /\b\d+\b/.test(joinedLive);
-  const hasClearTakeaway = capturedReplies.length >= 3;
+    Boolean(agentCoverage.specificNumber) ||
+    (!isFreestyle && qIdx >= 2) ||
+    /\b\d+(\.\d+)?(%|x|ms|s|k|m)?\b/i.test(joinedLive) ||
+    (isFreestyle && liveWordCount >= 45);
+  const hasClearTakeaway =
+    Boolean(agentCoverage.clearTakeaway) ||
+    Boolean(wrapUpState?.active) ||
+    /\b(lesson|instead|always|never|advice|remember|takeaway|realize|matter)\b/i.test(
+      joinedLive
+    );
+
+  function mergeCoverage(next?: BrowserInterviewCoverage) {
+    if (!next) return;
+    setAgentCoverage((prev) => ({
+      realMoment: Boolean(prev.realMoment || next.realMoment),
+      specificNumber: Boolean(prev.specificNumber || next.specificNumber),
+      clearTakeaway: Boolean(prev.clearTakeaway || next.clearTakeaway),
+    }));
+  }
+
+  function enterWrapUpCountdown(input: {
+    reason: string;
+    canKeepTalking: boolean;
+    coverage?: BrowserInterviewCoverage;
+  }) {
+    if (isFinishingRef.current || wrapUpActiveRef.current) return;
+    wrapUpActiveRef.current = true;
+    mergeCoverage(input.coverage);
+    setMicLevel(0);
+    // Stop mic immediately so the user knows recording has ended
+    if (liveClientRef.current) {
+      void liveClientRef.current.setMicEnabled(false);
+    }
+    setWrapUpState({
+      active: true,
+      secondsLeft: 3,
+      reason: input.reason,
+      canKeepTalking: input.canKeepTalking,
+    });
+  }
+
+  function handleKeepTalking() {
+    if (!wrapUpState?.active || isFinishingRef.current) return;
+    wrapUpActiveRef.current = false;
+    setWrapUpState(null);
+    setPaused(false);
+    if (liveClientRef.current) {
+      void liveClientRef.current.setMicEnabled(true);
+      void liveClientRef.current.sendTextPrompt(
+        "The user clicked Keep talking to add one more thought before wrapping up. Invite them briefly to continue and call complete_interview again once they finish."
+      );
+    } else if (isLiveMode) {
+      void startStudioRecorderFallback();
+    }
+  }
 
   function syncCapturedReplies() {
     const combined = [
@@ -384,6 +506,19 @@ export function VoiceStudio({
       await recorder.start();
       recorderRef.current = recorder;
       setLiveEngine("gemini-transcribe");
+      setLiveRows((prev) =>
+        prev.length > 0
+          ? prev
+          : [
+              {
+                id: "ai-0",
+                speaker: "AI",
+                text: isFreestyle
+                  ? "Whenever you're ready, speak freely about what's on your mind — click Finish when you're done."
+                  : activePrompt.questions[0],
+              },
+            ]
+      );
     } catch (err) {
       showToast(
         err instanceof Error
@@ -398,8 +533,18 @@ export function VoiceStudio({
     setMode("self");
     setSubState("live");
     setElapsedSec(0);
+    elapsedSecRef.current = 0;
     setPaused(false);
     setQIdx(0);
+    setAgentTurnState("initializing");
+    setAgentCoverage({
+      realMoment: false,
+      specificNumber: false,
+      clearTakeaway: false,
+    });
+    setWrapUpState(null);
+    wrapUpActiveRef.current = false;
+    isFinishingRef.current = false;
     setIsTranscribingAudio(false);
     userSegmentsRef.current.clear();
     manualRepliesRef.current = [];
@@ -408,7 +553,8 @@ export function VoiceStudio({
     setLiveEngine(isLiveMode ? "connecting" : "demo");
 
     const q1 = activePrompt.questions[0];
-    setLiveRows([{ id: "ai-0", speaker: "AI", text: q1 }]);
+    // In live LiveKit mode, the agent's real spoken greeting populates the transcript via lk.transcription.
+    setLiveRows(isLiveMode ? [] : [{ id: "ai-0", speaker: "AI", text: q1 }]);
 
     // Request authenticated LiveKit studio room token (< 2s)
     let sessionPayload: {
@@ -431,7 +577,10 @@ export function VoiceStudio({
           participantToken?: string;
           wsUrl?: string;
         };
-        if (sessionPayload.sessionId) setLiveSessionId(sessionPayload.sessionId);
+        if (sessionPayload.sessionId) {
+          setLiveSessionId(sessionPayload.sessionId);
+          liveSessionIdRef.current = sessionPayload.sessionId;
+        }
       }
     } catch {
       sessionPayload = null;
@@ -452,6 +601,23 @@ export function VoiceStudio({
               setLiveEngine("gemini-live");
             }
           },
+          onAgentTurnStateChange: (turnState) => {
+            setAgentTurnState(turnState);
+          },
+          onInterviewControl: (evt) => {
+            if (evt.type === "question_advanced") {
+              if (!isFreestyle) {
+                setQIdx(Math.min(2, Math.max(0, evt.questionIndex)));
+              }
+              mergeCoverage(evt.coverage);
+            } else if (evt.type === "interview_completed") {
+              enterWrapUpCountdown({
+                reason: evt.reason,
+                canKeepTalking: evt.reason !== "max_duration_reached",
+                coverage: evt.coverage,
+              });
+            }
+          },
           onTranscript: (evt) => {
             const rowSpeaker: "AI" | "YOU" =
               evt.speaker === "USER" ? "YOU" : "AI";
@@ -465,9 +631,28 @@ export function VoiceStudio({
             setAudioPlaybackBlocked(blocked);
           },
           onMicLevel: (level) => {
+            if (wrapUpActiveRef.current) return;
             setMicLevel(level);
             if (level > 0.04) {
               setHasDetectedMicSignal(true);
+            }
+          },
+          onAgentEnded: (reason) => {
+            liveClientRef.current = null;
+            setAudioPlaybackBlocked(false);
+            setMicLevel(0);
+            if (isFinishingRef.current) return;
+            const currentLines = syncCapturedReplies();
+            if (currentLines.length > 0) {
+              enterWrapUpCountdown({
+                reason,
+                canKeepTalking: false,
+              });
+            } else {
+              setPaused(true);
+              showToast(
+                "Interviewer disconnected — click Start Talking to reconnect or type below."
+              );
             }
           },
           onFallbackNeeded: () => {
@@ -589,17 +774,19 @@ export function VoiceStudio({
     const nextQ =
       activePrompt.questions[nextIdx] ?? activePrompt.questions[2];
     setQIdx(nextIdx);
-    setLiveRows((rows) => [
-      ...rows,
-      { id: `ai-step-${nextIdx}`, speaker: "AI", text: nextQ },
-    ]);
 
     if (liveEngine === "gemini-live" && liveClientRef.current) {
       void liveClientRef.current.sendTextPrompt(
-        `Let's move smoothly to the next question: ${nextQ}`
+        `The user skipped ahead to Question ${nextIdx + 1} of 3: "${nextQ}". Acknowledge briefly and ask this question now without repeating earlier questions.`
       );
-    } else if (liveEngine === "gemini-transcribe" && !paused) {
-      await startStudioRecorderFallback();
+    } else {
+      setLiveRows((rows) => [
+        ...rows,
+        { id: `ai-step-${nextIdx}`, speaker: "AI", text: nextQ },
+      ]);
+      if (liveEngine === "gemini-transcribe" && !paused) {
+        await startStudioRecorderFallback();
+      }
     }
 
     if (!isLiveMode) {
@@ -633,6 +820,11 @@ export function VoiceStudio({
   }
 
   async function handleFinishInterview() {
+    if (isFinishingRef.current) return;
+    isFinishingRef.current = true;
+    wrapUpActiveRef.current = false;
+    setWrapUpState(null);
+
     if (timerIntervalRef.current !== null) {
       window.clearInterval(timerIntervalRef.current);
       timerIntervalRef.current = null;
@@ -680,24 +872,34 @@ export function VoiceStudio({
           ? []
           : [...activePrompt.sampleReplies];
     if (lines.length === 0) {
+      isFinishingRef.current = false;
       showToast("Speak into your mic or type a quick note below before finishing.");
       return;
     }
     const transcriptText = lines.join("\n\n");
-    const dur = Math.max(elapsedSec, 86);
+    const dur = Math.max(elapsedSecRef.current, 15);
 
     startTransition(async () => {
-      const res = await fanOutTranscriptAction({
-        voiceSessionId: liveSessionId ?? undefined,
-        title: activePrompt.title.slice(0, 48),
-        transcriptText,
-        durationSec: dur,
-      });
-      setWs(res.snapshot.ws);
-      setVoiceTeam(res.snapshot.voiceTeam);
-      setActiveRecId(res.recordingId);
-      setSubState("result");
-      showToast("Interview transcribed — 3 LinkedIn post angles ready");
+      try {
+        const res = await fanOutTranscriptAction({
+          voiceSessionId: liveSessionIdRef.current ?? undefined,
+          title: activePrompt.title.slice(0, 48),
+          transcriptText,
+          durationSec: dur,
+        });
+        setWs(res.snapshot.ws);
+        setVoiceTeam(res.snapshot.voiceTeam);
+        setActiveRecId(res.recordingId);
+        setSubState("result");
+        showToast("Interview transcribed — 3 LinkedIn post angles ready");
+      } catch (err) {
+        isFinishingRef.current = false;
+        showToast(
+          err instanceof Error
+            ? err.message
+            : "Could not generate posts — please click Finish & Generate 3 Posts again."
+        );
+      }
     });
   }
 
@@ -1188,15 +1390,15 @@ export function VoiceStudio({
             </div>
             <div className="flex gap-2">
               <span className="font-mono text-ink">01</span>
-              <span>Pick a topic or speak freely</span>
+              <span>Pick a guided topic or Freestyle</span>
             </div>
             <div className="flex gap-2">
               <span className="font-mono text-ink">02</span>
-              <span>AI asks 3 quick follow-ups</span>
+              <span>Talk hands-free — AI paces &amp; wraps up</span>
             </div>
             <div className="flex gap-2">
               <span className="font-mono text-ink">03</span>
-              <span>Turn your words into 3 posts</span>
+              <span>Auto-turns your words into 3 posts</span>
             </div>
           </div>
         </aside>
@@ -1321,31 +1523,52 @@ export function VoiceStudio({
                       <div className="flex flex-wrap items-center justify-between gap-4">
                         <div className="flex items-center gap-3">
                           <span
-                            className={`w-2.5 h-2.5 rounded-full bg-red-500 ${
-                              paused ? "" : "animate-pulse"
+                            className={`w-2.5 h-2.5 rounded-full ${
+                              wrapUpState?.active
+                                ? "bg-emerald-600"
+                                : paused
+                                  ? "bg-muted"
+                                  : liveEngine === "gemini-live" &&
+                                      agentTurnState === "speaking"
+                                    ? "bg-cobalt animate-pulse"
+                                    : liveEngine === "gemini-live" &&
+                                        agentTurnState === "thinking"
+                                      ? "bg-cobalt/70 animate-pulse"
+                                      : "bg-red-500 animate-pulse"
                             }`}
                           />
                           <span className="text-xs font-semibold text-ink">
-                            {isTranscribingAudio
-                              ? "Transcribing…"
-                              : paused
-                                ? "Interview paused"
-                                : liveEngine === "connecting"
-                                  ? "Connecting…"
-                                  : liveEngine === "gemini-transcribe"
-                                    ? "Recording your voice"
-                                    : "Listening to your mic"}
+                            {wrapUpState?.active
+                              ? "Interview complete · mic off"
+                              : isTranscribingAudio
+                                ? "Transcribing…"
+                                : paused
+                                  ? "Interview paused"
+                                  : liveEngine === "connecting"
+                                    ? "Connecting to interviewer…"
+                                    : liveEngine === "gemini-transcribe"
+                                      ? "Recording your voice"
+                                      : liveEngine === "gemini-live" &&
+                                          agentTurnState === "speaking"
+                                        ? "Interviewer is speaking…"
+                                        : liveEngine === "gemini-live" &&
+                                            agentTurnState === "thinking"
+                                          ? "Interviewer is thinking…"
+                                          : isFreestyle
+                                            ? "Listening — speak freely"
+                                            : "Your turn — listening"}
                           </span>
                           <div
                             aria-label="Microphone input level"
                             className="flex items-center gap-1 h-4 px-1"
                           >
                             {[0.55, 0.9, 1, 0.85, 0.5].map((weight, idx) => {
-                              const activeLevel = paused
-                                ? 0
-                                : isLiveMode
-                                  ? micLevel
-                                  : 0.45;
+                              const activeLevel =
+                                paused || wrapUpState?.active
+                                  ? 0
+                                  : isLiveMode
+                                    ? micLevel
+                                    : 0.45;
                               const barHeightPx = Math.round(
                                 3 + Math.min(1, activeLevel * weight * 1.35) * 13
                               );
@@ -1368,7 +1591,7 @@ export function VoiceStudio({
                         </div>
 
                         <div className="flex items-center gap-2">
-                          {audioPlaybackBlocked && (
+                          {audioPlaybackBlocked && !wrapUpState?.active && (
                             <button
                               type="button"
                               onClick={() =>
@@ -1379,14 +1602,16 @@ export function VoiceStudio({
                               Enable AI voice
                             </button>
                           )}
-                          <button
-                            type="button"
-                            disabled={isTranscribingAudio}
-                            onClick={handleTogglePause}
-                            className="px-3.5 py-1.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-medium text-ink transition-colors cursor-pointer disabled:opacity-60"
-                          >
-                            {paused ? "Resume" : "Pause"}
-                          </button>
+                          {!wrapUpState?.active && (
+                            <button
+                              type="button"
+                              disabled={isTranscribingAudio}
+                              onClick={handleTogglePause}
+                              className="px-3.5 py-1.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-medium text-ink transition-colors cursor-pointer disabled:opacity-60"
+                            >
+                              {paused ? "Resume" : "Pause"}
+                            </button>
+                          )}
                           <button
                             type="button"
                             disabled={isPending || isTranscribingAudio}
@@ -1402,19 +1627,73 @@ export function VoiceStudio({
                         </div>
                       </div>
 
-                      {liveEngine === "gemini-transcribe" && !paused && (
-                        <div className="text-[11.5px] text-ink-soft">
-                          Recording your voice — click{" "}
-                          <strong className="text-ink">Next question</strong> or{" "}
-                          <strong className="text-ink">
-                            Finish &amp; Generate 3 Posts
-                          </strong>{" "}
-                          to transcribe.
+                      {wrapUpState?.active && (
+                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="text-xs font-semibold text-emerald-900">
+                              {wrapUpState.reason === "max_duration_reached"
+                                ? `10-minute session limit reached — generating your 3 LinkedIn posts in ${wrapUpState.secondsLeft}s…`
+                                : `Interview complete — generating your 3 LinkedIn posts in ${wrapUpState.secondsLeft}s…`}
+                            </div>
+                            <div className="text-[11.5px] text-emerald-800/80">
+                              Your microphone is off. Sit tight, or click Keep
+                              talking to add one more thought.
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {wrapUpState.canKeepTalking && (
+                              <button
+                                type="button"
+                                onClick={handleKeepTalking}
+                                className="px-3 py-1.5 rounded-full border border-emerald-300 bg-white hover:border-emerald-500 text-xs font-medium text-emerald-900 transition-colors cursor-pointer"
+                              >
+                                Keep talking
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={() => void handleFinishInterview()}
+                              className="px-3.5 py-1.5 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                            >
+                              Generate now →
+                            </button>
+                          </div>
                         </div>
                       )}
 
+                      {liveEngine === "gemini-transcribe" &&
+                        !paused &&
+                        !wrapUpState?.active && (
+                          <div className="text-[11.5px] text-ink-soft">
+                            Recording your voice —{" "}
+                            {isFreestyle ? (
+                              <>
+                                click{" "}
+                                <strong className="text-ink">
+                                  Finish &amp; Generate 3 Posts
+                                </strong>{" "}
+                                whenever you&apos;re done.
+                              </>
+                            ) : (
+                              <>
+                                click{" "}
+                                <strong className="text-ink">
+                                  Skip question
+                                </strong>{" "}
+                                or{" "}
+                                <strong className="text-ink">
+                                  Finish &amp; Generate 3 Posts
+                                </strong>{" "}
+                                to transcribe.
+                              </>
+                            )}
+                          </div>
+                        )}
+
                       {isLiveMode &&
                         !paused &&
+                        !wrapUpState?.active &&
                         elapsedSec >= 6 &&
                         !hasDetectedMicSignal &&
                         (liveEngine === "gemini-live" ||
@@ -1427,26 +1706,76 @@ export function VoiceStudio({
                         )}
                     </div>
 
-                    {/* Current AI Question Focus */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
-                          Question {qIdx + 1} of 3 · Answer out loud
-                        </span>
-                        <button
-                          type="button"
-                          disabled={isTranscribingAudio}
-                          onClick={() => void handleAdvanceQuestion()}
-                          className="text-xs font-medium text-ink-soft hover:text-ink cursor-pointer disabled:opacity-60"
-                        >
-                          Skip / Next question →
-                        </button>
+                    {/* Current AI Question Focus (Guided 3Q vs Pure Freestyle Monologue) */}
+                    {isFreestyle ? (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
+                            Freestyle · Hands-free monologue
+                          </span>
+                          <span className="text-xs text-muted">
+                            {liveEngine === "gemini-live"
+                              ? 'Say "I\'m done" anytime to wrap up'
+                              : "Click Finish whenever you're ready"}
+                          </span>
+                        </div>
+                        <div className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink leading-snug">
+                          {liveEngine === "gemini-live"
+                            ? "Just talk — say \"I'm done\" whenever you're ready"
+                            : "Just talk — hit Finish whenever you're ready"}
+                        </div>
+                        <p className="text-xs text-ink-soft">
+                          No rigid questions. Speak naturally at your own pace
+                          and we&apos;ll shape your words into 3 LinkedIn posts.
+                        </p>
                       </div>
-                      <div className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink leading-snug">
-                        {activePrompt.questions[qIdx] ??
-                          activePrompt.questions[0]}
+                    ) : (
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-3">
+                            <span className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
+                              Question {qIdx + 1} of 3 · Answer out loud
+                            </span>
+                            <div
+                              aria-label="Interview question progress"
+                              className="flex items-center gap-1"
+                            >
+                              {[0, 1, 2].map((step) => (
+                                <span
+                                  key={step}
+                                  className={`h-1.5 rounded-full transition-all duration-300 ${
+                                    step < qIdx
+                                      ? "w-4 bg-emerald-600"
+                                      : step === qIdx
+                                        ? "w-6 bg-cobalt"
+                                        : "w-4 bg-rule"
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                            {liveEngine === "gemini-live" && (
+                              <span className="hidden sm:inline text-[11px] text-muted">
+                                Hands-free · moves ahead automatically
+                              </span>
+                            )}
+                          </div>
+                          {qIdx < 2 && !wrapUpState?.active && (
+                            <button
+                              type="button"
+                              disabled={isTranscribingAudio}
+                              onClick={() => void handleAdvanceQuestion()}
+                              className="text-xs font-medium text-ink-soft hover:text-ink cursor-pointer disabled:opacity-60"
+                            >
+                              Skip question →
+                            </button>
+                          )}
+                        </div>
+                        <div className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink leading-snug">
+                          {activePrompt.questions[qIdx] ??
+                            activePrompt.questions[0]}
+                        </div>
                       </div>
-                    </div>
+                    )}
 
                     {/* Story Coverage Progress Line */}
                     <div className="py-3 border-y border-rule/80 flex flex-wrap items-center gap-5 text-xs">
@@ -1470,8 +1799,8 @@ export function VoiceStudio({
                         }
                       >
                         {hasSpecificMetric
-                          ? "✓ Specific number"
-                          : "○ Specific number"}
+                          ? "✓ Specific detail"
+                          : "○ Specific detail"}
                       </span>
                       <span
                         className={
@@ -1491,29 +1820,40 @@ export function VoiceStudio({
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
                         Live Transcript
                       </div>
-                      <div className="space-y-3.5 text-[13.5px] leading-relaxed max-h-[280px] overflow-y-auto pr-2">
-                        {liveRows.map((row) => (
-                          <div key={row.id} className="flex gap-3">
-                            <span
-                              className={`text-[11px] font-mono font-semibold w-20 shrink-0 mt-0.5 ${
-                                row.speaker === "AI"
-                                  ? "text-cobalt"
-                                  : "text-ink"
-                              }`}
-                            >
-                              {row.speaker === "AI" ? "Interviewer" : "You"}
-                            </span>
-                            <div
-                              className={`flex-1 ${
-                                row.speaker === "AI"
-                                  ? "text-ink-soft"
-                                  : "text-ink"
-                              }`}
-                            >
-                              {row.text}
-                            </div>
+                      <div
+                        ref={transcriptScrollRef}
+                        className="space-y-3.5 text-[13.5px] leading-relaxed max-h-[280px] overflow-y-auto pr-2"
+                      >
+                        {liveRows.length === 0 ? (
+                          <div className="text-xs text-muted italic">
+                            {liveEngine === "connecting"
+                              ? "Connecting your AI interviewer…"
+                              : "Transcript will appear here as you speak…"}
                           </div>
-                        ))}
+                        ) : (
+                          liveRows.map((row) => (
+                            <div key={row.id} className="flex gap-3">
+                              <span
+                                className={`text-[11px] font-mono font-semibold w-20 shrink-0 mt-0.5 ${
+                                  row.speaker === "AI"
+                                    ? "text-cobalt"
+                                    : "text-ink"
+                                }`}
+                              >
+                                {row.speaker === "AI" ? "Interviewer" : "You"}
+                              </span>
+                              <div
+                                className={`flex-1 ${
+                                  row.speaker === "AI"
+                                    ? "text-ink-soft"
+                                    : "text-ink"
+                                }`}
+                              >
+                                {row.text}
+                              </div>
+                            </div>
+                          ))
+                        )}
                       </div>
 
                       <form

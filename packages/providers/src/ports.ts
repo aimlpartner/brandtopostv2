@@ -201,6 +201,8 @@ export interface VoiceAgentPort {
     founderName?: string;
     questions?: string[];
     sessionId?: string;
+    promptId?: string;
+    interviewStyle?: "guided_3q" | "freestyle";
   }): Promise<{ roomName: string; participantToken: string; wsUrl: string }>;
   dispatchOutboundUsCall(
     input: {

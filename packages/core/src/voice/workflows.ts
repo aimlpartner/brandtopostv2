@@ -2009,6 +2009,8 @@ export async function createWebVoiceSessionWorkflow(input: {
     getExistingWorkspaceCoreState(input.workspaceId)?.brain.displayName ??
     "Founder";
   const providers = getProviders();
+  const interviewStyle: "guided_3q" | "freestyle" =
+    prompt.id === "free" ? "freestyle" : "guided_3q";
   const token = await providers.voiceAgent.createWebCallToken({
     workspaceId: input.workspaceId,
     sessionKind: "studio",
@@ -2016,6 +2018,8 @@ export async function createWebVoiceSessionWorkflow(input: {
     founderName,
     questions: [...prompt.questions],
     sessionId,
+    promptId: prompt.id,
+    interviewStyle,
   });
 
   return {

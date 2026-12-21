@@ -9,6 +9,81 @@ export const VoiceSessionModeSchema = z.enum([
 ]);
 export type VoiceSessionMode = z.infer<typeof VoiceSessionModeSchema>;
 
+export const BrowserInterviewStyleSchema = z.enum(["guided_3q", "freestyle"]);
+export type BrowserInterviewStyle = z.infer<typeof BrowserInterviewStyleSchema>;
+
+export const AdvanceInterviewQuestionToolSchema = z.object({
+  nextQuestionIndex: z
+    .number()
+    .int()
+    .min(1)
+    .max(2)
+    .describe(
+      "0-based index of the next question to display on screen: 1 for Question 2 of 3, 2 for Question 3 of 3."
+    ),
+  realMomentCaptured: z
+    .boolean()
+    .optional()
+    .describe(
+      "True if the user has shared a concrete story, customer moment, or real experience so far."
+    ),
+  specificDetailCaptured: z
+    .boolean()
+    .optional()
+    .describe(
+      "True if the user has shared a concrete detail, quote, example, or number so far."
+    ),
+  clearTakeawayCaptured: z
+    .boolean()
+    .optional()
+    .describe(
+      "True if the user has shared a clear lesson, opinion, or takeaway so far."
+    ),
+});
+
+export const CompleteBrowserInterviewToolSchema = z.object({
+  reason: z
+    .enum(["all_questions_answered", "user_finished", "freestyle_done"])
+    .default("all_questions_answered")
+    .describe(
+      "Why the interview is wrapping up: all_questions_answered after Q3, freestyle_done when a freestyle speaker finishes, or user_finished if the user asks to wrap up early."
+    ),
+  realMomentCaptured: z.boolean().optional(),
+  specificDetailCaptured: z.boolean().optional(),
+  clearTakeawayCaptured: z.boolean().optional(),
+});
+
+export const BrowserInterviewCoverageSchema = z.object({
+  realMoment: z.boolean().optional(),
+  specificNumber: z.boolean().optional(),
+  clearTakeaway: z.boolean().optional(),
+});
+export type BrowserInterviewCoverage = z.infer<
+  typeof BrowserInterviewCoverageSchema
+>;
+
+export const BrowserInterviewControlEventSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("question_advanced"),
+    questionIndex: z.number().int().min(0).max(2),
+    questionText: z.string().max(400).optional(),
+    coverage: BrowserInterviewCoverageSchema.optional(),
+  }),
+  z.object({
+    type: z.literal("interview_completed"),
+    reason: z.enum([
+      "all_questions_answered",
+      "user_finished",
+      "freestyle_done",
+      "max_duration_reached",
+    ]),
+    coverage: BrowserInterviewCoverageSchema.optional(),
+  }),
+]);
+export type BrowserInterviewControlEvent = z.infer<
+  typeof BrowserInterviewControlEventSchema
+>;
+
 export const DailyCallPublishModeSchema = z.enum([
   "auto",
   "email_preview_15m",

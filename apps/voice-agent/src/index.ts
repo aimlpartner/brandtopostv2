@@ -1,8 +1,14 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { GEMINI_MODELS, TCPA_CALL_LIMITS } from "@brandtopost/config";
 import {
+  AdvanceInterviewQuestionToolSchema,
+  type BrowserInterviewControlEvent,
+  type BrowserInterviewCoverage,
+  type BrowserInterviewStyle,
+  BrowserInterviewStyleSchema,
   CaptureCustomerProblemToolSchema,
   type CapturedCustomerProblem,
+  CompleteBrowserInterviewToolSchema,
   type DailyCallOutcome,
   LiveKitWebhookPayloadSchema,
   type LiveKitWebhookPayload,
@@ -24,6 +30,9 @@ export type VoiceAgentSessionMode =
   | "daily_phone_call"
   | "phone_verification";
 
+export const BROWSER_INTERVIEW_MAX_DURATION_SECONDS = 600;
+export const BROWSER_INTERVIEW_CONTROL_TOPIC = "btp.interview";
+
 export interface VoiceInterviewConfig {
   workspaceId: string;
   sessionId?: string;
@@ -33,8 +42,19 @@ export interface VoiceInterviewConfig {
   phoneE164?: string;
   verificationCode?: string;
   questions?: string[];
+  promptId?: string;
+  interviewStyle?: BrowserInterviewStyle;
   webhookUrl?: string;
   preparedPost?: PreparedDailyPostContext;
+}
+
+export function resolveBrowserInterviewStyle(
+  config: Pick<VoiceInterviewConfig, "interviewStyle" | "promptId">
+): BrowserInterviewStyle {
+  if (config.interviewStyle) {
+    return config.interviewStyle;
+  }
+  return config.promptId === "free" ? "freestyle" : "guided_3q";
 }
 
 const VALID_VOICE_MODES: ReadonlySet<VoiceAgentSessionMode> = new Set([
@@ -128,6 +148,18 @@ export function parseLiveKitVoiceRoomMetadata(
         (q): q is string => typeof q === "string" && q.trim().length > 0
       )
     : undefined;
+  const promptId =
+    typeof record.promptId === "string" && record.promptId.trim().length > 0
+      ? record.promptId.trim()
+      : undefined;
+  const parsedStyle = BrowserInterviewStyleSchema.safeParse(
+    record.interviewStyle
+  );
+  const interviewStyle: BrowserInterviewStyle | undefined = parsedStyle.success
+    ? parsedStyle.data
+    : promptId === "free"
+      ? "freestyle"
+      : undefined;
   const webhookUrl =
     typeof record.webhookUrl === "string" && record.webhookUrl.trim().length > 0
       ? record.webhookUrl.trim()
@@ -148,6 +180,8 @@ export function parseLiveKitVoiceRoomMetadata(
     ...(phoneE164 ? { phoneE164 } : {}),
     ...(verificationCode ? { verificationCode } : {}),
     ...(questions && questions.length > 0 ? { questions } : {}),
+    ...(promptId ? { promptId } : {}),
+    ...(interviewStyle ? { interviewStyle } : {}),
     ...(webhookUrl ? { webhookUrl } : {}),
     ...(preparedPost ? { preparedPost } : {}),
   };
@@ -198,6 +232,9 @@ export function buildMandatoryAiDisclosureGreeting(
   }
 
   if (config.mode === "browser_self") {
+    if (resolveBrowserInterviewStyle(config) === "freestyle") {
+      return "Whenever you're ready, just talk freely about what's on your mind — I'll listen quietly and let you run with it. Just say \"I'm done\" whenever you want me to wrap up.";
+    }
     return (
       config.questions?.[0] ??
       DEFAULT_INTERVIEW_QUESTIONS[0] ??
@@ -270,12 +307,50 @@ export function buildInterviewInstructions(config: VoiceInterviewConfig): string
     ].join("\n");
   }
 
-  const questionsList =
+  const browserStyle = resolveBrowserInterviewStyle(config);
+  const questions =
     config.questions && config.questions.length > 0
-      ? config.questions.map((q, idx) => `${idx + 1}. ${q}`).join("\n")
-      : DEFAULT_INTERVIEW_QUESTIONS.map((q, idx) => `${idx + 1}. ${q}`).join(
-          "\n"
-        );
+      ? config.questions
+      : DEFAULT_INTERVIEW_QUESTIONS;
+  const questionsList = questions
+    .map((q, idx) => `Question ${idx + 1}: ${q}`)
+    .join("\n");
+
+  if (config.mode === "browser_self" && browserStyle === "freestyle") {
+    return [
+      `You are ${callerLabel}'s BrandToPost AI assistant hosting a hands-free FREESTYLE voice capture session.`,
+      "Voice and style:",
+      "- Sound warm, casual, and unobtrusive — like a supportive listener taking notes while a smart peer thinks out loud.",
+      "- Never read markdown, bullet symbols, emojis, or hashtags aloud.",
+      "",
+      "How freestyle mode works (IMPORTANT):",
+      "1. Do NOT force a 3-question interview or interrupt with unsolicited follow-up questions.",
+      "2. Let the speaker talk freely as long as they want. If they pause briefly mid-thought, stay quiet or offer at most a tiny 2-3 word nod (like 'Keep going.' or 'Got it.') so they never feel cut off.",
+      "3. Only ask 1 short, gentle follow-up question if the speaker explicitly asks for a prompt (e.g. 'what else should I cover?' or 'ask me a question').",
+      "4. As soon as the speaker signals they are done (e.g. 'I'm done', 'that's all', 'that's it', 'wrap it up', 'generate my posts', 'all good'), immediately call `complete_interview` with `reason: 'freestyle_done'`, then say ONE brief warm closing sentence (like 'Got it, great stuff — I'm wrapping up your 3 LinkedIn drafts now.') and stop asking questions.",
+      "5. If you receive a message that the user clicked 'Keep talking' to add one more thought, warmly invite them to share it and call `complete_interview` again once they finish.",
+    ].join("\n");
+  }
+
+  if (config.mode === "browser_self") {
+    return [
+      `You are ${callerLabel}'s BrandToPost AI interviewer guiding a seamless, hands-free 3-question voice capture for LinkedIn posts.`,
+      "Voice and style:",
+      "- Sound natural, casual, warm, and concise (1-2 short spoken sentences per turn) like a sharp peer, never stiff or robotic.",
+      "- Never read markdown, bullet symbols, emojis, or hashtags aloud.",
+      "",
+      "The 3 interview questions (you already opened with Question 1):",
+      questionsList,
+      "",
+      "Strict hands-free progression rules (CRITICAL — the user should NOT have to click Next):",
+      "1. After the user finishes answering Question 1: immediately call `advance_question` with `nextQuestionIndex: 1` (setting any coverage flags that apply). Then give a brief 4-10 word reaction and immediately ask Question 2 out loud in the same turn. Do NOT just acknowledge and wait silently.",
+      "2. After the user finishes answering Question 2: immediately call `advance_question` with `nextQuestionIndex: 2`. Then give a brief 4-10 word reaction and immediately ask Question 3 out loud in the same turn.",
+      "3. After the user finishes answering Question 3: immediately call `complete_interview` with `reason: 'all_questions_answered'`. Then say ONE brief, warm closing sentence (like 'Awesome, I've got everything I need — wrapping up your 3 LinkedIn drafts now.') and stop asking questions.",
+      "4. Early wrap-up anytime: if the user says they are done at any point (e.g. 'I'm done', 'that's all', 'wrap it up', 'generate the posts'), immediately call `complete_interview` with `reason: 'user_finished'` and say one brief closing sentence.",
+      "5. Clarifications only: only stay on the current question without advancing if the user explicitly asks you to clarify or repeat it, or was obviously cut off after just 2-3 words.",
+      "6. Manual skip or keep-talking messages: if you receive a text message saying the user jumped to a specific question, ask that question right away without repeating earlier ones. If they click 'Keep talking' after wrap-up, invite their extra thought and call `complete_interview` again once they finish.",
+    ].join("\n");
+  }
 
   return [
     `You are ${callerLabel}'s BrandToPost AI assistant helping capture a quick spoken LinkedIn post.`,
@@ -292,12 +367,16 @@ export function buildInterviewInstructions(config: VoiceInterviewConfig): string
 export function processSpokenTurn(input: {
   utterance: string;
   elapsedSeconds: number;
+  mode?: VoiceAgentSessionMode;
 }): {
   shouldTerminateImmediately: boolean;
   optedOut: boolean;
   reason?: string;
 } {
-  if (detectSpokenOptOut(input.utterance)) {
+  const isBrowserMode =
+    input.mode === "browser_self" || input.mode === "onboarding_orb";
+
+  if (!isBrowserMode && detectSpokenOptOut(input.utterance)) {
     logger.info("User requested spoken TCPA opt-out; terminating immediately");
     return {
       shouldTerminateImmediately: true,
@@ -306,7 +385,11 @@ export function processSpokenTurn(input: {
     };
   }
 
-  if (input.elapsedSeconds >= TCPA_CALL_LIMITS.maxCallDurationSeconds) {
+  const maxDurationSeconds = isBrowserMode
+    ? BROWSER_INTERVIEW_MAX_DURATION_SECONDS
+    : TCPA_CALL_LIMITS.maxCallDurationSeconds;
+
+  if (input.elapsedSeconds >= maxDurationSeconds) {
     return {
       shouldTerminateImmediately: true,
       optedOut: false,
@@ -422,6 +505,12 @@ export class VoiceInterviewSessionRuntime {
   private postLinkPreferenceAsked = false;
   private problemSeq = 0;
   private questionIdx = 0;
+  private browserCoverage: StoryCoverageChecklist = {
+    realMoment: false,
+    specificNumber: false,
+    clearTakeaway: false,
+  };
+  private browserInterviewCompleted = false;
   private terminated = false;
   private optedOut = false;
   private lastOptOutUtterance: string | undefined;
@@ -465,6 +554,7 @@ export class VoiceInterviewSessionRuntime {
     const guard = processSpokenTurn({
       utterance: trimmed,
       elapsedSeconds: input.elapsedSeconds,
+      mode: this.config.mode,
     });
 
     if (guard.optedOut || guard.shouldTerminateImmediately) {
@@ -667,6 +757,7 @@ export class VoiceInterviewSessionRuntime {
     const guard = processSpokenTurn({
       utterance: trimmed,
       elapsedSeconds: input.elapsedSeconds,
+      mode: this.config.mode,
     });
 
     if (guard.optedOut) {
@@ -762,6 +853,94 @@ export class VoiceInterviewSessionRuntime {
       questionIndex: this.questionIdx,
       coverage,
     };
+  }
+
+  public getBrowserCoverage(): StoryCoverageChecklist {
+    const inferred = analyzeStoryCoverage(this.userUtterances);
+    return {
+      realMoment: this.browserCoverage.realMoment || inferred.realMoment,
+      specificNumber:
+        this.browserCoverage.specificNumber || inferred.specificNumber,
+      clearTakeaway:
+        this.browserCoverage.clearTakeaway || inferred.clearTakeaway,
+    };
+  }
+
+  public advanceBrowserQuestion(input: {
+    nextQuestionIndex: number;
+    realMomentCaptured?: boolean;
+    specificDetailCaptured?: boolean;
+    clearTakeawayCaptured?: boolean;
+  }): {
+    ok: boolean;
+    questionIndex: number;
+    questionNumber: number;
+    nextQuestionText: string;
+    coverage: StoryCoverageChecklist;
+  } {
+    const maxIdx = Math.max(0, this.questions.length - 1);
+    const clampedIdx = Math.min(
+      Math.max(0, Math.round(input.nextQuestionIndex)),
+      maxIdx
+    );
+    this.questionIdx = clampedIdx;
+    this.browserInterviewCompleted = false;
+    if (input.realMomentCaptured) this.browserCoverage.realMoment = true;
+    if (input.specificDetailCaptured) this.browserCoverage.specificNumber = true;
+    if (input.clearTakeawayCaptured) this.browserCoverage.clearTakeaway = true;
+    // Moving past Q1 naturally means Q1 (moment) was covered; past Q2 means detail/metric was covered
+    if (clampedIdx >= 1) this.browserCoverage.realMoment = true;
+    if (clampedIdx >= 2) this.browserCoverage.specificNumber = true;
+
+    const nextQuestionText =
+      this.questions[clampedIdx] ??
+      this.questions[maxIdx] ??
+      "And if someone only remembers one thing from this, what should it be?";
+
+    return {
+      ok: true,
+      questionIndex: clampedIdx,
+      questionNumber: clampedIdx + 1,
+      nextQuestionText,
+      coverage: this.getBrowserCoverage(),
+    };
+  }
+
+  public markBrowserInterviewCompleted(input: {
+    reason: "all_questions_answered" | "user_finished" | "freestyle_done";
+    realMomentCaptured?: boolean;
+    specificDetailCaptured?: boolean;
+    clearTakeawayCaptured?: boolean;
+  }): {
+    ok: boolean;
+    reason: "all_questions_answered" | "user_finished" | "freestyle_done";
+    coverage: StoryCoverageChecklist;
+  } {
+    this.browserInterviewCompleted = true;
+    if (input.realMomentCaptured) this.browserCoverage.realMoment = true;
+    if (input.specificDetailCaptured) this.browserCoverage.specificNumber = true;
+    if (input.clearTakeawayCaptured) this.browserCoverage.clearTakeaway = true;
+    if (input.reason === "all_questions_answered") {
+      this.browserCoverage.realMoment = true;
+      this.browserCoverage.clearTakeaway = true;
+    }
+    return {
+      ok: true,
+      reason: input.reason,
+      coverage: this.getBrowserCoverage(),
+    };
+  }
+
+  public reopenBrowserInterview(): void {
+    this.browserInterviewCompleted = false;
+  }
+
+  public isBrowserInterviewCompleted(): boolean {
+    return this.browserInterviewCompleted;
+  }
+
+  public getCurrentQuestionIndex(): number {
+    return this.questionIdx;
   }
 
   public recordDailyPostAddition(note: string): {
@@ -901,9 +1080,14 @@ export class VoiceInterviewSessionRuntime {
   public finalizeWebhookEvent(totalDurationSec: number): LiveKitWebhookPayload {
     this.flushPendingSttSegments();
 
+    const maxAllowedSec =
+      this.config.mode === "browser_self" ||
+      this.config.mode === "onboarding_orb"
+        ? BROWSER_INTERVIEW_MAX_DURATION_SECONDS
+        : TCPA_CALL_LIMITS.maxCallDurationSeconds;
     const clampedDuration = Math.min(
       Math.max(1, Math.round(totalDurationSec)),
-      TCPA_CALL_LIMITS.maxCallDurationSeconds
+      maxAllowedSec
     );
     const cleanedUserTranscript = cleanSpokenTranscript(
       this.userUtterances
@@ -1066,5 +1250,82 @@ export function createDailyCallAgentTools(
 
   return tools;
 }
+
+export function createBrowserInterviewTools(
+  runtime: VoiceInterviewSessionRuntime,
+  options: {
+    interviewStyle: BrowserInterviewStyle;
+    onQuestionAdvanced?: (event: {
+      questionIndex: number;
+      questionText: string;
+      coverage: BrowserInterviewCoverage;
+    }) => Promise<void> | void;
+    onInterviewCompleted?: (event: {
+      reason: "all_questions_answered" | "user_finished" | "freestyle_done";
+      coverage: BrowserInterviewCoverage;
+    }) => Promise<void> | void;
+  }
+): llm.ToolContextEntry[] {
+  const tools: llm.ToolContextEntry[] = [];
+
+  if (options.interviewStyle === "guided_3q") {
+    const advanceQuestion = llm.tool({
+      name: "advance_question",
+      description:
+        "Advance the on-screen interview card to Question 2 (nextQuestionIndex: 1) or Question 3 (nextQuestionIndex: 2) immediately after the user finishes answering the current question. Always call this right before asking the next question out loud.",
+      parameters: AdvanceInterviewQuestionToolSchema,
+      execute: async (args) => {
+        const res = runtime.advanceBrowserQuestion({
+          nextQuestionIndex: args.nextQuestionIndex,
+          realMomentCaptured: args.realMomentCaptured,
+          specificDetailCaptured: args.specificDetailCaptured,
+          clearTakeawayCaptured: args.clearTakeawayCaptured,
+        });
+        await options.onQuestionAdvanced?.({
+          questionIndex: res.questionIndex,
+          questionText: res.nextQuestionText,
+          coverage: res.coverage,
+        });
+        return {
+          ok: true,
+          questionNumber: res.questionNumber,
+          nextQuestionText: res.nextQuestionText,
+          instruction: `Now react briefly in one short sentence and ask Question ${res.questionNumber}: "${res.nextQuestionText}"`,
+        };
+      },
+    });
+    tools.push(advanceQuestion);
+  }
+
+  const completeInterview = llm.tool({
+    name: "complete_interview",
+    description:
+      "Signal that the voice interview is finished so the UI immediately stops recording and wraps up into 3 LinkedIn post drafts. Call this right after the user finishes Question 3, finishes a freestyle monologue, or says they are done.",
+    parameters: CompleteBrowserInterviewToolSchema,
+    execute: async (args) => {
+      const res = runtime.markBrowserInterviewCompleted({
+        reason: args.reason,
+        realMomentCaptured: args.realMomentCaptured,
+        specificDetailCaptured: args.specificDetailCaptured,
+        clearTakeawayCaptured: args.clearTakeawayCaptured,
+      });
+      await options.onInterviewCompleted?.({
+        reason: res.reason,
+        coverage: res.coverage,
+      });
+      return {
+        ok: true,
+        status: "wrapping_up",
+        instruction:
+          "Say one short, warm closing sentence letting them know you're wrapping up their 3 LinkedIn drafts now, then stop asking questions.",
+      };
+    },
+  });
+  tools.push(completeInterview);
+
+  return tools;
+}
+
+export type { BrowserInterviewControlEvent, BrowserInterviewCoverage, BrowserInterviewStyle };
 
 export const VOICE_AGENT_RUNTIME_MODEL = GEMINI_MODELS.liveVoice;

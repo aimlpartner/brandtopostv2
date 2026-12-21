@@ -14,11 +14,17 @@ import {
 import * as google from "@livekit/agents-plugin-google";
 import dotenv from "dotenv";
 import {
+  BROWSER_INTERVIEW_CONTROL_TOPIC,
+  BROWSER_INTERVIEW_MAX_DURATION_SECONDS,
+  type BrowserInterviewControlEvent,
+  type BrowserInterviewCoverage,
   buildInterviewInstructions,
   buildVerificationCallScript,
+  createBrowserInterviewTools,
   createDailyCallAgentTools,
   parseLiveKitVoiceRoomMetadata,
   postSignedLiveKitWebhook,
+  resolveBrowserInterviewStyle,
   VOICE_AGENT_RUNTIME_MODEL,
   type VoiceInterviewConfig,
   VoiceInterviewSessionRuntime,
@@ -314,13 +320,63 @@ export default defineAgent({
     const runtime = new VoiceInterviewSessionRuntime(config);
     const started = runtime.start();
     const startedAtMs = Date.now();
+    const isBrowserMode =
+      config.mode === "browser_self" || config.mode === "onboarding_orb";
+    const browserStyle = resolveBrowserInterviewStyle(config);
     let maxCapTimer: ReturnType<typeof setTimeout> | null = null;
     let sessionRef: voice.AgentSession | null = null;
     let finalizePromise: Promise<void> | null = null;
+    let currentAgentState = "initializing";
+    let pendingCompletion: {
+      reason: "all_questions_answered" | "user_finished" | "freestyle_done";
+      coverage: BrowserInterviewCoverage;
+      sawSpeaking: boolean;
+      fallbackTimer: ReturnType<typeof setTimeout> | null;
+      settleTimer: ReturnType<typeof setTimeout> | null;
+    } | null = null;
+    let postCompletionIdleTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearCompletionTimers = () => {
+      if (pendingCompletion?.fallbackTimer) {
+        clearTimeout(pendingCompletion.fallbackTimer);
+      }
+      if (pendingCompletion?.settleTimer) {
+        clearTimeout(pendingCompletion.settleTimer);
+      }
+      pendingCompletion = null;
+      if (postCompletionIdleTimer) {
+        clearTimeout(postCompletionIdleTimer);
+        postCompletionIdleTimer = null;
+      }
+    };
+
+    const publishBrowserInterviewEvent = async (
+      event: BrowserInterviewControlEvent
+    ): Promise<void> => {
+      if (config.mode !== "browser_self") return;
+      try {
+        await ctx.room.localParticipant?.sendText(JSON.stringify(event), {
+          topic: BROWSER_INTERVIEW_CONTROL_TOPIC,
+        });
+        logger.info(
+          {
+            roomName: ctx.room.name,
+            eventType: event.type,
+          },
+          "Published browser interview control event"
+        );
+      } catch (err: unknown) {
+        logger.warn(
+          { err, roomName: ctx.room.name, eventType: event.type },
+          "Failed to publish browser interview control event"
+        );
+      }
+    };
 
     const finalizeAndPostWebhook = (reason: string): Promise<void> => {
       if (finalizePromise) return finalizePromise;
       finalizePromise = (async () => {
+        clearCompletionTimers();
         if (maxCapTimer) {
           clearTimeout(maxCapTimer);
           maxCapTimer = null;
@@ -405,6 +461,38 @@ export default defineAgent({
     });
     sessionRef = session;
 
+    const emitInterviewCompletedNow = (
+      reason: "all_questions_answered" | "user_finished" | "freestyle_done",
+      coverage: BrowserInterviewCoverage
+    ) => {
+      if (pendingCompletion?.fallbackTimer) {
+        clearTimeout(pendingCompletion.fallbackTimer);
+      }
+      if (pendingCompletion?.settleTimer) {
+        clearTimeout(pendingCompletion.settleTimer);
+      }
+      pendingCompletion = null;
+
+      void publishBrowserInterviewEvent({
+        type: "interview_completed",
+        reason,
+        coverage,
+      });
+
+      if (postCompletionIdleTimer) {
+        clearTimeout(postCompletionIdleTimer);
+      }
+      // Safety cleanup if browser tab disappears without disconnecting
+      postCompletionIdleTimer = setTimeout(() => {
+        void (async () => {
+          await finalizeAndPostWebhook("browser_post_complete_idle");
+          await session.close().catch(() => undefined);
+          await hangupRoom(ctx);
+          ctx.shutdown("browser_post_complete_idle");
+        })();
+      }, 90_000);
+    };
+
     const interviewer = new voice.Agent({
       instructions: buildInterviewInstructions(config),
       ...(config.mode === "daily_phone_call"
@@ -413,7 +501,42 @@ export default defineAgent({
               includeEndCall: isSipMode,
             }),
           }
-        : {}),
+        : config.mode === "browser_self"
+          ? {
+              tools: createBrowserInterviewTools(runtime, {
+                interviewStyle: browserStyle,
+                onQuestionAdvanced: async ({
+                  questionIndex,
+                  questionText,
+                  coverage,
+                }) => {
+                  await publishBrowserInterviewEvent({
+                    type: "question_advanced",
+                    questionIndex,
+                    questionText,
+                    coverage,
+                  });
+                },
+                onInterviewCompleted: ({ reason, coverage }) => {
+                  clearCompletionTimers();
+                  pendingCompletion = {
+                    reason,
+                    coverage,
+                    sawSpeaking: false,
+                    fallbackTimer: setTimeout(() => {
+                      if (pendingCompletion) {
+                        emitInterviewCompletedNow(
+                          pendingCompletion.reason,
+                          pendingCompletion.coverage
+                        );
+                      }
+                    }, 6500),
+                    settleTimer: null,
+                  };
+                },
+              }),
+            }
+          : {}),
     });
 
     const handleTerminationTurn = (turn: {
@@ -449,14 +572,24 @@ export default defineAgent({
 
       if (turn.terminated && turn.reason === "MAX_CALL_DURATION_REACHED") {
         void (async () => {
+          const closingText = isBrowserMode
+            ? "Thanks for sharing. We hit our 10-minute session limit, and I'm wrapping up your LinkedIn drafts now."
+            : "Got it, thanks for sharing. I'm wrapping up your LinkedIn draft now. Goodbye.";
           await session
             .generateReply({
-              instructions:
-                'Speak this brief closing verbatim and nothing else: "Got it, thanks for sharing. I\'m wrapping up your LinkedIn draft now. Goodbye."',
+              instructions: `Speak this brief closing verbatim and nothing else: "${closingText}"`,
               allowInterruptions: false,
             })
             .waitForPlayout()
             .catch(() => undefined);
+          if (config.mode === "browser_self") {
+            await publishBrowserInterviewEvent({
+              type: "interview_completed",
+              reason: "max_duration_reached",
+              coverage: runtime.getBrowserCoverage(),
+            });
+            await sleep(400);
+          }
           await finalizeAndPostWebhook("max_call_duration");
           await session.close().catch(() => undefined);
           await hangupRoom(ctx);
@@ -464,6 +597,37 @@ export default defineAgent({
         })();
       }
     };
+
+    session.on(
+      voice.AgentSessionEventTypes.AgentStateChanged,
+      (ev: voice.AgentStateChangedEvent) => {
+        currentAgentState = ev.newState;
+        if (!pendingCompletion) return;
+
+        if (ev.newState === "speaking") {
+          pendingCompletion.sawSpeaking = true;
+          if (pendingCompletion.settleTimer) {
+            clearTimeout(pendingCompletion.settleTimer);
+            pendingCompletion.settleTimer = null;
+          }
+        } else if (
+          pendingCompletion.sawSpeaking &&
+          (ev.newState === "listening" || ev.newState === "idle")
+        ) {
+          if (pendingCompletion.settleTimer) {
+            clearTimeout(pendingCompletion.settleTimer);
+          }
+          pendingCompletion.settleTimer = setTimeout(() => {
+            if (pendingCompletion) {
+              emitInterviewCompletedNow(
+                pendingCompletion.reason,
+                pendingCompletion.coverage
+              );
+            }
+          }, 350);
+        }
+      }
+    );
 
     session.on(
       voice.AgentSessionEventTypes.ConversationItemAdded,
@@ -474,6 +638,11 @@ export default defineAgent({
 
         const elapsedSeconds = Math.round((Date.now() - startedAtMs) / 1000);
         if (ev.item.role === "user") {
+          if (config.mode === "browser_self" && postCompletionIdleTimer) {
+            clearTimeout(postCompletionIdleTimer);
+            postCompletionIdleTimer = null;
+            runtime.reopenBrowserInterview();
+          }
           const turn = runtime.recordCommittedUserTurn({
             text,
             elapsedSeconds,
@@ -484,6 +653,21 @@ export default defineAgent({
             text,
             elapsedSeconds,
           });
+          if (
+            pendingCompletion &&
+            !pendingCompletion.sawSpeaking &&
+            !pendingCompletion.settleTimer &&
+            currentAgentState !== "speaking"
+          ) {
+            pendingCompletion.settleTimer = setTimeout(() => {
+              if (pendingCompletion && currentAgentState !== "speaking") {
+                emitInterviewCompletedNow(
+                  pendingCompletion.reason,
+                  pendingCompletion.coverage
+                );
+              }
+            }, 1200);
+          }
         }
       }
     );
@@ -532,14 +716,12 @@ export default defineAgent({
       void finalizeAndPostWebhook("session_closed");
     });
 
-    const isBrowserMode =
-      config.mode === "browser_self" || config.mode === "onboarding_orb";
     const maxDurationMs = isBrowserMode
-      ? 600_000
+      ? BROWSER_INTERVIEW_MAX_DURATION_SECONDS * 1000
       : TCPA_CALL_LIMITS.maxCallDurationSeconds * 1000;
     const capReason = isBrowserMode ? "hard_timer_600s" : "hard_timer_180s";
     const capClosingText = isBrowserMode
-      ? "Thanks for sharing. We hit our 10-minute session limit, and you can finish generating your drafts now. Goodbye."
+      ? "Thanks for sharing. We hit our 10-minute session limit, and I'm wrapping up your LinkedIn drafts now."
       : "Thanks for sharing. We hit our 3-minute call limit, and your LinkedIn drafts are being generated now. Goodbye.";
 
     maxCapTimer = setTimeout(() => {
@@ -551,6 +733,14 @@ export default defineAgent({
           })
           .waitForPlayout()
           .catch(() => undefined);
+        if (config.mode === "browser_self") {
+          await publishBrowserInterviewEvent({
+            type: "interview_completed",
+            reason: "max_duration_reached",
+            coverage: runtime.getBrowserCoverage(),
+          });
+          await sleep(400);
+        }
         await finalizeAndPostWebhook(capReason);
         await session.close().catch(() => undefined);
         await hangupRoom(ctx);

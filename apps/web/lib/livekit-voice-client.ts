@@ -1,6 +1,10 @@
 "use client";
 
 import {
+  BrowserInterviewControlEventSchema,
+  type BrowserInterviewControlEvent,
+} from "@brandtopost/contracts";
+import {
   Room,
   RoomEvent,
   Track,
@@ -18,6 +22,12 @@ export type GeminiVoiceClientState =
   | "disconnected"
   | "error";
 
+export type GeminiAgentTurnState =
+  | "initializing"
+  | "listening"
+  | "thinking"
+  | "speaking";
+
 export interface GeminiTranscriptEvent {
   segmentId: string;
   speaker: "USER" | "AI";
@@ -27,8 +37,11 @@ export interface GeminiTranscriptEvent {
 
 export interface LiveKitGeminiVoiceCallbacks {
   onStateChange?: (state: GeminiVoiceClientState) => void;
+  onAgentTurnStateChange?: (turnState: GeminiAgentTurnState) => void;
+  onInterviewControl?: (event: BrowserInterviewControlEvent) => void;
   onTranscript?: (evt: GeminiTranscriptEvent) => void;
   onFallbackNeeded?: (reason: string) => void;
+  onAgentEnded?: (reason: string) => void;
   onError?: (message: string, isMicDenied: boolean) => void;
   onAudioPlaybackBlocked?: (blocked: boolean) => void;
   onMicLevel?: (level: number) => void;
@@ -416,7 +429,18 @@ export class LiveKitGeminiVoiceClient {
     };
 
     const isReadyAgentState = (state: string | undefined): boolean =>
-      state === "listening" || state === "speaking";
+      state === "listening" || state === "speaking" || state === "thinking";
+
+    const emitAgentTurnState = (rawState: string | undefined) => {
+      if (
+        rawState === "initializing" ||
+        rawState === "listening" ||
+        rawState === "thinking" ||
+        rawState === "speaking"
+      ) {
+        this.callbacks.onAgentTurnStateChange?.(rawState);
+      }
+    };
 
     room.on(
       RoomEvent.TrackSubscribed,
@@ -441,12 +465,11 @@ export class LiveKitGeminiVoiceClient {
       (changedAttributes: Record<string, string>, participant: Participant) => {
         if (this.disconnected) return;
         if (participant.identity === room.localParticipant.identity) return;
-        if (
-          isReadyAgentState(
-            changedAttributes["lk.agent.state"] ??
-              participant.attributes["lk.agent.state"]
-          )
-        ) {
+        const agentState =
+          changedAttributes["lk.agent.state"] ??
+          participant.attributes["lk.agent.state"];
+        emitAgentTurnState(agentState);
+        if (isReadyAgentState(agentState)) {
           markAgentReady();
         }
       }
@@ -455,9 +478,14 @@ export class LiveKitGeminiVoiceClient {
     room.on(RoomEvent.ParticipantDisconnected, () => {
       if (this.disconnected) return;
       if (room.remoteParticipants.size === 0) {
+        const wasReady = this.agentReady;
         this.clearAgentJoinTimer();
         void this.disconnect().then(() => {
-          this.callbacks.onFallbackNeeded?.("agent_disconnected");
+          if (wasReady) {
+            this.callbacks.onAgentEnded?.("agent_disconnected");
+          } else {
+            this.callbacks.onFallbackNeeded?.("agent_disconnected");
+          }
         });
       }
     });
@@ -468,13 +496,40 @@ export class LiveKitGeminiVoiceClient {
     });
 
     room.on(RoomEvent.Disconnected, () => {
+      const wasReady = this.agentReady;
       this.clearAgentJoinTimer();
       this.cleanupMicMonitor();
       this.cleanupAudioElements();
       if (!this.disconnected) {
         this.disconnected = true;
+        this.agentReady = false;
         this.callbacks.onAudioPlaybackBlocked?.(false);
         this.callbacks.onStateChange?.("disconnected");
+        if (wasReady) {
+          this.callbacks.onAgentEnded?.("room_disconnected");
+        }
+      }
+    });
+
+    // Structured BrandToPost interview control events (`btp.interview`)
+    room.registerTextStreamHandler("btp.interview", async (reader) => {
+      if (this.disconnected) return;
+      let raw = "";
+      try {
+        for await (const chunk of reader) {
+          if (this.disconnected) return;
+          raw += chunk;
+        }
+        const trimmed = raw.trim();
+        if (!trimmed || this.disconnected) return;
+        const json: unknown = JSON.parse(trimmed);
+        const parsed = BrowserInterviewControlEventSchema.safeParse(json);
+        if (parsed.success) {
+          markAgentReady();
+          this.callbacks.onInterviewControl?.(parsed.data);
+        }
+      } catch {
+        // Ignore malformed control payload or stream cancelled on disconnect
       }
     });
 
@@ -610,7 +665,9 @@ export class LiveKitGeminiVoiceClient {
 
       // Attach any already-present remote audio tracks or ready agent state
       for (const remote of room.remoteParticipants.values()) {
-        if (isReadyAgentState(remote.attributes["lk.agent.state"])) {
+        const initialAgentState = remote.attributes["lk.agent.state"];
+        emitAgentTurnState(initialAgentState);
+        if (isReadyAgentState(initialAgentState)) {
           markAgentReady();
         }
         for (const pub of remote.audioTrackPublications.values()) {

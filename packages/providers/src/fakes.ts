@@ -1023,6 +1023,8 @@ export class FakeVoiceAgentAdapter implements VoiceAgentPort {
     founderName?: string;
     questions?: string[];
     sessionId?: string;
+    promptId?: string;
+    interviewStyle?: "guided_3q" | "freestyle";
   }) {
     const roomName = `btp_${input.sessionKind}_${input.workspaceId.slice(0, 8)}`;
     return {
