@@ -1,6 +1,36 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createMicLevelMonitor } from "@/lib/livekit-voice-client";
+
+type SupportedUploadMime = "audio/webm" | "audio/mp4" | "audio/ogg";
+
+const PREFERRED_AUDIO_MIMES = [
+  "audio/webm;codecs=opus",
+  "audio/webm",
+  "audio/mp4",
+  "audio/ogg;codecs=opus",
+];
+
+function selectSupportedRecorderMime(): string | undefined {
+  if (typeof MediaRecorder === "undefined") return undefined;
+  for (const candidate of PREFERRED_AUDIO_MIMES) {
+    if (
+      typeof MediaRecorder.isTypeSupported === "function" &&
+      MediaRecorder.isTypeSupported(candidate)
+    ) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+function normalizeUploadMime(raw: string | undefined): SupportedUploadMime {
+  const base = (raw ?? "audio/webm").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (base === "audio/mp4" || base === "audio/m4a") return "audio/mp4";
+  if (base === "audio/ogg") return "audio/ogg";
+  return "audio/webm";
+}
 
 export function ExecVoiceRecorder({
   token,
@@ -19,77 +49,24 @@ export function ExecVoiceRecorder({
     "idle" | "recording" | "uploading" | "done"
   >(initiallyUsed ? "done" : "idle");
   const [seconds, setSeconds] = useState<number>(0);
+  const [micLevel, setMicLevel] = useState<number>(0);
+  const [hasDetectedMicSignal, setHasDetectedMicSignal] =
+    useState<boolean>(false);
   const [optionalSummary, setOptionalSummary] = useState<string>("");
+  const [showTextFallback, setShowTextFallback] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mimeTypeRef = useRef<SupportedUploadMime>("audio/webm");
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
+  const micMonitorCleanupRef = useRef<(() => void) | null>(null);
+  const submittingRef = useRef<boolean>(false);
 
-  useEffect(() => {
-    if (stage !== "recording") return;
-    const interval = window.setInterval(() => {
-      setSeconds((s) => {
-        if (s >= 120) {
-          void handleStopAndSubmit();
-          return s;
-        }
-        return s + 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(interval);
-  }, [stage]);
-
-  useEffect(() => {
-    return () => {
-      if (streamRef.current) {
-        for (const t of streamRef.current.getTracks()) {
-          t.stop();
-        }
-      }
-    };
-  }, []);
-
-  async function handleStartRecording() {
-    setErrorMsg(null);
-    setSeconds(0);
-    chunksRef.current = [];
-
-    if (
-      typeof navigator !== "undefined" &&
-      navigator.mediaDevices?.getUserMedia &&
-      typeof MediaRecorder !== "undefined"
-    ) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
-        });
-        streamRef.current = stream;
-        const recorder = new MediaRecorder(stream);
-        recorder.ondataavailable = (evt) => {
-          if (evt.data.size > 0) {
-            chunksRef.current.push(evt.data);
-          }
-        };
-        recorder.start(250);
-        mediaRecorderRef.current = recorder;
-      } catch {
-        // Browser mic permission unavailable; proceed with timer + optional text/synthetic audio buffer
-      }
-    }
-
-    setStage("recording");
-  }
-
-  async function handleStopAndSubmit() {
-    setErrorMsg(null);
-    setStage("uploading");
-
-    if (
-      mediaRecorderRef.current &&
-      mediaRecorderRef.current.state !== "inactive"
-    ) {
-      mediaRecorderRef.current.stop();
+  const releaseMediaResources = useCallback(() => {
+    if (micMonitorCleanupRef.current) {
+      micMonitorCleanupRef.current();
+      micMonitorCleanupRef.current = null;
     }
     if (streamRef.current) {
       for (const t of streamRef.current.getTracks()) {
@@ -97,22 +74,85 @@ export function ExecVoiceRecorder({
       }
       streamRef.current = null;
     }
+    setMicLevel(0);
+  }, []);
 
-    const audioBlob =
-      chunksRef.current.length > 0
-        ? new Blob(chunksRef.current, { type: "audio/webm" })
-        : new Blob(["btp-synthetic-voice-note"], { type: "audio/webm" });
+  useEffect(() => {
+    return () => {
+      const rec = mediaRecorderRef.current;
+      if (rec && rec.state !== "inactive") {
+        try {
+          rec.stop();
+        } catch {
+          // ignore
+        }
+      }
+      releaseMediaResources();
+    };
+  }, [releaseMediaResources]);
+
+  const handleStopAndSubmit = useCallback(async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setErrorMsg(null);
+    setStage("uploading");
 
     try {
-      const urlRes = await fetch(`/api/public/voice/${encodeURIComponent(token)}/upload-url`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mimeType: "audio/webm",
-          byteLength: Math.max(audioBlob.size, 1024),
-        }),
-      });
-      const urlJson = (await urlRes.json()) as {
+      const recorder = mediaRecorderRef.current;
+      if (recorder && recorder.state !== "inactive") {
+        await new Promise<void>((resolve) => {
+          recorder.addEventListener("stop", () => resolve(), { once: true });
+          try {
+            recorder.requestData();
+          } catch {
+            // ignore
+          }
+          try {
+            recorder.stop();
+          } catch {
+            resolve();
+          }
+        });
+      }
+      mediaRecorderRef.current = null;
+      releaseMediaResources();
+
+      const mimeType = mimeTypeRef.current;
+      const recordedChunks = [...chunksRef.current];
+      chunksRef.current = [];
+
+      const recordedBlob =
+        recordedChunks.length > 0
+          ? new Blob(recordedChunks, { type: mimeType })
+          : null;
+      const hasRealAudio = Boolean(recordedBlob && recordedBlob.size >= 256);
+      const trimmedSummary = optionalSummary.trim();
+
+      if (!hasRealAudio && trimmedSummary.length < 15) {
+        setErrorMsg(
+          "No audio was captured — check your microphone and try again, or type your answer below."
+        );
+        setShowTextFallback(true);
+        setStage("idle");
+        return;
+      }
+
+      const uploadBlob = hasRealAudio
+        ? recordedBlob!
+        : new Blob([trimmedSummary], { type: mimeType });
+
+      const urlRes = await fetch(
+        `/api/public/voice/${encodeURIComponent(token)}/upload-url`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mimeType,
+            byteLength: Math.max(uploadBlob.size, 256),
+          }),
+        }
+      );
+      const urlJson = (await urlRes.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
         uploadUrl?: string;
@@ -129,11 +169,17 @@ export function ExecVoiceRecorder({
         ? `${new URL(urlJson.uploadUrl).pathname}${new URL(urlJson.uploadUrl).search}`
         : urlJson.uploadUrl;
 
-      await fetch(targetPutUrl, {
+      const putRes = await fetch(targetPutUrl, {
         method: "PUT",
-        headers: { "Content-Type": "audio/webm" },
-        body: audioBlob,
+        headers: { "Content-Type": mimeType },
+        body: uploadBlob,
       });
+
+      if (!putRes.ok) {
+        setErrorMsg("Failed to upload your voice recording. Please try again.");
+        setStage("idle");
+        return;
+      }
 
       const compRes = await fetch(
         `/api/public/voice/${encodeURIComponent(token)}/complete`,
@@ -142,8 +188,8 @@ export function ExecVoiceRecorder({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             audioR2Key: urlJson.audioR2Key,
-            durationSec: Math.max(seconds, 45),
-            spokenTranscriptHint: optionalSummary.trim() || undefined,
+            durationSec: Math.max(seconds, 1),
+            spokenTranscriptHint: trimmedSummary || undefined,
           }),
         }
       );
@@ -161,6 +207,91 @@ export function ExecVoiceRecorder({
     } catch {
       setErrorMsg("Network error while uploading your voice note.");
       setStage("idle");
+    } finally {
+      submittingRef.current = false;
+    }
+  }, [optionalSummary, releaseMediaResources, seconds, token]);
+
+  useEffect(() => {
+    if (stage !== "recording") return;
+    const interval = window.setInterval(() => {
+      setSeconds((s) => {
+        if (s >= 120) {
+          void handleStopAndSubmit();
+          return s;
+        }
+        return s + 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [stage, handleStopAndSubmit]);
+
+  async function handleStartRecording() {
+    setErrorMsg(null);
+    setSeconds(0);
+    setHasDetectedMicSignal(false);
+    chunksRef.current = [];
+
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      setErrorMsg(
+        "Microphone recording is unavailable in this browser — type your answer below instead."
+      );
+      setShowTextFallback(true);
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      streamRef.current = stream;
+
+      const selectedMime = selectSupportedRecorderMime();
+      const recorder = selectedMime
+        ? new MediaRecorder(stream, { mimeType: selectedMime })
+        : new MediaRecorder(stream);
+
+      mimeTypeRef.current = normalizeUploadMime(
+        selectedMime || recorder.mimeType
+      );
+
+      recorder.ondataavailable = (evt) => {
+        if (evt.data && evt.data.size > 0) {
+          chunksRef.current.push(evt.data);
+        }
+      };
+
+      micMonitorCleanupRef.current = createMicLevelMonitor(stream, (level) => {
+        setMicLevel(level);
+        if (level > 0.04) {
+          setHasDetectedMicSignal(true);
+        }
+      });
+
+      recorder.start(250);
+      mediaRecorderRef.current = recorder;
+      setStage("recording");
+    } catch (err) {
+      releaseMediaResources();
+      const isDenied =
+        err instanceof Error &&
+        (err.name === "NotAllowedError" ||
+          err.name === "PermissionDeniedError" ||
+          /permission|denied|not allowed/i.test(err.message));
+      setErrorMsg(
+        isDenied
+          ? "Microphone permission was denied — allow mic access to record, or type your answer below."
+          : "Could not access your microphone — check your audio device, or type your answer below."
+      );
+      setShowTextFallback(true);
     }
   }
 
@@ -200,8 +331,8 @@ export function ExecVoiceRecorder({
               ✓ Voice Note Sent to {senderName}
             </div>
             <p className="text-xs text-muted leading-relaxed">
-              Your answer is being transcribed via Deepgram Nova-3 and turned
-              into draft LinkedIn posts for review. You can close this tab.
+              Your answer is being transcribed and turned into draft LinkedIn
+              posts for review. You can close this tab.
             </p>
           </div>
         ) : stage === "recording" ? (
@@ -212,17 +343,37 @@ export function ExecVoiceRecorder({
                 <span className="text-xs font-semibold text-ink">
                   Recording…
                 </span>
-                <div className="flex items-center gap-1 h-4 px-1 rec-active">
-                  <span className="eq-bar w-0.5 h-3 bg-ink/60 rounded-full" />
-                  <span className="eq-bar w-0.5 h-4 bg-ink/80 rounded-full" />
-                  <span className="eq-bar w-0.5 h-2.5 bg-ink/60 rounded-full" />
-                  <span className="eq-bar w-0.5 h-4 bg-ink/80 rounded-full" />
+                <div
+                  aria-label="Microphone input level"
+                  className="flex items-center gap-1 h-4 px-1"
+                >
+                  {[0.6, 0.95, 1, 0.7].map((weight, idx) => {
+                    const barHeightPx = Math.round(
+                      3 + Math.min(1, micLevel * weight * 1.35) * 13
+                    );
+                    return (
+                      <span
+                        key={idx}
+                        style={{ height: `${barHeightPx}px` }}
+                        className={`w-0.5 rounded-full transition-[height] duration-75 ${
+                          micLevel > 0.04 ? "bg-cobalt" : "bg-ink/35"
+                        }`}
+                      />
+                    );
+                  })}
                 </div>
               </div>
               <span className="font-mono text-xs text-ink">
                 {mm}:{ss} / 02:00
               </span>
             </div>
+
+            {seconds >= 6 && !hasDetectedMicSignal && (
+              <div className="text-[11.5px] text-amber-800 bg-amber-50 border border-amber-200/80 rounded-lg px-3 py-1.5">
+                No microphone audio detected yet — check your mic input or type
+                your key points below.
+              </div>
+            )}
 
             <textarea
               rows={3}
@@ -243,7 +394,7 @@ export function ExecVoiceRecorder({
         ) : (
           <div className="space-y-3 text-center">
             {errorMsg && (
-              <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+              <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 text-left">
                 {errorMsg}
               </div>
             )}
@@ -269,6 +420,28 @@ export function ExecVoiceRecorder({
                   : "Tap to Record Answer"}
               </span>
             </button>
+
+            {showTextFallback && stage === "idle" && (
+              <div className="space-y-2.5 pt-2 text-left">
+                <textarea
+                  rows={3}
+                  value={optionalSummary}
+                  onChange={(e) => setOptionalSummary(e.target.value)}
+                  placeholder="Or type a short answer here instead…"
+                  className="clean-input w-full rounded-xl px-3 py-2 text-xs text-ink bg-white resize-none"
+                />
+                {optionalSummary.trim().length >= 15 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleStopAndSubmit()}
+                    className="w-full py-2.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-semibold text-ink transition-colors cursor-pointer"
+                  >
+                    Send Written Answer →
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="text-[11px] text-muted">
               Encrypted direct upload · Auto-purged after 30 days
             </div>

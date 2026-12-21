@@ -291,6 +291,9 @@ export default defineAgent({
       await session.start({
         agent: verifier,
         room: ctx.room,
+        inputOptions: {
+          participantIdentity: participant.identity,
+        },
       });
 
       const script = buildVerificationCallScript(config);
@@ -486,11 +489,35 @@ export default defineAgent({
     );
 
     session.on(
+      voice.AgentSessionEventTypes.Error,
+      (ev: voice.ErrorEvent) => {
+        logger.error(
+          {
+            err: ev.error,
+            source: ev.source,
+            mode: config.mode,
+            roomName: ctx.room.name,
+          },
+          "Voice AgentSession error"
+        );
+      }
+    );
+
+    session.on(
       voice.AgentSessionEventTypes.UserInputTranscribed,
       (ev: voice.UserInputTranscribedEvent) => {
         if (!ev.isFinal) return;
         const utterance = ev.transcript.trim();
         if (!utterance) return;
+
+        logger.info(
+          {
+            mode: config.mode,
+            roomName: ctx.room.name,
+            chars: utterance.length,
+          },
+          "User input transcribed"
+        );
 
         const elapsedSeconds = Math.round((Date.now() - startedAtMs) / 1000);
         const turn = runtime.bufferFinalSttSegment({
@@ -505,22 +532,44 @@ export default defineAgent({
       void finalizeAndPostWebhook("session_closed");
     });
 
+    const isBrowserMode =
+      config.mode === "browser_self" || config.mode === "onboarding_orb";
+    const maxDurationMs = isBrowserMode
+      ? 600_000
+      : TCPA_CALL_LIMITS.maxCallDurationSeconds * 1000;
+    const capReason = isBrowserMode ? "hard_timer_600s" : "hard_timer_180s";
+    const capClosingText = isBrowserMode
+      ? "Thanks for sharing. We hit our 10-minute session limit, and you can finish generating your drafts now. Goodbye."
+      : "Thanks for sharing. We hit our 3-minute call limit, and your LinkedIn drafts are being generated now. Goodbye.";
+
     maxCapTimer = setTimeout(() => {
       void (async () => {
         await session
           .generateReply({
-            instructions:
-              'Speak this brief closing verbatim and nothing else: "Thanks for sharing. We hit our 3-minute call limit, and your LinkedIn drafts are being generated now. Goodbye."',
-            allowInterruptions: false,
+            instructions: `Speak this brief closing verbatim and nothing else: "${capClosingText}"`,
+            allowInterruptions: true,
           })
           .waitForPlayout()
           .catch(() => undefined);
-        await finalizeAndPostWebhook("hard_timer_180s");
+        await finalizeAndPostWebhook(capReason);
         await session.close().catch(() => undefined);
         await hangupRoom(ctx);
-        ctx.shutdown("hard_timer_180s");
+        ctx.shutdown(capReason);
       })();
-    }, TCPA_CALL_LIMITS.maxCallDurationSeconds * 1000);
+    }, maxDurationMs);
+
+    ctx.room.on("trackSubscribed", (_track, publication, remote) => {
+      logger.info(
+        {
+          roomName: ctx.room.name,
+          mode: config.mode,
+          participantIdentity: remote.identity,
+          trackSid: publication.sid,
+          source: publication.source,
+        },
+        "Subscribed to remote participant track"
+      );
+    });
 
     ctx.room.on("participantDisconnected", (disconnected) => {
       if (disconnected.identity === participant.identity) {
@@ -539,6 +588,9 @@ export default defineAgent({
     await session.start({
       agent: interviewer,
       room: ctx.room,
+      inputOptions: {
+        participantIdentity: participant.identity,
+      },
     });
 
     await session

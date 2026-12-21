@@ -139,7 +139,14 @@ export type LiveKitWebhookPayload = z.infer<typeof LiveKitWebhookPayloadSchema>;
 
 export const PublicVoiceUploadUrlRequestSchema = z.object({
   mimeType: z
-    .enum(["audio/webm", "audio/mp4", "audio/m4a", "audio/mpeg", "audio/wav"])
+    .enum([
+      "audio/webm",
+      "audio/mp4",
+      "audio/m4a",
+      "audio/mpeg",
+      "audio/wav",
+      "audio/ogg",
+    ])
     .default("audio/webm"),
   byteLength: z
     .number()

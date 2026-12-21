@@ -2205,9 +2205,17 @@ export async function createPublicVoiceUploadUrlWorkflow(input: {
     };
   }
 
-  const ext = input.mimeType.includes("mp4") || input.mimeType.includes("m4a")
-    ? "m4a"
-    : "webm";
+  const mimeLower = input.mimeType.toLowerCase();
+  const ext =
+    mimeLower.includes("mp4") || mimeLower.includes("m4a")
+      ? "m4a"
+      : mimeLower.includes("ogg")
+        ? "ogg"
+        : mimeLower.includes("wav")
+          ? "wav"
+          : mimeLower.includes("mpeg")
+            ? "mp3"
+            : "webm";
   const key = R2_KEYS.voiceRawAudio(link.workspaceId, link.targetId, ext);
   const presigned = await getProviders().storage.createPresignedUploadUrl({
     key,
@@ -2236,18 +2244,49 @@ export async function runTranscribeExecLinkWorkflow(input: {
     expiresInSec: 3600,
   });
 
-  const dg = await providers.transcriber.transcribeAudioUrl(
-    signedDownload.downloadUrl
-  );
+  const hint = input.spokenTranscriptHint?.trim() ?? "";
+  let spokenText = "";
+  let transcribedDurationSec: number | undefined;
+
+  try {
+    const dg = await providers.transcriber.transcribeAudioUrl(
+      signedDownload.downloadUrl
+    );
+    spokenText = dg.text.replace(/\s*\[source:[^\]]+\]\s*$/, "").trim();
+    transcribedDurationSec = dg.durationSec;
+  } catch (err) {
+    if (hint.length < 10) {
+      throw err;
+    }
+    logger.warn(
+      { workspaceId: input.workspaceId, voiceSessionId: input.voiceSessionId, err },
+      "Audio transcription failed; falling back to typed summary note"
+    );
+  }
 
   const state = getOrCreateVoiceAndTeamState(input.workspaceId);
   const existing = state.recordings.find((r) => r.id === input.voiceSessionId);
   const speaker = existing?.speaker ?? "Executive";
 
-  const cleanTranscript =
-    input.spokenTranscriptHint && input.spokenTranscriptHint.trim().length > 15
-      ? input.spokenTranscriptHint.trim()
-      : dg.text.replace(/\s*\[source:[^\]]+\]\s*$/, "").trim();
+  let cleanTranscript = "";
+  if (spokenText && hint) {
+    cleanTranscript = spokenText.toLowerCase().includes(hint.toLowerCase())
+      ? spokenText
+      : `${spokenText}\n\nAdditional notes: ${hint}`;
+  } else if (spokenText) {
+    cleanTranscript = spokenText;
+  } else if (hint.length >= 10) {
+    cleanTranscript = hint;
+  }
+
+  if (!cleanTranscript) {
+    throw new ProviderError({
+      category: "USER_ACTION_REQUIRED",
+      code: "EMPTY_VOICE_TRANSCRIPT",
+      message: "Recording contained no audible speech",
+      retryable: false,
+    });
+  }
 
   updateVoiceAndTeamState(input.workspaceId, (draft) => {
     const rec = draft.recordings.find((r) => r.id === input.voiceSessionId);
@@ -2263,7 +2302,7 @@ export async function runTranscribeExecLinkWorkflow(input: {
     title: `${speaker} · Phone reply`,
     speakerName: speaker,
     sourceLabel: "No-login phone link",
-    durationSec: input.durationSecHint ?? dg.durationSec,
+    durationSec: input.durationSecHint ?? transcribedDurationSec ?? 60,
   });
 }
 
@@ -2288,7 +2327,6 @@ export async function completePublicVoiceUploadWorkflow(input: {
     return { ok: false, error: "Recording has already been submitted." };
   }
 
-  markPublicMagicLinkUsed(input.rawToken);
   updateVoiceAndTeamState(link.workspaceId, (draft) => {
     const rec = draft.recordings.find((r) => r.id === link.targetId);
     if (rec) {
@@ -2301,29 +2339,41 @@ export async function completePublicVoiceUploadWorkflow(input: {
 
   const providers = getProviders();
   const idempotencyKey = `transcribe:${link.workspaceId}:${link.targetId}`;
-  await providers.jobQueue.enqueue(
-    TASK_IDS.voiceTranscribeExecLink,
-    {
-      workspaceId: link.workspaceId,
-      correlationId: getCorrelationId(),
-      voiceSessionId: link.targetId,
-      audioR2Key: input.audioR2Key,
-      durationSecHint: input.durationSec,
-      spokenTranscriptHint: input.spokenTranscriptHint,
-    },
-    { idempotencyKey }
-  );
+  try {
+    await providers.jobQueue.enqueue(
+      TASK_IDS.voiceTranscribeExecLink,
+      {
+        workspaceId: link.workspaceId,
+        correlationId: getCorrelationId(),
+        voiceSessionId: link.targetId,
+        audioR2Key: input.audioR2Key,
+        durationSecHint: input.durationSec,
+        spokenTranscriptHint: input.spokenTranscriptHint,
+      },
+      { idempotencyKey }
+    );
 
-  // In fake mode without an active microtask runner, run inline so /v/[token] immediately populates /voice!
-  if (providers.mode === "fake") {
-    await runTranscribeExecLinkWorkflow({
-      workspaceId: link.workspaceId,
-      voiceSessionId: link.targetId,
-      audioR2Key: input.audioR2Key,
-      durationSecHint: input.durationSec,
-      spokenTranscriptHint: input.spokenTranscriptHint,
+    // In fake mode without an active microtask runner, run inline so /v/[token] immediately populates /voice!
+    if (providers.mode === "fake") {
+      await runTranscribeExecLinkWorkflow({
+        workspaceId: link.workspaceId,
+        voiceSessionId: link.targetId,
+        audioR2Key: input.audioR2Key,
+        durationSecHint: input.durationSec,
+        spokenTranscriptHint: input.spokenTranscriptHint,
+      });
+    }
+  } catch (err) {
+    updateVoiceAndTeamState(link.workspaceId, (draft) => {
+      const rec = draft.recordings.find((r) => r.id === link.targetId);
+      if (rec) {
+        rec.status = "pending";
+      }
     });
+    throw err;
   }
+
+  markPublicMagicLinkUsed(input.rawToken);
 
   return {
     ok: true,

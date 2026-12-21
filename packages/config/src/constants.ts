@@ -373,8 +373,11 @@ export const R2_KEYS = {
     `workspaces/${wsId}/posts/${postId}/v${specVer}/final.png`,
   postDeckPdf: (wsId: string, postId: string, specVer: number) =>
     `workspaces/${wsId}/posts/${postId}/v${specVer}/deck.pdf`,
-  voiceRawAudio: (wsId: string, sessionId: string, ext: "webm" | "m4a") =>
-    `workspaces/${wsId}/voice/${sessionId}/raw.${ext}`,
+  voiceRawAudio: (
+    wsId: string,
+    sessionId: string,
+    ext: "webm" | "m4a" | "ogg" | "wav" | "mp3"
+  ) => `workspaces/${wsId}/voice/${sessionId}/raw.${ext}`,
 } as const;
 
 export interface CalendarTimezoneOption {

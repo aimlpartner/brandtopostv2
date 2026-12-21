@@ -1,5 +1,9 @@
 import { PublicCallPreviewActionSchema } from "@brandtopost/contracts";
 import { actOnPublicCallPreviewByToken } from "@brandtopost/core";
+import {
+  flushPendingPostgresWrites,
+  hydrateByPublicTokenOrMcpFromPostgres,
+} from "@brandtopost/db";
 import { withCorrelationContext } from "@brandtopost/observability";
 import { NextResponse, type NextRequest } from "next/server";
 
@@ -27,6 +31,8 @@ export async function POST(
         );
       }
 
+      await hydrateByPublicTokenOrMcpFromPostgres({ rawPublicToken: token });
+
       const res = actOnPublicCallPreviewByToken(token, parsed.data);
       if (!res.ok) {
         return NextResponse.json(
@@ -35,6 +41,7 @@ export async function POST(
         );
       }
 
+      await flushPendingPostgresWrites();
       return NextResponse.json(res);
     }
   );

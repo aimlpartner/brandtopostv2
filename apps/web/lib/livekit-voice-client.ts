@@ -30,6 +30,12 @@ export interface LiveKitGeminiVoiceCallbacks {
   onTranscript?: (evt: GeminiTranscriptEvent) => void;
   onFallbackNeeded?: (reason: string) => void;
   onError?: (message: string, isMicDenied: boolean) => void;
+  onAudioPlaybackBlocked?: (blocked: boolean) => void;
+  onMicLevel?: (level: number) => void;
+}
+
+export interface BrowserAudioRecorderOptions {
+  onMicLevel?: (level: number) => void;
 }
 
 export interface BrowserTranscribeResult {
@@ -59,12 +65,100 @@ function selectSupportedRecorderMime(): string | undefined {
   return undefined;
 }
 
+export function createMicLevelMonitor(
+  stream: MediaStream,
+  onMicLevel: (level: number) => void
+): () => void {
+  if (typeof window === "undefined") {
+    return () => undefined;
+  }
+
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext })
+      .webkitAudioContext;
+  if (!AudioCtx) {
+    return () => undefined;
+  }
+
+  let audioCtx: AudioContext | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
+  let analyser: AnalyserNode | null = null;
+  let intervalId: number | null = null;
+  let stopped = false;
+
+  try {
+    audioCtx = new AudioCtx();
+    source = audioCtx.createMediaStreamSource(stream);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.6;
+    source.connect(analyser);
+
+    if (audioCtx.state === "suspended") {
+      void audioCtx.resume().catch(() => undefined);
+    }
+
+    const buffer = new Uint8Array(analyser.fftSize);
+    intervalId = window.setInterval(() => {
+      if (stopped || !analyser) return;
+      analyser.getByteTimeDomainData(buffer);
+      let sumSquares = 0;
+      for (let i = 0; i < buffer.length; i += 1) {
+        const centered = ((buffer[i] ?? 128) - 128) / 128;
+        sumSquares += centered * centered;
+      }
+      const rms = Math.sqrt(sumSquares / buffer.length);
+      // Scale typical speech RMS (~0.015–0.18) cleanly into 0..1
+      const normalized = Math.min(1, Math.max(0, rms * 6));
+      onMicLevel(normalized);
+    }, 80);
+  } catch {
+    if (audioCtx) {
+      void audioCtx.close().catch(() => undefined);
+    }
+    return () => undefined;
+  }
+
+  return () => {
+    stopped = true;
+    if (intervalId !== null) {
+      window.clearInterval(intervalId);
+      intervalId = null;
+    }
+    try {
+      source?.disconnect();
+    } catch {
+      // ignore
+    }
+    try {
+      analyser?.disconnect();
+    } catch {
+      // ignore
+    }
+    source = null;
+    analyser = null;
+    onMicLevel(0);
+    if (audioCtx) {
+      const ctxToClose = audioCtx;
+      audioCtx = null;
+      void ctxToClose.close().catch(() => undefined);
+    }
+  };
+}
+
 export class BrowserAudioRecorder {
   private mediaRecorder: MediaRecorder | null = null;
   private stream: MediaStream | null = null;
+  private micMonitorCleanup: (() => void) | null = null;
   private chunks: Blob[] = [];
   private mimeType = "audio/webm";
   private active = false;
+  private onMicLevel?: (level: number) => void;
+
+  constructor(options?: BrowserAudioRecorderOptions) {
+    this.onMicLevel = options?.onMicLevel;
+  }
 
   get isRecording(): boolean {
     return this.active;
@@ -90,14 +184,19 @@ export class BrowserAudioRecorder {
     this.stream = stream;
     this.chunks = [];
 
+    if (this.onMicLevel) {
+      this.micMonitorCleanup = createMicLevelMonitor(stream, this.onMicLevel);
+    }
+
     const selectedMime = selectSupportedRecorderMime();
     const recorder = selectedMime
       ? new MediaRecorder(stream, { mimeType: selectedMime })
       : new MediaRecorder(stream);
 
-    this.mimeType = (selectedMime || recorder.mimeType || "audio/webm")
-      .split(";")[0]
-      ?.trim() || "audio/webm";
+    this.mimeType =
+      (selectedMime || recorder.mimeType || "audio/webm")
+        .split(";")[0]
+        ?.trim() || "audio/webm";
 
     recorder.ondataavailable = (evt) => {
       if (evt.data && evt.data.size > 0) {
@@ -118,6 +217,7 @@ export class BrowserAudioRecorder {
         // ignore unsupported pause
       }
     }
+    this.onMicLevel?.(0);
   }
 
   resume(): void {
@@ -200,7 +300,7 @@ export class BrowserAudioRecorder {
     };
 
     if (!res.ok) {
-      throw new Error(json.error || "Gemini audio transcription failed.");
+      throw new Error(json.error || "Audio transcription failed.");
     }
 
     const text = (json.text ?? "").trim();
@@ -228,6 +328,10 @@ export class BrowserAudioRecorder {
     this.active = false;
     this.mediaRecorder = null;
     this.chunks = [];
+    if (this.micMonitorCleanup) {
+      this.micMonitorCleanup();
+      this.micMonitorCleanup = null;
+    }
     if (this.stream) {
       for (const track of this.stream.getTracks()) {
         track.stop();
@@ -242,6 +346,8 @@ export class LiveKitGeminiVoiceClient {
   private audioElements = new Map<string, HTMLAudioElement>();
   private seenStreamSegments = new Set<string>();
   private agentJoinTimer: number | null = null;
+  private micMonitorCleanup: (() => void) | null = null;
+  private localMicTrackSid: string | null = null;
   private agentReady = false;
   private disconnected = false;
   private callbacks: LiveKitGeminiVoiceCallbacks;
@@ -262,6 +368,7 @@ export class LiveKitGeminiVoiceClient {
     await this.disconnect();
     this.disconnected = false;
     this.agentReady = false;
+    this.localMicTrackSid = null;
     this.seenStreamSegments.clear();
     this.callbacks.onStateChange?.("connecting");
 
@@ -281,7 +388,11 @@ export class LiveKitGeminiVoiceClient {
       el.style.display = "none";
       document.body.appendChild(el);
       this.audioElements.set(trackKey, el);
-      void el.play().catch(() => undefined);
+      void el.play().catch(() => {
+        if (!this.disconnected) {
+          this.callbacks.onAudioPlaybackBlocked?.(true);
+        }
+      });
     };
 
     const detachAudioTrack = (track: RemoteTrack) => {
@@ -304,6 +415,9 @@ export class LiveKitGeminiVoiceClient {
       this.callbacks.onStateChange?.("agent_ready");
     };
 
+    const isReadyAgentState = (state: string | undefined): boolean =>
+      state === "listening" || state === "speaking";
+
     room.on(
       RoomEvent.TrackSubscribed,
       (
@@ -322,18 +436,66 @@ export class LiveKitGeminiVoiceClient {
       detachAudioTrack(track);
     });
 
-    room.on(RoomEvent.ParticipantConnected, () => {
-      markAgentReady();
+    room.on(
+      RoomEvent.ParticipantAttributesChanged,
+      (changedAttributes: Record<string, string>, participant: Participant) => {
+        if (this.disconnected) return;
+        if (participant.identity === room.localParticipant.identity) return;
+        if (
+          isReadyAgentState(
+            changedAttributes["lk.agent.state"] ??
+              participant.attributes["lk.agent.state"]
+          )
+        ) {
+          markAgentReady();
+        }
+      }
+    );
+
+    room.on(RoomEvent.ParticipantDisconnected, () => {
+      if (this.disconnected) return;
+      if (room.remoteParticipants.size === 0) {
+        this.clearAgentJoinTimer();
+        void this.disconnect().then(() => {
+          this.callbacks.onFallbackNeeded?.("agent_disconnected");
+        });
+      }
+    });
+
+    room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+      if (this.disconnected) return;
+      this.callbacks.onAudioPlaybackBlocked?.(!room.canPlaybackAudio);
     });
 
     room.on(RoomEvent.Disconnected, () => {
       this.clearAgentJoinTimer();
+      this.cleanupMicMonitor();
       this.cleanupAudioElements();
       if (!this.disconnected) {
         this.disconnected = true;
+        this.callbacks.onAudioPlaybackBlocked?.(false);
         this.callbacks.onStateChange?.("disconnected");
       }
     });
+
+    const resolveIsUserSpeaker = (
+      participantIdentity: string | undefined,
+      attrs?: Record<string, string>
+    ): boolean => {
+      const localId = room.localParticipant.identity;
+      if (participantIdentity === localId) return true;
+      const publishOnBehalf = attrs?.["lk.publish_on_behalf"];
+      if (publishOnBehalf && publishOnBehalf === localId) return true;
+      const transcribedTrackId = attrs?.["lk.transcribed_track_id"];
+      if (
+        transcribedTrackId &&
+        this.localMicTrackSid &&
+        transcribedTrackId === this.localMicTrackSid
+      ) {
+        return true;
+      }
+      return false;
+    };
 
     // Primary LiveKit Agents transcription stream (`lk.transcription`)
     room.registerTextStreamHandler(
@@ -343,11 +505,7 @@ export class LiveKitGeminiVoiceClient {
         const attrs = reader.info.attributes ?? {};
         const segmentId = attrs["lk.segment_id"] || reader.info.id;
         const streamIsFinal = attrs["lk.transcription_final"] === "true";
-        const localId = room.localParticipant.identity;
-        const publishOnBehalf = attrs["lk.publish_on_behalf"];
-        const isUser =
-          participantInfo.identity === localId ||
-          (Boolean(publishOnBehalf) && publishOnBehalf === localId);
+        const isUser = resolveIsUserSpeaker(participantInfo.identity, attrs);
         const speaker: "USER" | "AI" = isUser ? "USER" : "AI";
 
         this.seenStreamSegments.add(segmentId);
@@ -386,10 +544,18 @@ export class LiveKitGeminiVoiceClient {
     // Secondary guard for legacy TranscriptionReceived packets
     room.on(
       RoomEvent.TranscriptionReceived,
-      (segments: TranscriptionSegment[], participant?: Participant) => {
+      (
+        segments: TranscriptionSegment[],
+        participant?: Participant,
+        publication?: { trackSid?: string }
+      ) => {
         if (this.disconnected) return;
-        const localId = room.localParticipant.identity;
-        const isUser = participant?.identity === localId;
+        const isUser = resolveIsUserSpeaker(
+          participant?.identity,
+          publication?.trackSid
+            ? { "lk.transcribed_track_id": publication.trackSid }
+            : undefined
+        );
         const speaker: "USER" | "AI" = isUser ? "USER" : "AI";
         for (const seg of segments) {
           if (this.seenStreamSegments.has(seg.id)) continue;
@@ -414,6 +580,7 @@ export class LiveKitGeminiVoiceClient {
       }
 
       await room.startAudio().catch(() => undefined);
+      this.callbacks.onAudioPlaybackBlocked?.(!room.canPlaybackAudio);
 
       try {
         await room.localParticipant.setMicrophoneEnabled(true, {
@@ -438,20 +605,24 @@ export class LiveKitGeminiVoiceClient {
         return false;
       }
 
+      this.attachLocalMicMonitor(room);
       this.callbacks.onStateChange?.("connected");
 
-      // Attach any already-present remote audio tracks
+      // Attach any already-present remote audio tracks or ready agent state
       for (const remote of room.remoteParticipants.values()) {
-        markAgentReady();
+        if (isReadyAgentState(remote.attributes["lk.agent.state"])) {
+          markAgentReady();
+        }
         for (const pub of remote.audioTrackPublications.values()) {
           if (pub.track) {
+            markAgentReady();
             attachAudioTrack(pub.track as RemoteTrack);
           }
         }
       }
 
       if (!this.agentReady) {
-        const timeoutMs = input.agentJoinTimeoutMs ?? 6000;
+        const timeoutMs = input.agentJoinTimeoutMs ?? 8000;
         this.agentJoinTimer = window.setTimeout(() => {
           if (!this.agentReady && !this.disconnected) {
             void this.disconnect().then(() => {
@@ -469,10 +640,30 @@ export class LiveKitGeminiVoiceClient {
     }
   }
 
+  async resumeAudioPlayback(): Promise<boolean> {
+    if (!this.room || this.disconnected) return false;
+    try {
+      await this.room.startAudio();
+    } catch {
+      // ignore and re-check status below
+    }
+    for (const el of this.audioElements.values()) {
+      void el.play().catch(() => undefined);
+    }
+    const playable = this.room.canPlaybackAudio;
+    this.callbacks.onAudioPlaybackBlocked?.(!playable);
+    return playable;
+  }
+
   async setMicEnabled(enabled: boolean): Promise<void> {
     if (!this.room || this.disconnected) return;
     try {
       await this.room.localParticipant.setMicrophoneEnabled(enabled);
+      if (enabled) {
+        this.attachLocalMicMonitor(this.room);
+      } else {
+        this.cleanupMicMonitor();
+      }
     } catch {
       // ignore if disconnected
     }
@@ -492,16 +683,42 @@ export class LiveKitGeminiVoiceClient {
   async disconnect(): Promise<void> {
     this.disconnected = true;
     this.agentReady = false;
+    this.localMicTrackSid = null;
     this.clearAgentJoinTimer();
+    this.cleanupMicMonitor();
     const room = this.room;
     this.room = null;
     this.cleanupAudioElements();
+    this.callbacks.onAudioPlaybackBlocked?.(false);
     if (room) {
       try {
         await room.disconnect();
       } catch {
         // ignore disconnect errors
       }
+    }
+  }
+
+  private attachLocalMicMonitor(room: Room): void {
+    this.cleanupMicMonitor();
+    const micPub = room.localParticipant.getTrackPublication(
+      Track.Source.Microphone
+    );
+    this.localMicTrackSid = micPub?.trackSid ?? null;
+    if (!this.callbacks.onMicLevel) return;
+    const mediaTrack = micPub?.track?.mediaStreamTrack;
+    if (!mediaTrack) return;
+    const stream = new MediaStream([mediaTrack]);
+    this.micMonitorCleanup = createMicLevelMonitor(
+      stream,
+      this.callbacks.onMicLevel
+    );
+  }
+
+  private cleanupMicMonitor(): void {
+    if (this.micMonitorCleanup) {
+      this.micMonitorCleanup();
+      this.micMonitorCleanup = null;
     }
   }
 

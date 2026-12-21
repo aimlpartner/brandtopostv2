@@ -1,5 +1,6 @@
 import { PublicVoiceUploadUrlRequestSchema } from "@brandtopost/contracts";
 import { createPublicVoiceUploadUrlWorkflow } from "@brandtopost/core";
+import { hydrateByPublicTokenOrMcpFromPostgres } from "@brandtopost/db";
 import { withCorrelationContext } from "@brandtopost/observability";
 import { NextResponse, type NextRequest } from "next/server";
 
@@ -19,6 +20,8 @@ export async function POST(
           { status: 400 }
         );
       }
+
+      await hydrateByPublicTokenOrMcpFromPostgres({ rawPublicToken: token });
 
       const res = await createPublicVoiceUploadUrlWorkflow({
         rawToken: token,

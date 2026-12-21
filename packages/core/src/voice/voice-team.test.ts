@@ -31,6 +31,7 @@ import {
   reconcileLiveKitWebhookEvent,
   runAudioRetentionPurgeCronWorkflow,
   runPublishScheduledPostWorkflow,
+  runTranscribeExecLinkWorkflow,
   runVoiceFanOutPostsWorkflow,
   saveDailyCallScheduleWorkflow,
   startLiveTestCallWorkflow,
@@ -583,5 +584,57 @@ describe("@brandtopost/core Phase 5 Voice, Daily Call, Magic Links & Team workfl
       providers.voiceAgent.dispatchOutboundUsCall = prevOutbound;
       providers.email.sendTransactionalEmail = prevSendEmail;
     }
+  });
+
+  it("preserves spoken transcript alongside spokenTranscriptHint and keeps /v/[token] reusable if enqueue fails", async () => {
+    const workspaceId = randomUUID();
+    const minted = mintExecVoiceLinkWorkflow({
+      workspaceId,
+      recipientName: "Garvit",
+      questionsText: "1. What bottleneck did we fix?",
+    });
+
+    const upload = await createPublicVoiceUploadUrlWorkflow({
+      rawToken: minted.rawToken,
+      mimeType: "audio/ogg",
+    });
+    expect(upload.ok).toBe(true);
+    expect(upload.audioR2Key).toMatch(/\.ogg$/);
+
+    // 1. If enqueue throws, the single-use magic link must NOT be marked used and recording reverts to pending
+    const providers = getProviders();
+    const prevEnqueue = providers.jobQueue.enqueue.bind(providers.jobQueue);
+    providers.jobQueue.enqueue = async () => {
+      throw new Error("Simulated transient transcription error");
+    };
+    try {
+      await expect(
+        completePublicVoiceUploadWorkflow({
+          rawToken: minted.rawToken,
+          audioR2Key: upload.audioR2Key!,
+          durationSec: 42,
+        })
+      ).rejects.toThrow("Simulated transient transcription error");
+
+      const linkAfterFailure = findPublicMagicLinkByRawToken(minted.rawToken);
+      expect(linkAfterFailure?.usedAtIso).toBeNull();
+      const recAfterFailure = getOrCreateVoiceAndTeamState(
+        workspaceId
+      ).recordings.find((r) => r.id === minted.voiceSessionId);
+      expect(recAfterFailure?.status).toBe("pending");
+    } finally {
+      providers.jobQueue.enqueue = prevEnqueue;
+    }
+
+    // 2. When spoken audio AND a short spelling note hint are both present, keep BOTH instead of discarding spoken audio
+    const combined = await runTranscribeExecLinkWorkflow({
+      workspaceId,
+      voiceSessionId: minted.voiceSessionId,
+      audioR2Key: upload.audioR2Key!,
+      durationSecHint: 42,
+      spokenTranscriptHint: "Spelling: BrandToPost $49/mo",
+    });
+    expect(combined.transcript).toContain("Additional notes: Spelling: BrandToPost $49/mo");
+    expect(combined.transcript.length).toBeGreaterThan(60);
   });
 });

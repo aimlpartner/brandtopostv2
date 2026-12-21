@@ -122,6 +122,22 @@ describe("Phase 5 Web Routes: /api/webhooks/livekit & /api/public/* magic links"
     expect(upRes.status).toBe(200);
     const upJson = (await upRes.json()) as { audioR2Key: string };
 
+    // Verify Safari/Firefox audio MIME types are also accepted
+    for (const mimeType of ["audio/mp4", "audio/ogg"] as const) {
+      const altRes = await execUploadUrlPost(
+        new NextRequest(
+          `http://localhost:3000/api/public/voice/${mintedV.rawToken}/upload-url`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mimeType, byteLength: 2048 }),
+          }
+        ),
+        { params: Promise.resolve({ token: mintedV.rawToken }) }
+      );
+      expect(altRes.status).toBe(200);
+    }
+
     const compReq = new NextRequest(
       `http://localhost:3000/api/public/voice/${mintedV.rawToken}/complete`,
       {

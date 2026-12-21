@@ -149,9 +149,13 @@ export function VoiceStudio({
 
   // Live browser interview state
   const [liveSessionId, setLiveSessionId] = useState<string | null>(null);
-  const [liveRoomName, setLiveRoomName] = useState<string | null>(null);
   const [liveEngine, setLiveEngine] = useState<LiveVoiceEngine>("demo");
   const [isTranscribingAudio, setIsTranscribingAudio] =
+    useState<boolean>(false);
+  const [audioPlaybackBlocked, setAudioPlaybackBlocked] =
+    useState<boolean>(false);
+  const [micLevel, setMicLevel] = useState<number>(0);
+  const [hasDetectedMicSignal, setHasDetectedMicSignal] =
     useState<boolean>(false);
   const [qIdx, setQIdx] = useState<number>(0);
   const [elapsedSec, setElapsedSec] = useState<number>(0);
@@ -300,6 +304,9 @@ export function VoiceStudio({
       recorderRef.current.abort();
       recorderRef.current = null;
     }
+    setAudioPlaybackBlocked(false);
+    setMicLevel(0);
+    setHasDetectedMicSignal(false);
   }
 
   useEffect(() => {
@@ -366,7 +373,14 @@ export function VoiceStudio({
 
   async function startStudioRecorderFallback() {
     try {
-      const recorder = new BrowserAudioRecorder();
+      const recorder = new BrowserAudioRecorder({
+        onMicLevel: (level) => {
+          setMicLevel(level);
+          if (level > 0.04) {
+            setHasDetectedMicSignal(true);
+          }
+        },
+      });
       await recorder.start();
       recorderRef.current = recorder;
       setLiveEngine("gemini-transcribe");
@@ -418,7 +432,6 @@ export function VoiceStudio({
           wsUrl?: string;
         };
         if (sessionPayload.sessionId) setLiveSessionId(sessionPayload.sessionId);
-        if (sessionPayload.roomName) setLiveRoomName(sessionPayload.roomName);
       }
     } catch {
       sessionPayload = null;
@@ -448,12 +461,23 @@ export function VoiceStudio({
               syncCapturedReplies();
             }
           },
+          onAudioPlaybackBlocked: (blocked) => {
+            setAudioPlaybackBlocked(blocked);
+          },
+          onMicLevel: (level) => {
+            setMicLevel(level);
+            if (level > 0.04) {
+              setHasDetectedMicSignal(true);
+            }
+          },
           onFallbackNeeded: () => {
             liveClientRef.current = null;
+            setAudioPlaybackBlocked(false);
             void startStudioRecorderFallback();
           },
           onError: (msg) => {
             liveClientRef.current = null;
+            setAudioPlaybackBlocked(false);
             showToast(msg);
           },
         });
@@ -461,7 +485,7 @@ export function VoiceStudio({
         await client.connect({
           wsUrl,
           token: participantToken,
-          agentJoinTimeoutMs: 6000,
+          agentJoinTimeoutMs: 8000,
         });
       } else {
         await startStudioRecorderFallback();
@@ -896,12 +920,12 @@ export function VoiceStudio({
         setCallBanner(
           res.snapshot.voiceTeam.callSchedule.lastCallBanner ??
             (isLiveMode
-              ? "Dialing your verified US number via LiveKit SIP — answer your phone."
+              ? "Dialing your verified US number — answer your phone."
               : `Done — post scheduled for ${format24To12(publishTime)}`)
         );
         showToast(
           isLiveMode
-            ? "Dialing your verified US number via LiveKit SIP — answer your phone"
+            ? "Dialing your verified US number — answer your phone"
             : `Call transcribed & scheduled for ${format24To12(publishTime)}`
         );
       } catch (err) {
@@ -1293,71 +1317,114 @@ export function VoiceStudio({
                 {subState === "live" && (
                   <div className="space-y-7">
                     {/* Live Top Control Strip */}
-                    <div className="pb-5 border-b border-rule flex flex-wrap items-center justify-between gap-4">
-                      <div className="flex items-center gap-3">
-                        <span
-                          className={`w-2.5 h-2.5 rounded-full bg-red-500 ${
-                            paused ? "" : "animate-pulse"
-                          }`}
-                        />
-                        <span className="text-xs font-semibold text-ink">
-                          {isTranscribingAudio
-                            ? "Transcribing with Gemini…"
-                            : paused
-                              ? "Interview paused"
-                              : liveEngine === "connecting"
-                                ? "Connecting to Gemini 4 Live…"
-                                : liveEngine === "gemini-live"
-                                  ? "Listening · Gemini 4 Live"
+                    <div className="pb-5 border-b border-rule space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-4">
+                        <div className="flex items-center gap-3">
+                          <span
+                            className={`w-2.5 h-2.5 rounded-full bg-red-500 ${
+                              paused ? "" : "animate-pulse"
+                            }`}
+                          />
+                          <span className="text-xs font-semibold text-ink">
+                            {isTranscribingAudio
+                              ? "Transcribing…"
+                              : paused
+                                ? "Interview paused"
+                                : liveEngine === "connecting"
+                                  ? "Connecting…"
                                   : liveEngine === "gemini-transcribe"
-                                    ? "Recording · Gemini Transcribe 1"
+                                    ? "Recording your voice"
                                     : "Listening to your mic"}
-                        </span>
-                        <div
-                          className={`flex items-center gap-1 h-4 px-1 ${
-                            paused ? "" : "rec-active"
-                          }`}
-                        >
-                          <span className="eq-bar w-0.5 h-3 bg-ink/50 rounded-full" />
-                          <span className="eq-bar w-0.5 h-4 bg-ink/70 rounded-full" />
-                          <span className="eq-bar w-0.5 h-2.5 bg-ink/50 rounded-full" />
-                          <span className="eq-bar w-0.5 h-4 bg-ink/70 rounded-full" />
-                          <span className="eq-bar w-0.5 h-3 bg-ink/50 rounded-full" />
-                        </div>
-                        <span className="font-mono text-xs text-muted">
-                          {mm}:{ss}
-                        </span>
-                        {(liveRoomName || liveEngine === "gemini-transcribe") && (
-                          <span className="hidden sm:inline font-mono text-[10px] text-muted bg-surface px-2 py-0.5 rounded">
-                            {liveEngine === "gemini-transcribe"
-                              ? "Gemini Transcribe 1"
-                              : "LiveKit · gemini-4-live"}
                           </span>
-                        )}
+                          <div
+                            aria-label="Microphone input level"
+                            className="flex items-center gap-1 h-4 px-1"
+                          >
+                            {[0.55, 0.9, 1, 0.85, 0.5].map((weight, idx) => {
+                              const activeLevel = paused
+                                ? 0
+                                : isLiveMode
+                                  ? micLevel
+                                  : 0.45;
+                              const barHeightPx = Math.round(
+                                3 + Math.min(1, activeLevel * weight * 1.35) * 13
+                              );
+                              return (
+                                <span
+                                  key={idx}
+                                  style={{ height: `${barHeightPx}px` }}
+                                  className={`w-0.5 rounded-full transition-[height] duration-75 ${
+                                    activeLevel > 0.04
+                                      ? "bg-cobalt"
+                                      : "bg-ink/35"
+                                  }`}
+                                />
+                              );
+                            })}
+                          </div>
+                          <span className="font-mono text-xs text-muted">
+                            {mm}:{ss}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {audioPlaybackBlocked && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void liveClientRef.current?.resumeAudioPlayback()
+                              }
+                              className="px-3.5 py-1.5 rounded-full border border-cobalt/40 bg-cobalt/5 hover:bg-cobalt/10 text-xs font-medium text-cobalt transition-colors cursor-pointer"
+                            >
+                              Enable AI voice
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={isTranscribingAudio}
+                            onClick={handleTogglePause}
+                            className="px-3.5 py-1.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-medium text-ink transition-colors cursor-pointer disabled:opacity-60"
+                          >
+                            {paused ? "Resume" : "Pause"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isPending || isTranscribingAudio}
+                            onClick={() => void handleFinishInterview()}
+                            className="px-4 py-1.5 rounded-full bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                          >
+                            {isTranscribingAudio
+                              ? "Transcribing…"
+                              : isPending
+                                ? "Drafting 3 Posts…"
+                                : "Finish & Generate 3 Posts →"}
+                          </button>
+                        </div>
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={isTranscribingAudio}
-                          onClick={handleTogglePause}
-                          className="px-3.5 py-1.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-medium text-ink transition-colors cursor-pointer disabled:opacity-60"
-                        >
-                          {paused ? "Resume" : "Pause"}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isPending || isTranscribingAudio}
-                          onClick={() => void handleFinishInterview()}
-                          className="px-4 py-1.5 rounded-full bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
-                        >
-                          {isTranscribingAudio
-                            ? "Transcribing…"
-                            : isPending
-                              ? "Drafting 3 Posts…"
-                              : "Finish & Generate 3 Posts →"}
-                        </button>
-                      </div>
+                      {liveEngine === "gemini-transcribe" && !paused && (
+                        <div className="text-[11.5px] text-ink-soft">
+                          Recording your voice — click{" "}
+                          <strong className="text-ink">Next question</strong> or{" "}
+                          <strong className="text-ink">
+                            Finish &amp; Generate 3 Posts
+                          </strong>{" "}
+                          to transcribe.
+                        </div>
+                      )}
+
+                      {isLiveMode &&
+                        !paused &&
+                        elapsedSec >= 6 &&
+                        !hasDetectedMicSignal &&
+                        (liveEngine === "gemini-live" ||
+                          liveEngine === "gemini-transcribe") && (
+                          <div className="text-[11.5px] text-amber-800 bg-amber-50 border border-amber-200/80 rounded-lg px-3 py-1.5">
+                            No microphone audio detected yet — check your
+                            browser or system microphone input, or type your
+                            answer below.
+                          </div>
+                        )}
                     </div>
 
                     {/* Current AI Question Focus */}
@@ -1636,8 +1703,7 @@ export function VoiceStudio({
                     For busy CEOs, teammates, or agency clients who never log
                     into content tools. Send them one private link — they tap
                     record on their phone, answer 2 quick questions, and their
-                    clean Gemini Transcribe 1 transcript lands right in your Saved
-                    Recordings.
+                    clean transcript lands right in your Saved Recordings.
                   </p>
                 </div>
 
@@ -1797,7 +1863,7 @@ export function VoiceStudio({
                           <span>Tap to Record Answer</span>
                         </div>
                         <div className="text-[10px] text-muted">
-                          Transcribed automatically via Gemini Transcribe 1
+                          Transcribed automatically
                         </div>
                       </div>
                     </div>
@@ -1818,9 +1884,8 @@ export function VoiceStudio({
                       Daily AI Phone Call
                     </h2>
                     <p className="text-xs text-muted mt-0.5">
-                      We call your verified US (+1) phone for 2 minutes via
-                      LiveKit, draft your post, and publish to LinkedIn
-                      automatically.
+                      We call your verified US (+1) phone for 2 minutes, draft
+                      your post, and publish to LinkedIn automatically.
                     </p>
                   </div>
                   <div className="flex items-center gap-2.5 shrink-0">
@@ -1849,58 +1914,16 @@ export function VoiceStudio({
                 </div>
 
                 {isLiveMode && !sipStatus.configured && (
-                  <div className="rounded-xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 space-y-1.5">
+                  <div className="rounded-xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 space-y-1">
                     <div className="font-medium">
-                      US (+1) outbound calling setup incomplete
+                      US (+1) outbound calling is temporarily unavailable
                     </div>
                     <p className="text-[11px] leading-relaxed text-amber-900">
-                      {sipStatus.message}
+                      Phone calling is currently being configured for this
+                      workspace. You can use Record Yourself in the meantime.
                     </p>
-                    <ul className="text-[11px] text-amber-900 list-disc pl-4 space-y-0.5">
-                      {sipStatus.issueCode === "TRUNK_AUTH_MISSING" ? (
-                        <li>
-                          Add your carrier&apos;s SIP Credential List (
-                          <code className="font-mono">auth_username</code> /{" "}
-                          <code className="font-mono">auth_password</code>) in
-                          LiveKit Cloud → Telephony → Trunks, or run{" "}
-                          <code className="font-mono">
-                            pnpm --filter @brandtopost/voice-agent sip:configure -- --auth-user &lt;USER&gt; --auth-pass &lt;PASS&gt;
-                          </code>
-                          .
-                        </li>
-                      ) : (
-                        <li>
-                          Create a US (+1) outbound SIP trunk in LiveKit Cloud
-                          (Twilio, Telnyx, or Plivo) and set{" "}
-                          <code className="font-mono">
-                            LIVEKIT_US_SIP_TRUNK_ID=ST_...
-                          </code>
-                          .
-                        </li>
-                      )}
-                      <li>
-                        Keep a persistent LiveKit voice agent worker connected
-                        (e.g.{" "}
-                        <code className="font-mono">
-                          pnpm --filter @brandtopost/voice-agent start
-                        </code>
-                        ) to speak the 4-digit OTP and conduct the 2-minute
-                        interview.
-                      </li>
-                    </ul>
                   </div>
                 )}
-
-                {isLiveMode &&
-                  sipStatus.configured &&
-                  !sipStatus.agentNameConfigured && (
-                    <div className="text-[11px] text-muted border-l-2 border-rule pl-3 py-0.5">
-                      Make sure a LiveKit voice agent worker is running on your
-                      project (optionally set{" "}
-                      <code className="font-mono">LIVEKIT_AGENT_NAME</code>) so
-                      answered calls speak your 4-digit OTP and interview audio.
-                    </div>
-                  )}
 
                 {/* 5 Calm Horizontal Setting Rows (Zero <select>) */}
                 <div className="divide-y divide-rule/80 border-b border-rule">
@@ -1951,7 +1974,7 @@ export function VoiceStudio({
 
                     {isLiveMode && callAction === "verify" && (
                       <div className="sm:ml-[33.333%] text-[11px] text-cobalt bg-cobalt/5 border border-cobalt/20 rounded-lg px-3 py-2">
-                        Dialing +1 {formatNationalUsInput(phoneInput)} via LiveKit SIP — waiting up to 30s for them to pick up…
+                        Dialing +1 {formatNationalUsInput(phoneInput)} — waiting up to 30s for them to pick up…
                       </div>
                     )}
 

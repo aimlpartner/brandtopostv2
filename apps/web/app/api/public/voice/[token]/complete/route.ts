@@ -3,8 +3,24 @@ import {
   completePublicVoiceUploadWorkflow,
   ensureFakeOnboardingJobRunnerRegistered,
 } from "@brandtopost/core";
-import { withCorrelationContext } from "@brandtopost/observability";
+import {
+  flushPendingPostgresWrites,
+  hydrateByPublicTokenOrMcpFromPostgres,
+} from "@brandtopost/db";
+import { createLogger, withCorrelationContext } from "@brandtopost/observability";
 import { NextResponse, type NextRequest } from "next/server";
+
+export const maxDuration = 60;
+
+const logger = createLogger("web:api:public:voice:complete");
+
+function toPublicCompletionError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : "";
+  if (/no audible speech|empty/i.test(raw)) {
+    return "We couldn't hear any speech in that recording — check your microphone and try again, or add a quick written summary.";
+  }
+  return "We couldn't process that recording right now. Please try again.";
+}
 
 export async function POST(
   request: NextRequest,
@@ -23,22 +39,34 @@ export async function POST(
         );
       }
 
+      await hydrateByPublicTokenOrMcpFromPostgres({ rawPublicToken: token });
       ensureFakeOnboardingJobRunnerRegistered();
-      const res = await completePublicVoiceUploadWorkflow({
-        rawToken: token,
-        audioR2Key: parsed.data.audioR2Key,
-        durationSec: parsed.data.durationSec,
-        spokenTranscriptHint: parsed.data.spokenTranscriptHint,
-      });
 
-      if (!res.ok) {
+      try {
+        const res = await completePublicVoiceUploadWorkflow({
+          rawToken: token,
+          audioR2Key: parsed.data.audioR2Key,
+          durationSec: parsed.data.durationSec,
+          spokenTranscriptHint: parsed.data.spokenTranscriptHint,
+        });
+
+        if (!res.ok) {
+          return NextResponse.json(
+            { error: res.error ?? "Unable to complete recording" },
+            { status: 400 }
+          );
+        }
+
+        await flushPendingPostgresWrites();
+        return NextResponse.json(res);
+      } catch (err) {
+        logger.error({ err }, "Public voice recording completion failed");
+        await flushPendingPostgresWrites().catch(() => undefined);
         return NextResponse.json(
-          { error: res.error ?? "Unable to complete recording" },
-          { status: 400 }
+          { error: toPublicCompletionError(err) },
+          { status: 422 }
         );
       }
-
-      return NextResponse.json(res);
     }
   );
 }

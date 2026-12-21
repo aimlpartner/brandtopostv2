@@ -31,9 +31,7 @@ export function Step6VoiceKickoff({
   const [turn, setTurn] = useState<1 | 2>(initialAnswer1 ? 2 : 1);
   const [isListening, setIsListening] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
-  const [voiceEngine, setVoiceEngine] = useState<
-    "idle" | "connecting" | "gemini-live" | "gemini-transcribe"
-  >("idle");
+  const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [answer1, setAnswer1] = useState(initialAnswer1);
   const [answer2, setAnswer2] = useState(initialAnswer2);
   const [showFollowUp, setShowFollowUp] = useState(Boolean(initialAnswer1));
@@ -120,7 +118,8 @@ export function Step6VoiceKickoff({
       recorderRef.current = null;
       setIsListening(false);
       setIsTranscribing(true);
-      setOrbLabel("Transcribing with Gemini…");
+      setAudioPlaybackBlocked(false);
+      setOrbLabel("Transcribing…");
       setOrbHelper("Cleaning up your spoken answer…");
 
       let latestAnswer =
@@ -157,14 +156,13 @@ export function Step6VoiceKickoff({
         );
       } finally {
         setIsTranscribing(false);
-        setVoiceEngine("idle");
         applyTurnFinalState(latestAnswer);
       }
       return;
     }
 
     setIsListening(false);
-    setVoiceEngine("idle");
+    setAudioPlaybackBlocked(false);
     const latestAnswer =
       turnRef.current === 1 ? answer1Ref.current : answer2Ref.current;
     applyTurnFinalState(latestAnswer);
@@ -175,13 +173,11 @@ export function Step6VoiceKickoff({
       const recorder = new BrowserAudioRecorder();
       await recorder.start();
       recorderRef.current = recorder;
-      setVoiceEngine("gemini-transcribe");
       setIsListening(true);
-      setOrbLabel("Recording (Gemini Transcribe) · tap to stop");
-      setOrbHelper("Speak naturally — tap again to transcribe with Gemini.");
+      setOrbLabel("Recording · tap to stop");
+      setOrbHelper("Speak naturally — tap again when finished.");
     } catch (err) {
       setIsListening(false);
-      setVoiceEngine("idle");
       setOrbLabel("Tap to speak");
       setOrbHelper("Mic permission needed, or type your answer below.");
       onToast(
@@ -205,8 +201,8 @@ export function Step6VoiceKickoff({
     turnSegmentsRef.current.clear();
 
     setIsListening(true);
-    setVoiceEngine("connecting");
-    setOrbLabel("Connecting to Gemini 4 Live…");
+    setAudioPlaybackBlocked(false);
+    setOrbLabel("Connecting…");
     setOrbHelper("Requesting microphone & connecting…");
 
     let tokenData: {
@@ -250,13 +246,15 @@ export function Step6VoiceKickoff({
     const client = new LiveKitGeminiVoiceClient({
       onStateChange: (state) => {
         if (state === "agent_ready") {
-          setVoiceEngine("gemini-live");
-          setOrbLabel("Listening (Gemini 4 Live) · tap to stop");
-          setOrbHelper("Speak naturally — Gemini 4 Live is listening & replying.");
+          setOrbLabel("Listening · tap to stop");
+          setOrbHelper("Speak naturally — your interviewer is listening.");
         } else if (state === "connected") {
-          setOrbLabel("Connecting to Gemini 4 Live…");
-          setOrbHelper("Mic live — waiting for Gemini 4 Live to join…");
+          setOrbLabel("Connecting…");
+          setOrbHelper("Mic live — starting your interview…");
         }
+      },
+      onAudioPlaybackBlocked: (blocked) => {
+        setAudioPlaybackBlocked(blocked);
       },
       onTranscript: (evt) => {
         if (evt.speaker !== "USER") return;
@@ -281,12 +279,13 @@ export function Step6VoiceKickoff({
       },
       onFallbackNeeded: () => {
         liveClientRef.current = null;
+        setAudioPlaybackBlocked(false);
         void startRecorderFallback();
       },
       onError: (message) => {
         liveClientRef.current = null;
         setIsListening(false);
-        setVoiceEngine("idle");
+        setAudioPlaybackBlocked(false);
         setOrbLabel("Tap to speak");
         setOrbHelper(message);
         onToast(message);
@@ -297,7 +296,7 @@ export function Step6VoiceKickoff({
     await client.connect({
       wsUrl,
       token: participantToken,
-      agentJoinTimeoutMs: 6000,
+      agentJoinTimeoutMs: 8000,
     });
   }
 
@@ -476,22 +475,23 @@ export function Step6VoiceKickoff({
               </span>
             </button>
 
-            <div className="text-xs font-medium text-ink mt-2 flex items-center gap-1.5">
-              <span>{orbLabel}</span>
-              {voiceEngine === "gemini-live" && (
-                <span className="font-mono text-[10px] text-cobalt bg-surface px-1.5 py-0.5 rounded">
-                  gemini-4-live
-                </span>
-              )}
-              {voiceEngine === "gemini-transcribe" && (
-                <span className="font-mono text-[10px] text-cobalt bg-surface px-1.5 py-0.5 rounded">
-                  gemini-transcribe-1
-                </span>
-              )}
+            <div className="text-xs font-medium text-ink mt-2">
+              {orbLabel}
             </div>
             <p className="text-[11px] text-muted text-center mt-0.5">
               {orbHelper}
             </p>
+            {audioPlaybackBlocked && isListening && (
+              <button
+                type="button"
+                onClick={() =>
+                  void liveClientRef.current?.resumeAudioPlayback()
+                }
+                className="mt-2 px-3 py-1 rounded-full border border-cobalt/40 bg-cobalt/5 hover:bg-cobalt/10 text-[11px] font-medium text-cobalt transition-colors cursor-pointer"
+              >
+                Enable AI voice
+              </button>
+            )}
           </div>
         </div>
       </div>
