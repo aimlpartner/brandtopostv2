@@ -22,7 +22,7 @@ import {
 } from "./live-phase3";
 import {
   CloudflareR2ObjectStorageAdapter,
-  DeepgramNova3TranscriberAdapter,
+  GeminiTranscribeAdapter,
   LiveKitVoiceAgentAdapter,
   ResendEmailSenderAdapter,
 } from "./live-phase5";
@@ -174,7 +174,7 @@ export function createLiveProviderRegistry(): ProviderRegistry {
     browserRun: new CloudflareBrowserRunAdapter(),
     linkedInScraper: new ApifyLinkedInScraperAdapter(),
     voiceAgent: new LiveKitVoiceAgentAdapter(),
-    transcriber: new DeepgramNova3TranscriberAdapter(),
+    transcriber: new GeminiTranscribeAdapter(),
     auth: new LiveSupabaseAuthSessionAdapter(),
     storage: new CloudflareR2ObjectStorageAdapter(),
     email: new ResendEmailSenderAdapter(),

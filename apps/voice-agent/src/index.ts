@@ -250,6 +250,26 @@ export function buildInterviewInstructions(config: VoiceInterviewConfig): string
     ].join("\n");
   }
 
+  if (config.mode === "onboarding_orb") {
+    const q1 =
+      config.questions?.[0] ??
+      "Tell me one quick story or customer moment from your work recently.";
+    const q2 =
+      config.questions?.[1] ??
+      "Was there one concrete number, quote, or takeaway that stood out?";
+    return [
+      `You are ${callerLabel}'s BrandToPost AI assistant guiding a fast 2-turn onboarding story capture.`,
+      "Voice and style:",
+      "- Speak casually, warmly, and concisely (1 short sentence per turn). Never ramble or read markdown, bullet symbols, or hashtags aloud.",
+      "- Turn 1: Invite their story using prompt 1 and listen patiently without interrupting.",
+      "- Turn 2: After they finish their first story, give a quick 3-5 word acknowledgment and ask prompt 2 as one easy follow-up.",
+      "- Wrap-up: Once they answer prompt 2, thank them warmly in one short sentence and let them know their story is captured.",
+      "Prompts:",
+      `1. ${q1}`,
+      `2. ${q2}`,
+    ].join("\n");
+  }
+
   const questionsList =
     config.questions && config.questions.length > 0
       ? config.questions.map((q, idx) => `${idx + 1}. ${q}`).join("\n")

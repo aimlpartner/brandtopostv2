@@ -2,6 +2,10 @@
 
 import type { KickoffInterviewTemplate } from "@brandtopost/core";
 import { useEffect, useRef, useState, useTransition } from "react";
+import {
+  BrowserAudioRecorder,
+  LiveKitGeminiVoiceClient,
+} from "@/lib/livekit-voice-client";
 
 export interface Step6VoiceKickoffProps {
   displayRole: string;
@@ -26,6 +30,10 @@ export function Step6VoiceKickoff({
 }: Step6VoiceKickoffProps) {
   const [turn, setTurn] = useState<1 | 2>(initialAnswer1 ? 2 : 1);
   const [isListening, setIsListening] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [voiceEngine, setVoiceEngine] = useState<
+    "idle" | "connecting" | "gemini-live" | "gemini-transcribe"
+  >("idle");
   const [answer1, setAnswer1] = useState(initialAnswer1);
   const [answer2, setAnswer2] = useState(initialAnswer2);
   const [showFollowUp, setShowFollowUp] = useState(Boolean(initialAnswer1));
@@ -42,16 +50,33 @@ export function Step6VoiceKickoff({
       : "25 seconds is plenty."
   );
   const [isSaving, startSave] = useTransition();
-  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const liveClientRef = useRef<LiveKitGeminiVoiceClient | null>(null);
+  const recorderRef = useRef<BrowserAudioRecorder | null>(null);
+  const turnRef = useRef<1 | 2>(initialAnswer1 ? 2 : 1);
+  const answer1Ref = useRef(initialAnswer1);
+  const answer2Ref = useRef(initialAnswer2);
+  const baseAnswerRef = useRef("");
+  const turnSegmentsRef = useRef<Map<string, string>>(new Map());
   const feedRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    turnRef.current = turn;
+  }, [turn]);
+
+  useEffect(() => {
+    answer1Ref.current = answer1;
+  }, [answer1]);
+
+  useEffect(() => {
+    answer2Ref.current = answer2;
+  }, [answer2]);
+
+  useEffect(() => {
     return () => {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // ignore
-      }
+      void liveClientRef.current?.disconnect();
+      liveClientRef.current = null;
+      recorderRef.current?.abort();
+      recorderRef.current = null;
     };
   }, []);
 
@@ -61,18 +86,12 @@ export function Step6VoiceKickoff({
     }
   }
 
-  function stopMicCapture() {
-    try {
-      recognitionRef.current?.stop();
-    } catch {
-      // ignore
-    }
-    recognitionRef.current = null;
-    setIsListening(false);
-    if (turn === 1) {
-      if (answer1.trim().length > 0) {
+  function applyTurnFinalState(latestAnswer: string) {
+    if (turnRef.current === 1) {
+      if (latestAnswer.trim().length > 0) {
         setShowFollowUp(true);
         setTurn(2);
+        turnRef.current = 2;
         setOrbLabel("Tap to speak");
         setOrbHelper("Add one quick proof point—or type below.");
       } else {
@@ -80,102 +99,206 @@ export function Step6VoiceKickoff({
         setOrbHelper("25 seconds is plenty, or type your answer below.");
       }
     } else {
-      setOrbLabel(answer2.trim().length > 0 ? "Captured ✓" : "Tap to reply");
+      setOrbLabel(latestAnswer.trim().length > 0 ? "Captured ✓" : "Tap to reply");
       setOrbHelper(
-        answer2.trim().length > 0
+        latestAnswer.trim().length > 0
           ? "Ready to combine into your Brand Brain."
           : "Add one quick proof point—or type below."
       );
     }
   }
 
+  async function stopMicCapture() {
+    if (liveClientRef.current) {
+      const client = liveClientRef.current;
+      liveClientRef.current = null;
+      await client.disconnect();
+    }
+
+    const activeRecorder = recorderRef.current;
+    if (activeRecorder && activeRecorder.isRecording) {
+      recorderRef.current = null;
+      setIsListening(false);
+      setIsTranscribing(true);
+      setOrbLabel("Transcribing with Gemini…");
+      setOrbHelper("Cleaning up your spoken answer…");
+
+      let latestAnswer =
+        turnRef.current === 1 ? answer1Ref.current : answer2Ref.current;
+
+      try {
+        const res = await activeRecorder.stopAndTranscribe(
+          turnRef.current === 1 ? interview.q1 : interview.q2
+        );
+        if (!res.empty && res.text) {
+          const merged = [baseAnswerRef.current, res.text]
+            .filter(Boolean)
+            .join(" ")
+            .trim();
+          latestAnswer = merged;
+          if (turnRef.current === 1) {
+            setAnswer1(merged);
+            answer1Ref.current = merged;
+          } else {
+            setAnswer2(merged);
+            answer2Ref.current = merged;
+          }
+          scrollFeedToBottom();
+        } else if (!latestAnswer.trim()) {
+          onToast(
+            "Didn't catch any speech — try speaking a bit closer or type below."
+          );
+        }
+      } catch (err) {
+        onToast(
+          err instanceof Error
+            ? err.message
+            : "Could not transcribe audio — type your story below."
+        );
+      } finally {
+        setIsTranscribing(false);
+        setVoiceEngine("idle");
+        applyTurnFinalState(latestAnswer);
+      }
+      return;
+    }
+
+    setIsListening(false);
+    setVoiceEngine("idle");
+    const latestAnswer =
+      turnRef.current === 1 ? answer1Ref.current : answer2Ref.current;
+    applyTurnFinalState(latestAnswer);
+  }
+
+  async function startRecorderFallback() {
+    try {
+      const recorder = new BrowserAudioRecorder();
+      await recorder.start();
+      recorderRef.current = recorder;
+      setVoiceEngine("gemini-transcribe");
+      setIsListening(true);
+      setOrbLabel("Recording (Gemini Transcribe) · tap to stop");
+      setOrbHelper("Speak naturally — tap again to transcribe with Gemini.");
+    } catch (err) {
+      setIsListening(false);
+      setVoiceEngine("idle");
+      setOrbLabel("Tap to speak");
+      setOrbHelper("Mic permission needed, or type your answer below.");
+      onToast(
+        err instanceof Error
+          ? err.message
+          : "Could not start microphone — type your story below."
+      );
+    }
+  }
+
   async function handleOrbTap() {
+    if (isTranscribing) return;
     if (isListening) {
-      stopMicCapture();
+      await stopMicCapture();
       return;
     }
 
-    const win = window as unknown as {
-      SpeechRecognition?: new () => {
-        continuous: boolean;
-        interimResults: boolean;
-        lang: string;
-        onresult: ((event: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0?: { transcript?: string } }> }) => void) | null;
-        onerror: (() => void) | null;
-        onend: (() => void) | null;
-        start: () => void;
-        stop: () => void;
-      };
-      webkitSpeechRecognition?: new () => {
-        continuous: boolean;
-        interimResults: boolean;
-        lang: string;
-        onresult: ((event: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0?: { transcript?: string } }> }) => void) | null;
-        onerror: (() => void) | null;
-        onend: (() => void) | null;
-        start: () => void;
-        stop: () => void;
-      };
-    };
-
-    const SpeechCtor = win.SpeechRecognition ?? win.webkitSpeechRecognition;
-    if (!SpeechCtor) {
-      onToast("Browser mic transcription unavailable here — type your story below.");
-      return;
-    }
+    baseAnswerRef.current = (
+      turnRef.current === 1 ? answer1Ref.current : answer2Ref.current
+    ).trim();
+    turnSegmentsRef.current.clear();
 
     setIsListening(true);
-    setOrbLabel("Listening… (tap to stop)");
-    setOrbHelper("Speak naturally—your words appear live below.");
+    setVoiceEngine("connecting");
+    setOrbLabel("Connecting to Gemini 4 Live…");
+    setOrbHelper("Requesting microphone & connecting…");
+
+    let tokenData: {
+      roomName?: string;
+      participantToken?: string;
+      wsUrl?: string;
+    } | null = null;
 
     try {
-      await fetch("/api/voice/onboarding-token", {
+      const res = await fetch("/api/voice/onboarding-token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           contextSummary: `${displayRole} · ${primaryVibe}`,
+          questions: [interview.q1, interview.q2],
         }),
       });
+      if (res.ok) {
+        tokenData = (await res.json()) as {
+          roomName?: string;
+          participantToken?: string;
+          wsUrl?: string;
+        };
+      }
     } catch {
-      // Optional LiveKit token prefetch
+      tokenData = null;
     }
 
-    try {
-      const rec = new SpeechCtor();
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.lang = "en-US";
-      rec.onresult = (event) => {
-        let transcript = "";
-        for (let i = 0; i < event.results.length; i += 1) {
-          const piece = event.results[i]?.[0]?.transcript ?? "";
-          if (piece) transcript += `${piece} `;
-        }
-        const cleaned = transcript.trim();
-        if (cleaned) {
-          if (turn === 1) {
-            setAnswer1(cleaned);
-          } else {
-            setAnswer2(cleaned);
-          }
-          scrollFeedToBottom();
-        }
-      };
-      rec.onerror = () => {
-        setIsListening(false);
-        setOrbLabel("Tap to speak");
-        setOrbHelper("Mic permission needed, or type your answer below.");
-      };
-      rec.onend = () => {
-        setIsListening(false);
-      };
-      rec.start();
-      recognitionRef.current = rec;
-    } catch {
-      setIsListening(false);
-      setOrbLabel("Tap to speak");
-      onToast("Could not start microphone — type your story below.");
+    const wsUrl = tokenData?.wsUrl ?? "";
+    const participantToken = tokenData?.participantToken ?? "";
+    const canConnectLiveKit =
+      Boolean(wsUrl) &&
+      Boolean(participantToken) &&
+      !wsUrl.includes("fake.livekit.local");
+
+    if (!canConnectLiveKit) {
+      await startRecorderFallback();
+      return;
     }
+
+    const client = new LiveKitGeminiVoiceClient({
+      onStateChange: (state) => {
+        if (state === "agent_ready") {
+          setVoiceEngine("gemini-live");
+          setOrbLabel("Listening (Gemini 4 Live) · tap to stop");
+          setOrbHelper("Speak naturally — Gemini 4 Live is listening & replying.");
+        } else if (state === "connected") {
+          setOrbLabel("Connecting to Gemini 4 Live…");
+          setOrbHelper("Mic live — waiting for Gemini 4 Live to join…");
+        }
+      },
+      onTranscript: (evt) => {
+        if (evt.speaker !== "USER") return;
+        turnSegmentsRef.current.set(evt.segmentId, evt.text);
+        const merged = [
+          baseAnswerRef.current,
+          ...turnSegmentsRef.current.values(),
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (!merged) return;
+        if (turnRef.current === 1) {
+          setAnswer1(merged);
+          answer1Ref.current = merged;
+        } else {
+          setAnswer2(merged);
+          answer2Ref.current = merged;
+        }
+        scrollFeedToBottom();
+      },
+      onFallbackNeeded: () => {
+        liveClientRef.current = null;
+        void startRecorderFallback();
+      },
+      onError: (message) => {
+        liveClientRef.current = null;
+        setIsListening(false);
+        setVoiceEngine("idle");
+        setOrbLabel("Tap to speak");
+        setOrbHelper(message);
+        onToast(message);
+      },
+    });
+
+    liveClientRef.current = client;
+    await client.connect({
+      wsUrl,
+      token: participantToken,
+      agentJoinTimeoutMs: 6000,
+    });
   }
 
   function handleQuickPill(text: string) {
@@ -325,21 +448,22 @@ export function Step6VoiceKickoff({
           <div className="mt-6 flex flex-col items-center">
             <button
               type="button"
-              onClick={handleOrbTap}
+              disabled={isTranscribing}
+              onClick={() => void handleOrbTap()}
               aria-label={orbLabel}
-              className="group relative flex items-center justify-center w-16 h-16 cursor-pointer"
+              className="group relative flex items-center justify-center w-16 h-16 cursor-pointer disabled:opacity-70"
             >
               <span className="absolute inset-0 rounded-full border border-cobalt/20 group-hover:scale-105 transition-transform" />
               <span
                 className={`${
-                  isListening
+                  isListening || isTranscribing
                     ? "orb-user orb-listening"
                     : answer2
                       ? "bg-emerald-700"
                       : "orb-ai"
                 } relative w-13 h-13 rounded-full flex items-center justify-center text-paper transition-all`}
               >
-                {answer2 && !isListening ? (
+                {answer2 && !isListening && !isTranscribing ? (
                   <span className="text-base font-semibold">✓</span>
                 ) : (
                   <span className="flex items-center gap-1 h-4">
@@ -352,7 +476,19 @@ export function Step6VoiceKickoff({
               </span>
             </button>
 
-            <div className="text-xs font-medium text-ink mt-2">{orbLabel}</div>
+            <div className="text-xs font-medium text-ink mt-2 flex items-center gap-1.5">
+              <span>{orbLabel}</span>
+              {voiceEngine === "gemini-live" && (
+                <span className="font-mono text-[10px] text-cobalt bg-surface px-1.5 py-0.5 rounded">
+                  gemini-4-live
+                </span>
+              )}
+              {voiceEngine === "gemini-transcribe" && (
+                <span className="font-mono text-[10px] text-cobalt bg-surface px-1.5 py-0.5 rounded">
+                  gemini-transcribe-1
+                </span>
+              )}
+            </div>
             <p className="text-[11px] text-muted text-center mt-0.5">
               {orbHelper}
             </p>

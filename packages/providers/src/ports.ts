@@ -198,6 +198,9 @@ export interface VoiceAgentPort {
     workspaceId: string;
     sessionKind: "onboarding" | "studio";
     contextSummary: string;
+    founderName?: string;
+    questions?: string[];
+    sessionId?: string;
   }): Promise<{ roomName: string; participantToken: string; wsUrl: string }>;
   dispatchOutboundUsCall(
     input: {

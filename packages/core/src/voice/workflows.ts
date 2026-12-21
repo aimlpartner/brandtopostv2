@@ -14,6 +14,7 @@ import {
 import {
   findPublicMagicLinkByRawToken,
   findWorkspacePostAcrossStore,
+  getExistingWorkspaceCoreState,
   getOrCreateVoiceAndTeamState,
   getOrCreateWorkspaceCoreState,
   getOrCreateWorkspacePosts,
@@ -2003,14 +2004,20 @@ export async function createWebVoiceSessionWorkflow(input: {
   const prompt =
     VOICE_INTERVIEW_PROMPTS.find((p) => p.id === input.promptId) ??
     VOICE_INTERVIEW_PROMPTS[0]!;
+  const sessionId = randomUUID();
+  const founderName =
+    getExistingWorkspaceCoreState(input.workspaceId)?.brain.displayName ??
+    "Founder";
   const providers = getProviders();
   const token = await providers.voiceAgent.createWebCallToken({
     workspaceId: input.workspaceId,
     sessionKind: "studio",
     contextSummary: prompt.title,
+    founderName,
+    questions: [...prompt.questions],
+    sessionId,
   });
 
-  const sessionId = randomUUID();
   return {
     sessionId,
     roomName: token.roomName,

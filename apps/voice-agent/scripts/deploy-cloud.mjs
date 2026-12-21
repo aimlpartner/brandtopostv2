@@ -8,7 +8,6 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "../../..");
 
 const REQUIRED_SECRET_KEYS = [
-  "DEEPGRAM_API_KEY",
   "GEMINI_API_KEY",
   "GOOGLE_API_KEY",
   "LIVEKIT_WEBHOOK_SECRET",
@@ -161,7 +160,6 @@ function main() {
   }
 
   const secrets = {
-    DEEPGRAM_API_KEY: (envMap.DEEPGRAM_API_KEY ?? "").trim(),
     GEMINI_API_KEY: (envMap.GEMINI_API_KEY ?? "").trim(),
     GOOGLE_API_KEY: (
       envMap.GOOGLE_API_KEY ??

@@ -10,10 +10,7 @@ import {
   type ChangeEvent,
   type FormEvent,
 } from "react";
-import {
-  CircularProgressSpinner,
-  useTimedStageProgress,
-} from "../../../_components/progress-spinner";
+import { CircularProgressSpinner } from "../../../_components/progress-spinner";
 import {
   addCrawledBrandPageAction,
   addVerifiedBrandStatAction,
@@ -56,6 +53,21 @@ const PRIMARY_SWATCHES = [
   { hex: "#7C2D12", label: "Terracotta #7C2D12" },
   { hex: "#18181B", label: "Obsidian #18181B" },
 ] as const;
+
+const WEBSITE_SCAN_STAGES = [
+  { upToPercent: 28, label: "Connecting & crawling website pages…" },
+  { upToPercent: 56, label: "Extracting brand colors, fonts & logo…" },
+  { upToPercent: 80, label: "Synthesizing Company Brand DNA…" },
+  { upToPercent: 95, label: "Indexing pages & brand images…" },
+] as const;
+
+function getWebsiteScanStageLabel(percent: number): string {
+  return (
+    WEBSITE_SCAN_STAGES.find((stage) => percent <= stage.upToPercent)?.label ??
+    WEBSITE_SCAN_STAGES.at(-1)?.label ??
+    "Scanning website…"
+  );
+}
 
 export function CompanyBrandStudio({
   initialState,
@@ -309,7 +321,7 @@ export function CompanyBrandStudio({
       }
     };
     let pollCount = 0;
-    const MAX_POLLS = 38;
+    const MAX_POLLS = 50;
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       pollCount += 1;
@@ -318,10 +330,17 @@ export function CompanyBrandStudio({
         return;
       }
       void poll();
-    }, 4000);
+    }, 3000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void poll();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [ws.brand.crawlStatus, router]);
 
@@ -346,38 +365,139 @@ export function CompanyBrandStudio({
     });
   };
 
-  const scanProgress = useTimedStageProgress([
-    { upToPercent: 40, label: "Crawling website…" },
-    { upToPercent: 78, label: "Extracting colors & fonts…" },
-    { upToPercent: 95, label: "Indexing Brand DNA…" },
-  ]);
+  const [isStartingScan, setIsStartingScan] = useState(false);
+  const [scanDismissed, setScanDismissed] = useState(false);
+  const [scanProgressState, setScanProgressState] = useState<{
+    active: boolean;
+    percent: number;
+    label: string;
+    completing: boolean;
+  }>(() =>
+    initialState.brand.crawlStatus === "crawling"
+      ? {
+          active: true,
+          percent: 16,
+          label: getWebsiteScanStageLabel(16),
+          completing: false,
+        }
+      : { active: false, percent: 0, label: "", completing: false }
+  );
+  const wasScanningRef = useRef(initialState.brand.crawlStatus === "crawling");
+  const scanErrorRef = useRef(false);
+  const scanCompleteTimeoutRef = useRef<number | null>(null);
 
-  const handleRescanSite = (urlToCrawl?: string) => {
+  const isWebsiteScanning =
+    isStartingScan || ws.brand.crawlStatus === "crawling";
+
+  useEffect(() => {
+    if (scanCompleteTimeoutRef.current !== null) {
+      window.clearTimeout(scanCompleteTimeoutRef.current);
+      scanCompleteTimeoutRef.current = null;
+    }
+
+    if (isWebsiteScanning) {
+      wasScanningRef.current = true;
+      setScanProgressState((prev) => {
+        if (prev.active && !prev.completing) return prev;
+        const startPct = isStartingScan ? 6 : 16;
+        return {
+          active: true,
+          percent: startPct,
+          label: getWebsiteScanStageLabel(startPct),
+          completing: false,
+        };
+      });
+
+      const timer = window.setInterval(() => {
+        setScanProgressState((prev) => {
+          if (!prev.active || prev.completing) return prev;
+          const cap = 94;
+          if (prev.percent >= cap) return prev;
+          const nextPct = Math.min(
+            cap,
+            prev.percent + Math.max(0.18, (cap - prev.percent) * 0.024)
+          );
+          return {
+            active: true,
+            percent: nextPct,
+            label: getWebsiteScanStageLabel(nextPct),
+            completing: false,
+          };
+        });
+      }, 250);
+
+      return () => window.clearInterval(timer);
+    }
+
+    if (wasScanningRef.current) {
+      wasScanningRef.current = false;
+      if (ws.brand.crawlStatus === "ready" && !scanErrorRef.current) {
+        setScanProgressState({
+          active: true,
+          percent: 100,
+          label: "Brand DNA synced!",
+          completing: true,
+        });
+        scanCompleteTimeoutRef.current = window.setTimeout(() => {
+          setScanProgressState({
+            active: false,
+            percent: 0,
+            label: "",
+            completing: false,
+          });
+          setScanDismissed(false);
+          scanCompleteTimeoutRef.current = null;
+        }, 450);
+      } else {
+        setScanProgressState({
+          active: false,
+          percent: 0,
+          label: "",
+          completing: false,
+        });
+        setScanDismissed(false);
+      }
+    }
+
+    return () => {
+      if (scanCompleteTimeoutRef.current !== null) {
+        window.clearTimeout(scanCompleteTimeoutRef.current);
+        scanCompleteTimeoutRef.current = null;
+      }
+    };
+  }, [isWebsiteScanning, isStartingScan, ws.brand.crawlStatus]);
+
+  const handleRescanSite = async (urlToCrawl?: string) => {
     const targetUrl = (urlToCrawl ?? siteUrlDraft ?? ws.brand.websiteUrl).trim();
     if (!targetUrl) {
       showToast("Enter a website URL first (e.g., https://yourcompany.com)");
       return;
     }
-    void scanProgress.runWithProgress(async () => {
-      try {
-        const updated = await recrawlBrandSiteAction({ websiteUrl: targetUrl });
-        syncFromWorkspace(updated);
-        router.refresh();
-        showToast(`Scanning ${updated.brand.websiteUrl}…`);
-      } catch (err) {
-        showToast(
-          err instanceof Error
-            ? err.message
-            : "Could not scan website right now — try again."
-        );
-      }
-    });
+    if (isStartingScan || ws.brand.crawlStatus === "crawling") return;
+    scanErrorRef.current = false;
+    setScanDismissed(false);
+    setIsStartingScan(true);
+    try {
+      const updated = await recrawlBrandSiteAction({ websiteUrl: targetUrl });
+      syncFromWorkspace(updated);
+      router.refresh();
+      showToast(`Scanning ${updated.brand.websiteUrl}…`);
+    } catch (err) {
+      scanErrorRef.current = true;
+      showToast(
+        err instanceof Error
+          ? err.message
+          : "Could not scan website right now — try again."
+      );
+    } finally {
+      setIsStartingScan(false);
+    }
   };
 
   const handleConnectFromEmpty = (e: FormEvent) => {
     e.preventDefault();
     if (!emptyStateUrl.trim()) return;
-    handleRescanSite(emptyStateUrl.trim());
+    void handleRescanSite(emptyStateUrl.trim());
   };
 
   const handleSaveOverview = () => {
@@ -560,6 +680,18 @@ export function CompanyBrandStudio({
     .replace(/^www\./i, "")
     .replace(/\/.*$/, "");
 
+  const scanningTargetDomain =
+    (siteUrlDraft || ws.brand.websiteUrl || "")
+      .replace(/^https?:\/\//i, "")
+      .replace(/^www\./i, "")
+      .replace(/\/.*$/, "") || cleanDomain;
+
+  const scanDisplayPercent = Math.min(
+    100,
+    Math.max(0, Math.round(scanProgressState.percent))
+  );
+  const showScanOverlay = scanProgressState.active && !scanDismissed;
+
   const brandInitial =
     (ws.brand.brandName || cleanDomain || "B").charAt(0).toUpperCase();
 
@@ -600,25 +732,19 @@ export function CompanyBrandStudio({
               />
               <button
                 type="button"
-                disabled={
-                  isPending ||
-                  scanProgress.isRunning ||
-                  ws.brand.crawlStatus === "crawling"
-                }
-                onClick={() => handleRescanSite()}
+                disabled={isPending || isWebsiteScanning}
+                onClick={() => void handleRescanSite()}
                 className="px-3 py-1.5 bg-paper border border-rule hover:border-ink text-xs font-medium rounded-lg text-ink transition-colors disabled:opacity-75 inline-flex items-center gap-1.5"
               >
-                {scanProgress.isRunning ? (
+                {scanProgressState.active ? (
                   <>
                     <CircularProgressSpinner
-                      percent={scanProgress.progress.percent}
+                      percent={scanProgressState.percent}
                       size="xs"
                       tone="dark"
                     />
                     <span>Scanning…</span>
                   </>
-                ) : ws.brand.crawlStatus === "crawling" ? (
-                  "Scanning…"
                 ) : cleanDomain ? (
                   "Re-scan website"
                 ) : (
@@ -642,7 +768,13 @@ export function CompanyBrandStudio({
 
       {/* STATE A: FULL MULTI-PAGE COMPANY BRAND DNA OS */}
       {ws.brand.companyBrandEnabled ? (
-        <div className="flex-1 flex min-h-0 overflow-hidden">
+        <div className="flex-1 flex min-h-0 overflow-hidden relative">
+          <div
+            className={`flex-1 flex min-h-0 overflow-hidden transition-opacity duration-300 ${
+              showScanOverlay ? "pointer-events-none select-none opacity-80" : ""
+            }`}
+            aria-hidden={showScanOverlay || undefined}
+          >
           {/* Inner Brand Book Chapter Rail (232px) */}
           <aside className="w-[232px] shrink-0 border-r border-rule bg-paper p-4 overflow-y-auto flex flex-col justify-between">
             <div className="space-y-4">
@@ -2039,6 +2171,82 @@ export function CompanyBrandStudio({
               )}
             </div>
           </div>
+          </div>
+
+          {showScanOverlay && (
+            <div
+              role="status"
+              aria-live="polite"
+              aria-busy={!scanProgressState.completing}
+              className="absolute inset-0 z-20 bg-paper/55 backdrop-blur-[3px] flex items-center justify-center p-6"
+            >
+              <div className="w-full max-w-sm bg-paper/95 border border-rule rounded-2xl shadow-lg px-7 py-6 text-center space-y-4">
+                <div className="flex justify-center">
+                  <div className="relative inline-flex items-center justify-center">
+                    {!scanProgressState.completing && (
+                      <span
+                        className="absolute -inset-1.5 rounded-full border-2 border-cobalt/15 border-t-cobalt/60 animate-spin"
+                        style={{ animationDuration: "1.4s" }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <CircularProgressSpinner
+                      percent={scanProgressState.percent}
+                      size="lg"
+                      tone="cobalt"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <h2 className="font-display text-[15px] font-semibold text-ink">
+                    {scanProgressState.completing
+                      ? "Website scan complete"
+                      : `Scanning ${scanningTargetDomain || "your website"}…`}
+                  </h2>
+                  <p className="text-xs text-ink-soft inline-flex items-center justify-center gap-1.5">
+                    {!scanProgressState.completing && (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full bg-cobalt animate-pulse shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>{scanProgressState.label}</span>
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="h-1.5 w-full rounded-full bg-surface overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-cobalt transition-all duration-300 ease-out"
+                      style={{ width: `${scanDisplayPercent}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-muted">
+                    <span>Building your 7-chapter Brand DNA</span>
+                    <span className="font-mono font-semibold tabular-nums text-cobalt">
+                      {scanDisplayPercent}%
+                    </span>
+                  </div>
+                </div>
+
+                {!scanProgressState.completing && (
+                  <div className="pt-1 flex flex-col items-center gap-1.5">
+                    <p className="text-[11px] text-muted">
+                      Usually takes 15–30 seconds. This page will update automatically.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setScanDismissed(true)}
+                      className="text-[11px] font-medium text-muted hover:text-ink underline underline-offset-2 transition-colors cursor-pointer"
+                    >
+                      Continue in background
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         /* STATE B: No Company Brand (Personal-Only User Empty State!) */
@@ -2070,10 +2278,21 @@ export function CompanyBrandStudio({
               />
               <button
                 type="submit"
-                disabled={isPending}
-                className="px-4 py-2 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors shrink-0"
+                disabled={isPending || isWebsiteScanning}
+                className="px-4 py-2 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors shrink-0 inline-flex items-center justify-center gap-1.5 disabled:opacity-75"
               >
-                Scan Website
+                {isWebsiteScanning ? (
+                  <>
+                    <CircularProgressSpinner
+                      percent={scanProgressState.percent}
+                      size="xs"
+                      tone="light"
+                    />
+                    <span>Scanning…</span>
+                  </>
+                ) : (
+                  "Scan Website"
+                )}
               </button>
             </form>
           </div>

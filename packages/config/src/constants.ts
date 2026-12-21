@@ -5,6 +5,8 @@ export const GEMINI_MODELS = {
   visionSaliency: "gemini-3.5-flash-lite",
   imagePlate: "gemini-nano-banana-2.1",
   liveVoice: "gemini-4-live",
+  transcribeBatch: "gemini-transcribe-1",
+  transcribeLive: "gemini-transcribe-live-1",
 } as const;
 
 export const PLAN_QUOTAS = {
@@ -40,6 +42,8 @@ export const GEMINI_TOKEN_RATES_MICROS_PER_MTOK: Readonly<
   "gemini-3-flash-preview": { input: 500_000, output: 3_000_000 },
   "gemini-3.8-flash": { input: 300_000, output: 2_500_000 },
   "gemini-3.5-flash-lite": { input: 100_000, output: 400_000 },
+  "gemini-4-live": { input: 500_000, output: 3_000_000 },
+  "gemini-transcribe-1": { input: 200_000, output: 600_000 },
 };
 
 export function estimateGeminiTokenCostMicros(

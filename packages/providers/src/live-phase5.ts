@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import {
+  estimateGeminiTokenCostMicros,
   GEMINI_MODELS,
   getEnv,
   VENDOR_UNIT_COST_MICROS,
@@ -502,6 +503,9 @@ export class LiveKitVoiceAgentAdapter implements VoiceAgentPort {
     workspaceId: string;
     sessionKind: "onboarding" | "studio";
     contextSummary: string;
+    founderName?: string;
+    questions?: string[];
+    sessionId?: string;
   }) {
     const creds = this.credentials;
     if (!creds.wsUrl || !creds.apiKey || !creds.apiSecret) {
@@ -513,13 +517,94 @@ export class LiveKitVoiceAgentAdapter implements VoiceAgentPort {
       });
     }
 
+    const mode =
+      input.sessionKind === "onboarding" ? "onboarding_orb" : "browser_self";
     const roomName = `btp_${input.sessionKind}_${input.workspaceId.slice(0, 8)}_${Date.now()}`;
     const metadataJson = JSON.stringify({
+      mode,
       workspaceId: input.workspaceId,
+      ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+      roomName,
+      founderName: input.founderName?.trim() || "Founder",
+      ...(input.questions && input.questions.length > 0
+        ? { questions: input.questions }
+        : {}),
       sessionKind: input.sessionKind,
       model: GEMINI_MODELS.liveVoice,
       contextSummary: input.contextSummary,
     });
+
+    const host = toHttpLiveKitHost(creds.wsUrl);
+    const shortTimeoutSignal = () => AbortSignal.timeout(5000);
+
+    // Best-effort room pre-creation so agent workers can read room metadata immediately
+    try {
+      const roomJwt = signLiveKitServerToken({
+        apiKey: creds.apiKey,
+        apiSecret: creds.apiSecret,
+        identity: "btp_web_room_creator",
+        roomName,
+        ttlSec: 120,
+        video: { roomCreate: true, roomAdmin: true, room: roomName },
+      });
+      await fetch(`${host}/twirp/livekit.RoomService/CreateRoom`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${roomJwt}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          name: roomName,
+          empty_timeout: 120,
+          max_participants: 4,
+          metadata: metadataJson,
+        }),
+        signal: shortTimeoutSignal(),
+      });
+    } catch {
+      // Non-fatal: participant join creates the room if needed
+    }
+
+    if (creds.agentName) {
+      try {
+        const dispatchJwt = signLiveKitServerToken({
+          apiKey: creds.apiKey,
+          apiSecret: creds.apiSecret,
+          identity: "btp_web_agent_dispatcher",
+          roomName,
+          ttlSec: 120,
+          video: { roomAdmin: true, room: roomName },
+        });
+        const dispatchRes = await fetch(
+          `${host}/twirp/livekit.AgentDispatchService/CreateDispatch`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${dispatchJwt}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              room: roomName,
+              agent_name: creds.agentName,
+              metadata: metadataJson,
+            }),
+            signal: shortTimeoutSignal(),
+          }
+        );
+        if (!dispatchRes.ok) {
+          const errText = await dispatchRes.text().catch(() => "");
+          phase5Logger.warn(
+            { roomName, status: dispatchRes.status, errText: errText.slice(0, 180) },
+            "LiveKit web agent dispatch returned non-2xx"
+          );
+        }
+      } catch (err) {
+        phase5Logger.warn(
+          { roomName, err },
+          "LiveKit web agent dispatch failed; continuing with participant token"
+        );
+      }
+    }
 
     const participantToken = signLiveKitRoomToken({
       apiKey: creds.apiKey,
@@ -772,6 +857,327 @@ export class LiveKitVoiceAgentAdapter implements VoiceAgentPort {
       },
       idempotencyKey
     );
+  }
+}
+
+function normalizeAudioMimeType(rawMime: string | null | undefined, urlHint?: string): string {
+  const base = (rawMime ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (base.startsWith("audio/")) {
+    return base;
+  }
+  if (base === "video/webm") {
+    return "audio/webm";
+  }
+  const lowerUrl = (urlHint ?? "").toLowerCase();
+  if (lowerUrl.includes(".mp4") || lowerUrl.includes(".m4a")) return "audio/mp4";
+  if (lowerUrl.includes(".wav")) return "audio/wav";
+  if (lowerUrl.includes(".mp3")) return "audio/mpeg";
+  if (lowerUrl.includes(".ogg")) return "audio/ogg";
+  return "audio/webm";
+}
+
+interface GeminiGenerateContentResponse {
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{ text?: string }>;
+    };
+  }>;
+  usageMetadata?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    promptTokensDetails?: Array<{
+      modality?: string;
+      tokenCount?: number;
+    }>;
+  };
+}
+
+async function callGeminiAudioTranscribeModel(input: {
+  apiKey: string;
+  model: string;
+  audioBuffer: Buffer;
+  mimeType: string;
+  promptText?: string;
+  signal: AbortSignal;
+}): Promise<{
+  text: string;
+  durationSec: number;
+  wordsCount: number;
+  promptTokens: number;
+  outputTokens: number;
+}> {
+  const INLINE_LIMIT_BYTES = 18 * 1024 * 1024;
+  let audioPart:
+    | { inlineData: { mimeType: string; data: string } }
+    | { fileData: { fileUri: string; mimeType: string } };
+
+  if (input.audioBuffer.byteLength <= INLINE_LIMIT_BYTES) {
+    audioPart = {
+      inlineData: {
+        mimeType: input.mimeType,
+        data: input.audioBuffer.toString("base64"),
+      },
+    };
+  } else {
+    const uploadRes = await fetch(
+      "https://generativelanguage.googleapis.com/upload/v1beta/files",
+      {
+        method: "POST",
+        headers: {
+          "x-goog-api-key": input.apiKey,
+          "Content-Type": input.mimeType,
+        },
+        body: new Uint8Array(input.audioBuffer),
+        signal: input.signal,
+      }
+    );
+    if (!uploadRes.ok) {
+      throw classifyHttpStatus(uploadRes.status, "gemini_files_upload");
+    }
+    const uploadJson = (await uploadRes.json()) as {
+      file?: { uri?: string };
+      uri?: string;
+    };
+    const fileUri = uploadJson.file?.uri ?? uploadJson.uri;
+    if (!fileUri) {
+      throw new ProviderError({
+        category: "PERMANENT",
+        code: "GEMINI_FILE_URI_MISSING",
+        message: "Gemini Files API did not return a file URI",
+        retryable: false,
+      });
+    }
+    audioPart = {
+      fileData: {
+        fileUri,
+        mimeType: input.mimeType,
+      },
+    };
+  }
+
+  const parts: Array<Record<string, unknown>> = [audioPart];
+  if (input.promptText) {
+    parts.push({ text: input.promptText });
+  }
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(input.model)}:generateContent`,
+    {
+      method: "POST",
+      headers: {
+        "x-goog-api-key": input.apiKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        contents: [{ parts }],
+      }),
+      signal: input.signal,
+    }
+  );
+
+  if (!res.ok) {
+    throw classifyHttpStatus(res.status, `gemini_transcribe_${input.model}`);
+  }
+
+  const json = (await res.json()) as GeminiGenerateContentResponse;
+  const text = (
+    json.candidates?.[0]?.content?.parts
+      ?.map((p) => p.text ?? "")
+      .join(" ") ?? ""
+  )
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!text) {
+    throw new ProviderError({
+      category: "USER_ACTION_REQUIRED",
+      code: "GEMINI_EMPTY_TRANSCRIPT",
+      message: "Recording contained no audible speech",
+      retryable: false,
+    });
+  }
+
+  const wordsCount = text.split(/\s+/).filter(Boolean).length;
+  const audioTokens =
+    json.usageMetadata?.promptTokensDetails?.find(
+      (d) => d.modality?.toUpperCase() === "AUDIO"
+    )?.tokenCount ?? 0;
+  const durationSec =
+    audioTokens > 0
+      ? Math.max(1, Math.round(audioTokens / 25))
+      : Math.max(1, Math.round(wordsCount / 2.5));
+
+  return {
+    text,
+    durationSec,
+    wordsCount,
+    promptTokens: json.usageMetadata?.promptTokenCount ?? audioTokens,
+    outputTokens: json.usageMetadata?.candidatesTokenCount ?? wordsCount,
+  };
+}
+
+export async function transcribeAudioBufferWithGemini(input: {
+  audioBuffer: Buffer;
+  mimeType: string;
+  contextHint?: string;
+}): Promise<{
+  text: string;
+  durationSec: number;
+  wordsCount: number;
+  model: string;
+}> {
+  const env = getEnv();
+  const apiKey = (env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY ?? "").trim();
+  if (!apiKey) {
+    throw new ProviderError({
+      category: "PERMANENT",
+      code: "GEMINI_API_KEY_MISSING",
+      message: "GEMINI_API_KEY is required for Gemini audio transcription",
+      retryable: false,
+    });
+  }
+
+  const cleanMime = normalizeAudioMimeType(input.mimeType);
+  const startedAt = Date.now();
+  const primaryModel = GEMINI_MODELS.transcribeBatch;
+  const fallbackModel = GEMINI_MODELS.visionQc;
+
+  const tryModel = async (model: string, promptText?: string) =>
+    withTimeoutAndRetry(
+      (signal) =>
+        callGeminiAudioTranscribeModel({
+          apiKey,
+          model,
+          audioBuffer: input.audioBuffer,
+          mimeType: cleanMime,
+          promptText,
+          signal,
+        }),
+      {
+        operationName: `gemini_transcribe_${model}`,
+        timeoutMs: 35_000,
+        maxRetries: 1,
+      }
+    );
+
+  try {
+    const primary = await tryModel(primaryModel);
+    recordAiCallMetric({
+      task: "gemini_transcribe",
+      model: primaryModel,
+      promptVersion: "vendor@v1",
+      inputTokens: primary.promptTokens,
+      outputTokens: primary.outputTokens,
+      costMicros: estimateGeminiTokenCostMicros(
+        primaryModel,
+        primary.promptTokens,
+        primary.outputTokens
+      ),
+      latencyMs: Date.now() - startedAt,
+      succeeded: true,
+      errorCode: null,
+    });
+    return {
+      text: primary.text,
+      durationSec: primary.durationSec,
+      wordsCount: primary.wordsCount,
+      model: primaryModel,
+    };
+  } catch (primaryErr) {
+    if (
+      primaryErr instanceof ProviderError &&
+      primaryErr.code === "GEMINI_EMPTY_TRANSCRIPT"
+    ) {
+      throw primaryErr;
+    }
+
+    phase5Logger.warn(
+      { primaryModel, fallbackModel, err: primaryErr },
+      "Primary Gemini Transcribe 1 call failed; falling back to Gemini native audio"
+    );
+
+    const hintLine = input.contextHint?.trim()
+      ? ` Context: ${input.contextHint.trim().slice(0, 240)}.`
+      : "";
+    const fallbackPrompt = `Transcribe this audio accurately into clean, natural English prose. Remove filler words (um, uh, like), fix punctuation, and preserve exact numbers, names, and product terms.${hintLine} Output ONLY the transcript text.`;
+
+    try {
+      const fallback = await tryModel(fallbackModel, fallbackPrompt);
+      recordAiCallMetric({
+        task: "gemini_transcribe",
+        model: fallbackModel,
+        promptVersion: "fallback@v1",
+        inputTokens: fallback.promptTokens,
+        outputTokens: fallback.outputTokens,
+        costMicros: estimateGeminiTokenCostMicros(
+          fallbackModel,
+          fallback.promptTokens,
+          fallback.outputTokens
+        ),
+        latencyMs: Date.now() - startedAt,
+        succeeded: true,
+        errorCode: null,
+      });
+      return {
+        text: fallback.text,
+        durationSec: fallback.durationSec,
+        wordsCount: fallback.wordsCount,
+        model: fallbackModel,
+      };
+    } catch (fallbackErr) {
+      recordAiCallMetric({
+        task: "gemini_transcribe",
+        model: primaryModel,
+        promptVersion: "vendor@v1",
+        inputTokens: 0,
+        outputTokens: 0,
+        costMicros: 0,
+        latencyMs: Date.now() - startedAt,
+        succeeded: false,
+        errorCode:
+          fallbackErr instanceof ProviderError
+            ? fallbackErr.code
+            : "GEMINI_TRANSCRIBE_ERROR",
+      });
+      throw fallbackErr;
+    }
+  }
+}
+
+export class GeminiTranscribeAdapter implements AsyncTranscriberPort {
+  async transcribeAudioUrl(signedAudioUrl: string) {
+    const downloaded = await withTimeoutAndRetry(
+      async (signal) => {
+        const res = await fetch(signedAudioUrl, { method: "GET", signal });
+        if (!res.ok) {
+          throw classifyHttpStatus(res.status, "r2_audio_download");
+        }
+        const arrayBuf = await res.arrayBuffer();
+        const mimeType = normalizeAudioMimeType(
+          res.headers.get("content-type"),
+          signedAudioUrl
+        );
+        return {
+          audioBuffer: Buffer.from(arrayBuf),
+          mimeType,
+        };
+      },
+      {
+        operationName: "gemini_transcribe_download_audio",
+        timeoutMs: 25_000,
+        maxRetries: 2,
+      }
+    );
+
+    const transcribed = await transcribeAudioBufferWithGemini({
+      audioBuffer: downloaded.audioBuffer,
+      mimeType: downloaded.mimeType,
+    });
+    return {
+      text: transcribed.text,
+      durationSec: transcribed.durationSec,
+      wordsCount: transcribed.wordsCount,
+    };
   }
 }
 

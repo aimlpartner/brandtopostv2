@@ -11,7 +11,6 @@ import {
   ServerOptions,
   voice,
 } from "@livekit/agents";
-import * as deepgram from "@livekit/agents-plugin-deepgram";
 import * as google from "@livekit/agents-plugin-google";
 import dotenv from "dotenv";
 import {
@@ -20,6 +19,7 @@ import {
   createDailyCallAgentTools,
   parseLiveKitVoiceRoomMetadata,
   postSignedLiveKitWebhook,
+  VOICE_AGENT_RUNTIME_MODEL,
   type VoiceInterviewConfig,
   VoiceInterviewSessionRuntime,
 } from "./index.js";
@@ -267,7 +267,6 @@ export default defineAgent({
       return;
     }
 
-    const deepgramApiKey = (process.env.DEEPGRAM_API_KEY ?? "").trim();
     const geminiApiKey = (
       process.env.GEMINI_API_KEY ??
       process.env.GOOGLE_API_KEY ??
@@ -276,16 +275,17 @@ export default defineAgent({
 
     if (config.mode === "phone_verification") {
       const session = new voice.AgentSession({
-        vad: null,
-        tts: new deepgram.TTS({
-          model: "aura-2-andromeda-en",
-          ...(deepgramApiKey ? { apiKey: deepgramApiKey } : {}),
+        llm: new google.realtime.RealtimeModel({
+          model: VOICE_AGENT_RUNTIME_MODEL,
+          voice: "Kore",
+          language: "en-US",
+          ...(geminiApiKey ? { apiKey: geminiApiKey } : {}),
         }),
       });
 
       const verifier = new voice.Agent({
         instructions:
-          "Automated BrandToPost US phone verification assistant. Speak only the requested verification code clearly.",
+          "Automated BrandToPost US phone verification assistant. Speak ONLY the exact verification message instructed to you, clearly and calmly, pronouncing each digit individually. Never add greetings, commentary, or follow-up questions.",
       });
 
       await session.start({
@@ -294,7 +294,8 @@ export default defineAgent({
       });
 
       const script = buildVerificationCallScript(config);
-      const handle = session.say(script, {
+      const handle = session.generateReply({
+        instructions: `Speak this exact message verbatim and nothing else: "${script}"`,
         allowInterruptions: false,
       });
       await handle.waitForPlayout();
@@ -344,6 +345,17 @@ export default defineAgent({
 
         const payload = runtime.finalizeWebhookEvent(elapsedSec);
 
+        if (
+          config.mode === "onboarding_orb" ||
+          config.mode === "browser_self"
+        ) {
+          logger.info(
+            { reason, mode: config.mode, roomName: ctx.room.name },
+            "Browser voice session ended; browser owns transcript submission"
+          );
+          return;
+        }
+
         if (!webhookUrl || !config.workspaceId) {
           logger.info(
             { reason, roomName: ctx.room.name },
@@ -379,18 +391,13 @@ export default defineAgent({
     };
 
     const session = new voice.AgentSession({
-      stt: new deepgram.STT({
-        model: "nova-3",
+      llm: new google.realtime.RealtimeModel({
+        model: VOICE_AGENT_RUNTIME_MODEL,
+        voice: "Kore",
         language: "en-US",
-        ...(deepgramApiKey ? { apiKey: deepgramApiKey } : {}),
-      }),
-      llm: new google.LLM({
-        model: "gemini-3.5-flash",
+        inputAudioTranscription: {},
+        outputAudioTranscription: {},
         ...(geminiApiKey ? { apiKey: geminiApiKey } : {}),
-      }),
-      tts: new deepgram.TTS({
-        model: "aura-2-andromeda-en",
-        ...(deepgramApiKey ? { apiKey: deepgramApiKey } : {}),
       }),
     });
     sessionRef = session;
@@ -423,7 +430,10 @@ export default defineAgent({
             turn.nextAiPrompt ??
             "Understood. I've stopped this call and removed your number from future calls. Goodbye.";
           await session
-            .say(optOutMsg, { allowInterruptions: false })
+            .generateReply({
+              instructions: `Speak this brief closing verbatim and nothing else: "${optOutMsg}"`,
+              allowInterruptions: false,
+            })
             .waitForPlayout()
             .catch(() => undefined);
           await finalizeAndPostWebhook("spoken_opt_out");
@@ -437,10 +447,11 @@ export default defineAgent({
       if (turn.terminated && turn.reason === "MAX_CALL_DURATION_REACHED") {
         void (async () => {
           await session
-            .say(
-              "Got it, thanks for sharing. I'm wrapping up your LinkedIn draft now. Goodbye.",
-              { allowInterruptions: false }
-            )
+            .generateReply({
+              instructions:
+                'Speak this brief closing verbatim and nothing else: "Got it, thanks for sharing. I\'m wrapping up your LinkedIn draft now. Goodbye."',
+              allowInterruptions: false,
+            })
             .waitForPlayout()
             .catch(() => undefined);
           await finalizeAndPostWebhook("max_call_duration");
@@ -497,10 +508,11 @@ export default defineAgent({
     maxCapTimer = setTimeout(() => {
       void (async () => {
         await session
-          .say(
-            "Thanks for sharing. We hit our 3-minute call limit, and your LinkedIn drafts are being generated now. Goodbye.",
-            { allowInterruptions: false }
-          )
+          .generateReply({
+            instructions:
+              'Speak this brief closing verbatim and nothing else: "Thanks for sharing. We hit our 3-minute call limit, and your LinkedIn drafts are being generated now. Goodbye."',
+            allowInterruptions: false,
+          })
           .waitForPlayout()
           .catch(() => undefined);
         await finalizeAndPostWebhook("hard_timer_180s");
@@ -530,7 +542,10 @@ export default defineAgent({
     });
 
     await session
-      .say(started.greeting, { allowInterruptions: true })
+      .generateReply({
+        instructions: `Open the conversation by speaking this greeting naturally and warmly: "${started.greeting}"`,
+        allowInterruptions: true,
+      })
       .waitForPlayout()
       .catch(() => undefined);
   },

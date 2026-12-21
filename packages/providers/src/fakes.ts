@@ -1020,6 +1020,9 @@ export class FakeVoiceAgentAdapter implements VoiceAgentPort {
     workspaceId: string;
     sessionKind: "onboarding" | "studio";
     contextSummary: string;
+    founderName?: string;
+    questions?: string[];
+    sessionId?: string;
   }) {
     const roomName = `btp_${input.sessionKind}_${input.workspaceId.slice(0, 8)}`;
     return {

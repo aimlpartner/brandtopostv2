@@ -13,6 +13,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import {
+  BrowserAudioRecorder,
+  LiveKitGeminiVoiceClient,
+} from "@/lib/livekit-voice-client";
+import {
   LinkedInPostCard,
   deriveLinkedInInitials,
 } from "../../../_components/linkedin";
@@ -38,29 +42,11 @@ interface LiveTranscriptRow {
   text: string;
 }
 
-interface SpeechRecognitionResultItemLike {
-  transcript: string;
-}
-
-interface SpeechRecognitionResultLike {
-  isFinal: boolean;
-  0?: SpeechRecognitionResultItemLike;
-}
-
-interface SpeechRecognitionEventLike {
-  resultIndex: number;
-  results: ArrayLike<SpeechRecognitionResultLike>;
-}
-
-interface BrowserSpeechRecognition {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
+type LiveVoiceEngine =
+  | "connecting"
+  | "gemini-live"
+  | "gemini-transcribe"
+  | "demo";
 
 const CALL_DAYS: ReadonlyArray<{ iso: number; short: string; name: string }> = [
   { iso: 1, short: "M", name: "Mon" },
@@ -164,6 +150,9 @@ export function VoiceStudio({
   // Live browser interview state
   const [liveSessionId, setLiveSessionId] = useState<string | null>(null);
   const [liveRoomName, setLiveRoomName] = useState<string | null>(null);
+  const [liveEngine, setLiveEngine] = useState<LiveVoiceEngine>("demo");
+  const [isTranscribingAudio, setIsTranscribingAudio] =
+    useState<boolean>(false);
   const [qIdx, setQIdx] = useState<number>(0);
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [paused, setPaused] = useState<boolean>(false);
@@ -172,7 +161,10 @@ export function VoiceStudio({
   const [manualUtterance, setManualUtterance] = useState<string>("");
   const [editableTranscript, setEditableTranscript] = useState<string>("");
 
-  const speechRecRef = useRef<BrowserSpeechRecognition | null>(null);
+  const liveClientRef = useRef<LiveKitGeminiVoiceClient | null>(null);
+  const recorderRef = useRef<BrowserAudioRecorder | null>(null);
+  const userSegmentsRef = useRef<Map<string, string>>(new Map());
+  const manualRepliesRef = useRef<string[]>([]);
   const simTimersRef = useRef<number[]>([]);
   const timerIntervalRef = useRef<number | null>(null);
 
@@ -300,13 +292,13 @@ export function VoiceStudio({
       window.clearTimeout(id);
     }
     simTimersRef.current = [];
-    if (speechRecRef.current) {
-      try {
-        speechRecRef.current.stop();
-      } catch {
-        // ignore
-      }
-      speechRecRef.current = null;
+    if (liveClientRef.current) {
+      void liveClientRef.current.disconnect();
+      liveClientRef.current = null;
+    }
+    if (recorderRef.current) {
+      recorderRef.current.abort();
+      recorderRef.current = null;
     }
   }
 
@@ -349,6 +341,44 @@ export function VoiceStudio({
     capturedReplies.length >= 2 || /\b\d+\b/.test(joinedLive);
   const hasClearTakeaway = capturedReplies.length >= 3;
 
+  function syncCapturedReplies() {
+    const combined = [
+      ...userSegmentsRef.current.values(),
+      ...manualRepliesRef.current,
+    ]
+      .map((s) => s.trim())
+      .filter(Boolean);
+    setCapturedReplies(combined);
+    return combined;
+  }
+
+  function upsertLiveRow(id: string, speaker: "AI" | "YOU", text: string) {
+    setLiveRows((prev) => {
+      const idx = prev.findIndex((r) => r.id === id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { id, speaker, text };
+        return next;
+      }
+      return [...prev, { id, speaker, text }];
+    });
+  }
+
+  async function startStudioRecorderFallback() {
+    try {
+      const recorder = new BrowserAudioRecorder();
+      await recorder.start();
+      recorderRef.current = recorder;
+      setLiveEngine("gemini-transcribe");
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : "Microphone unavailable — type your answers below."
+      );
+    }
+  }
+
   async function startLiveVoiceInterview() {
     clearLiveTimers();
     setMode("self");
@@ -356,13 +386,24 @@ export function VoiceStudio({
     setElapsedSec(0);
     setPaused(false);
     setQIdx(0);
+    setIsTranscribingAudio(false);
+    userSegmentsRef.current.clear();
+    manualRepliesRef.current = [];
     setCapturedReplies([]);
     setManualUtterance("");
+    setLiveEngine(isLiveMode ? "connecting" : "demo");
 
     const q1 = activePrompt.questions[0];
     setLiveRows([{ id: "ai-0", speaker: "AI", text: q1 }]);
 
     // Request authenticated LiveKit studio room token (< 2s)
+    let sessionPayload: {
+      sessionId?: string;
+      roomName?: string;
+      participantToken?: string;
+      wsUrl?: string;
+    } | null = null;
+
     try {
       const res = await fetch("/api/voice/web-session", {
         method: "POST",
@@ -370,75 +411,137 @@ export function VoiceStudio({
         body: JSON.stringify({ promptId: activePrompt.id }),
       });
       if (res.ok) {
-        const json = (await res.json()) as {
-          sessionId: string;
-          roomName: string;
+        sessionPayload = (await res.json()) as {
+          sessionId?: string;
+          roomName?: string;
+          participantToken?: string;
+          wsUrl?: string;
         };
-        setLiveSessionId(json.sessionId);
-        setLiveRoomName(json.roomName);
+        if (sessionPayload.sessionId) setLiveSessionId(sessionPayload.sessionId);
+        if (sessionPayload.roomName) setLiveRoomName(sessionPayload.roomName);
       }
     } catch {
-      // Fallback gracefully
+      sessionPayload = null;
     }
 
-    // Engage browser Web Speech API when supported; otherwise smooth starter simulation
-    const win = window as unknown as {
-      SpeechRecognition?: new () => BrowserSpeechRecognition;
-      webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
-    };
-    const SpeechCtor = win.SpeechRecognition ?? win.webkitSpeechRecognition;
-    if (SpeechCtor) {
-      try {
-        const rec = new SpeechCtor();
-        rec.continuous = true;
-        rec.interimResults = false;
-        rec.lang = "en-US";
-        rec.onresult = (event) => {
-          for (let i = event.resultIndex; i < event.results.length; i += 1) {
-            const item = event.results[i];
-            const spoken = item?.[0]?.transcript?.trim();
-            if (item?.isFinal && spoken) {
-              setCapturedReplies((prev) => [...prev, spoken]);
-              setLiveRows((prev) => [
-                ...prev,
-                { id: `you-${Date.now()}-${i}`, speaker: "YOU", text: spoken },
-              ]);
+    if (isLiveMode) {
+      const wsUrl = sessionPayload?.wsUrl ?? "";
+      const participantToken = sessionPayload?.participantToken ?? "";
+      const canConnectLiveKit =
+        Boolean(wsUrl) &&
+        Boolean(participantToken) &&
+        !wsUrl.includes("fake.livekit.local");
+
+      if (canConnectLiveKit) {
+        const client = new LiveKitGeminiVoiceClient({
+          onStateChange: (state) => {
+            if (state === "agent_ready") {
+              setLiveEngine("gemini-live");
             }
-          }
-        };
-        rec.start();
-        speechRecRef.current = rec;
-      } catch {
-        // Fallback below
+          },
+          onTranscript: (evt) => {
+            const rowSpeaker: "AI" | "YOU" =
+              evt.speaker === "USER" ? "YOU" : "AI";
+            upsertLiveRow(`lk-${evt.segmentId}`, rowSpeaker, evt.text);
+            if (evt.speaker === "USER") {
+              userSegmentsRef.current.set(evt.segmentId, evt.text);
+              syncCapturedReplies();
+            }
+          },
+          onFallbackNeeded: () => {
+            liveClientRef.current = null;
+            void startStudioRecorderFallback();
+          },
+          onError: (msg) => {
+            liveClientRef.current = null;
+            showToast(msg);
+          },
+        });
+        liveClientRef.current = client;
+        await client.connect({
+          wsUrl,
+          token: participantToken,
+          agentJoinTimeoutMs: 6000,
+        });
+      } else {
+        await startStudioRecorderFallback();
       }
+      return;
     }
 
     // Helpful automatic demo reply ONLY in fake/demo mode
-    if (!isLiveMode) {
-      const t1 = window.setTimeout(() => {
-        setCapturedReplies((prev) => {
-          if (prev.length > 0) return prev;
-          const reply0 = activePrompt.sampleReplies[0];
-          setLiveRows((rows) => [
-            ...rows,
-            { id: "sim-you-0", speaker: "YOU", text: reply0 },
-          ]);
-          return [reply0];
-        });
-      }, 2200);
-      simTimersRef.current.push(t1);
-    }
+    const t1 = window.setTimeout(() => {
+      if (manualRepliesRef.current.length > 0) return;
+      const reply0 = activePrompt.sampleReplies[0];
+      if (!reply0) return;
+      manualRepliesRef.current.push(reply0);
+      syncCapturedReplies();
+      setLiveRows((rows) => [
+        ...rows,
+        { id: "sim-you-0", speaker: "YOU", text: reply0 },
+      ]);
+    }, 2200);
+    simTimersRef.current.push(t1);
   }
 
-  function handleAdvanceQuestion() {
+  function handleTogglePause() {
+    setPaused((prev) => {
+      const nextPaused = !prev;
+      if (liveClientRef.current) {
+        void liveClientRef.current.setMicEnabled(!nextPaused);
+      } else if (recorderRef.current) {
+        if (nextPaused) {
+          recorderRef.current.pause();
+        } else {
+          recorderRef.current.resume();
+        }
+      }
+      return nextPaused;
+    });
+  }
+
+  async function handleAdvanceQuestion() {
+    if (
+      liveEngine === "gemini-transcribe" &&
+      recorderRef.current?.isRecording
+    ) {
+      const activeRec = recorderRef.current;
+      recorderRef.current = null;
+      setIsTranscribingAudio(true);
+      try {
+        const res = await activeRec.stopAndTranscribe(
+          activePrompt.questions[qIdx] ?? activePrompt.title
+        );
+        if (!res.empty && res.text) {
+          manualRepliesRef.current.push(res.text);
+          syncCapturedReplies();
+          setLiveRows((rows) => [
+            ...rows,
+            { id: `gem-turn-${Date.now()}`, speaker: "YOU", text: res.text },
+          ]);
+        }
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : "Could not transcribe audio turn."
+        );
+      } finally {
+        setIsTranscribingAudio(false);
+      }
+    }
+
     if (qIdx >= 2) {
       if (!isLiveMode && capturedReplies.length < 3) {
         const reply2 = activePrompt.sampleReplies[2];
-        setCapturedReplies((prev) => [...prev, reply2]);
-        setLiveRows((rows) => [
-          ...rows,
-          { id: `you-end-${Date.now()}`, speaker: "YOU", text: reply2 },
-        ]);
+        if (reply2) {
+          manualRepliesRef.current.push(reply2);
+          syncCapturedReplies();
+          setLiveRows((rows) => [
+            ...rows,
+            { id: `you-end-${Date.now()}`, speaker: "YOU", text: reply2 },
+          ]);
+        }
       }
       showToast("All 3 questions ready — click Finish & Generate 3 Posts");
       return;
@@ -448,11 +551,14 @@ export function VoiceStudio({
     if (!isLiveMode && capturedReplies.length <= curIdx) {
       const fallbackReply =
         activePrompt.sampleReplies[curIdx] ?? activePrompt.sampleReplies[0];
-      setCapturedReplies((prev) => [...prev, fallbackReply]);
-      setLiveRows((rows) => [
-        ...rows,
-        { id: `you-step-${curIdx}`, speaker: "YOU", text: fallbackReply },
-      ]);
+      if (fallbackReply) {
+        manualRepliesRef.current.push(fallbackReply);
+        syncCapturedReplies();
+        setLiveRows((rows) => [
+          ...rows,
+          { id: `you-step-${curIdx}`, speaker: "YOU", text: fallbackReply },
+        ]);
+      }
     }
 
     const nextIdx = curIdx + 1;
@@ -464,18 +570,26 @@ export function VoiceStudio({
       { id: `ai-step-${nextIdx}`, speaker: "AI", text: nextQ },
     ]);
 
+    if (liveEngine === "gemini-live" && liveClientRef.current) {
+      void liveClientRef.current.sendTextPrompt(
+        `Let's move smoothly to the next question: ${nextQ}`
+      );
+    } else if (liveEngine === "gemini-transcribe" && !paused) {
+      await startStudioRecorderFallback();
+    }
+
     if (!isLiveMode) {
       const tNext = window.setTimeout(() => {
-        setCapturedReplies((prev) => {
-          if (prev.length > nextIdx) return prev;
-          const sample =
-            activePrompt.sampleReplies[nextIdx] ?? activePrompt.sampleReplies[1];
-          setLiveRows((rows) => [
-            ...rows,
-            { id: `sim-you-${nextIdx}`, speaker: "YOU", text: sample },
-          ]);
-          return [...prev, sample];
-        });
+        if (manualRepliesRef.current.length > nextIdx) return;
+        const sample =
+          activePrompt.sampleReplies[nextIdx] ?? activePrompt.sampleReplies[1];
+        if (!sample) return;
+        manualRepliesRef.current.push(sample);
+        syncCapturedReplies();
+        setLiveRows((rows) => [
+          ...rows,
+          { id: `sim-you-${nextIdx}`, speaker: "YOU", text: sample },
+        ]);
       }, 2000);
       simTimersRef.current.push(tNext);
     }
@@ -485,7 +599,8 @@ export function VoiceStudio({
     e.preventDefault();
     const clean = manualUtterance.trim();
     if (!clean) return;
-    setCapturedReplies((prev) => [...prev, clean]);
+    manualRepliesRef.current.push(clean);
+    syncCapturedReplies();
     setLiveRows((rows) => [
       ...rows,
       { id: `manual-${Date.now()}`, speaker: "YOU", text: clean },
@@ -493,11 +608,50 @@ export function VoiceStudio({
     setManualUtterance("");
   }
 
-  function handleFinishInterview() {
-    clearLiveTimers();
+  async function handleFinishInterview() {
+    if (timerIntervalRef.current !== null) {
+      window.clearInterval(timerIntervalRef.current);
+      timerIntervalRef.current = null;
+    }
+    for (const id of simTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    simTimersRef.current = [];
+
+    if (liveClientRef.current) {
+      const client = liveClientRef.current;
+      liveClientRef.current = null;
+      await client.disconnect();
+    }
+
+    if (recorderRef.current?.isRecording) {
+      const activeRec = recorderRef.current;
+      recorderRef.current = null;
+      setIsTranscribingAudio(true);
+      try {
+        const res = await activeRec.stopAndTranscribe(activePrompt.title);
+        if (!res.empty && res.text) {
+          manualRepliesRef.current.push(res.text);
+          setLiveRows((rows) => [
+            ...rows,
+            { id: `gem-final-${Date.now()}`, speaker: "YOU", text: res.text },
+          ]);
+        }
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : "Could not transcribe final audio segment."
+        );
+      } finally {
+        setIsTranscribingAudio(false);
+      }
+    }
+
+    const syncedLines = syncCapturedReplies();
     const lines =
-      capturedReplies.length >= 1
-        ? capturedReplies
+      syncedLines.length >= 1
+        ? syncedLines
         : isLiveMode
           ? []
           : [...activePrompt.sampleReplies];
@@ -1147,7 +1301,17 @@ export function VoiceStudio({
                           }`}
                         />
                         <span className="text-xs font-semibold text-ink">
-                          {paused ? "Interview paused" : "Listening to your mic"}
+                          {isTranscribingAudio
+                            ? "Transcribing with Gemini…"
+                            : paused
+                              ? "Interview paused"
+                              : liveEngine === "connecting"
+                                ? "Connecting to Gemini 4 Live…"
+                                : liveEngine === "gemini-live"
+                                  ? "Listening · Gemini 4 Live"
+                                  : liveEngine === "gemini-transcribe"
+                                    ? "Recording · Gemini Transcribe 1"
+                                    : "Listening to your mic"}
                         </span>
                         <div
                           className={`flex items-center gap-1 h-4 px-1 ${
@@ -1163,9 +1327,11 @@ export function VoiceStudio({
                         <span className="font-mono text-xs text-muted">
                           {mm}:{ss}
                         </span>
-                        {liveRoomName && (
+                        {(liveRoomName || liveEngine === "gemini-transcribe") && (
                           <span className="hidden sm:inline font-mono text-[10px] text-muted bg-surface px-2 py-0.5 rounded">
-                            LiveKit · gemini-4-live
+                            {liveEngine === "gemini-transcribe"
+                              ? "Gemini Transcribe 1"
+                              : "LiveKit · gemini-4-live"}
                           </span>
                         )}
                       </div>
@@ -1173,20 +1339,23 @@ export function VoiceStudio({
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setPaused((p) => !p)}
-                          className="px-3.5 py-1.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-medium text-ink transition-colors cursor-pointer"
+                          disabled={isTranscribingAudio}
+                          onClick={handleTogglePause}
+                          className="px-3.5 py-1.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-medium text-ink transition-colors cursor-pointer disabled:opacity-60"
                         >
                           {paused ? "Resume" : "Pause"}
                         </button>
                         <button
                           type="button"
-                          disabled={isPending}
-                          onClick={handleFinishInterview}
+                          disabled={isPending || isTranscribingAudio}
+                          onClick={() => void handleFinishInterview()}
                           className="px-4 py-1.5 rounded-full bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
                         >
-                          {isPending
-                            ? "Drafting 3 Posts…"
-                            : "Finish & Generate 3 Posts →"}
+                          {isTranscribingAudio
+                            ? "Transcribing…"
+                            : isPending
+                              ? "Drafting 3 Posts…"
+                              : "Finish & Generate 3 Posts →"}
                         </button>
                       </div>
                     </div>
@@ -1199,8 +1368,9 @@ export function VoiceStudio({
                         </span>
                         <button
                           type="button"
-                          onClick={handleAdvanceQuestion}
-                          className="text-xs font-medium text-ink-soft hover:text-ink cursor-pointer"
+                          disabled={isTranscribingAudio}
+                          onClick={() => void handleAdvanceQuestion()}
+                          className="text-xs font-medium text-ink-soft hover:text-ink cursor-pointer disabled:opacity-60"
                         >
                           Skip / Next question →
                         </button>
@@ -1466,7 +1636,7 @@ export function VoiceStudio({
                     For busy CEOs, teammates, or agency clients who never log
                     into content tools. Send them one private link — they tap
                     record on their phone, answer 2 quick questions, and their
-                    clean Deepgram Nova-3 transcript lands right in your Saved
+                    clean Gemini Transcribe 1 transcript lands right in your Saved
                     Recordings.
                   </p>
                 </div>
@@ -1627,7 +1797,7 @@ export function VoiceStudio({
                           <span>Tap to Record Answer</span>
                         </div>
                         <div className="text-[10px] text-muted">
-                          Transcribed automatically via Deepgram Nova-3
+                          Transcribed automatically via Gemini Transcribe 1
                         </div>
                       </div>
                     </div>

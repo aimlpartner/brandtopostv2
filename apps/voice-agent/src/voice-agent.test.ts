@@ -502,4 +502,48 @@ describe("@brandtopost/voice-agent", () => {
       signLiveKitWebhookPayload(captured.body!, "whsec_test_123")
     );
   });
+
+  it("parses onboarding_orb and browser_self metadata with questions and builds concise onboarding instructions", () => {
+    const onboardingCfg = parseLiveKitVoiceRoomMetadata(
+      JSON.stringify({
+        mode: "onboarding_orb",
+        workspaceId: "ws-onb-1",
+        roomName: "btp_onboarding_ws-onb-1",
+        founderName: "Garvit Bansal",
+        questions: [
+          "What happened on a customer call this week?",
+          "What concrete metric proved it?",
+        ],
+      })
+    );
+    expect(onboardingCfg).toEqual({
+      mode: "onboarding_orb",
+      workspaceId: "ws-onb-1",
+      roomName: "btp_onboarding_ws-onb-1",
+      founderName: "Garvit Bansal",
+      questions: [
+        "What happened on a customer call this week?",
+        "What concrete metric proved it?",
+      ],
+    });
+
+    const instructions = buildInterviewInstructions(onboardingCfg!);
+    expect(instructions).toContain("2-turn onboarding story capture");
+    expect(instructions).toContain("What happened on a customer call this week?");
+    expect(instructions).toContain("What concrete metric proved it?");
+
+    const studioCfg = parseLiveKitVoiceRoomMetadata(
+      JSON.stringify({
+        mode: "browser_self",
+        workspaceId: "ws-studio-1",
+        sessionId: "sess-123",
+        roomName: "btp_studio_ws-studio-1",
+        founderName: "Garvit",
+        questions: ["Q1", "Q2", "Q3"],
+      })
+    );
+    expect(studioCfg?.mode).toBe("browser_self");
+    expect(studioCfg?.sessionId).toBe("sess-123");
+    expect(studioCfg?.questions).toEqual(["Q1", "Q2", "Q3"]);
+  });
 });
