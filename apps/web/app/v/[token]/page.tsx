@@ -1,6 +1,7 @@
 import { getPublicExecVoicePromptView } from "@brandtopost/core";
 import { hydrateByPublicTokenOrMcpFromPostgres } from "@brandtopost/db";
 import { Suspense } from "react";
+import { PublicVoicePromptSkeleton } from "@/app/_components/public-skeletons";
 import { ExecVoiceRecorder } from "./exec-voice-recorder";
 
 async function PublicExecVoiceContent({
@@ -52,13 +53,7 @@ export default function PublicExecVoicePage({
   params: Promise<{ token: string }>;
 }) {
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen bg-paper flex items-center justify-center text-xs font-mono text-muted">
-          Loading voice prompt…
-        </div>
-      }
-    >
+    <Suspense fallback={<PublicVoicePromptSkeleton />}>
       <PublicExecVoiceContent params={params} />
     </Suspense>
   );

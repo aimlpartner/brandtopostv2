@@ -2,6 +2,7 @@ import { getAdminOverviewSnapshot } from "@brandtopost/db";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { requireAdminPageSession } from "@/lib/admin-auth";
+import { AdminDashboardSkeleton } from "./_components/admin-skeletons";
 import { OverviewView } from "./_components/overview-view";
 
 async function AdminOverviewLoader({
@@ -26,9 +27,11 @@ export default function AdminOverviewPage({
   return (
     <Suspense
       fallback={
-        <div className="p-6 text-xs font-mono text-muted">
-          Loading executive overview…
-        </div>
+        <AdminDashboardSkeleton
+          eyebrow="Executive Command Center"
+          title="Platform Overview"
+          label="Loading executive overview"
+        />
       }
     >
       <AdminOverviewLoader searchParams={searchParams} />

@@ -25,6 +25,7 @@ import {
   consumeNdjsonStream,
   useSmoothServerProgress,
 } from "../../../_components/progress-spinner";
+import { SkeletonBone } from "@/app/_components/skeleton";
 import {
   clearDraftPrefillAction,
   getPostsWorkspaceSnapshotAction,
@@ -1073,8 +1074,14 @@ export function PostsStudio({
             title="Click to inspect full 1080×1350 HD visual"
           >
             {!isImgLoaded && (
-              <div className="absolute inset-0 animate-pulse bg-surface flex items-center justify-center text-[11px] font-mono text-muted">
-                Loading rendered 4:5 visual…
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-surface/65 overflow-hidden"
+              >
+                <SkeletonBone
+                  tone="soft"
+                  className="w-full h-full rounded-none"
+                />
               </div>
             )}
             <img
@@ -1492,12 +1499,15 @@ export function PostsStudio({
                       : `Ideas (${activeVoice?.name ?? "My voice"}):`}
                   </span>
                   {ideasLoading && activeIdeas.length === 0 ? (
-                    <span className="px-2.5 py-1 rounded-full bg-surface/60 text-[11px] text-muted animate-pulse">
-                      Tailoring ideas for{" "}
-                      {effectiveBrandBlend && ws.brand.brandName
-                        ? ws.brand.brandName
-                        : activeVoice?.name ?? "your voice"}
-                      …
+                    <span
+                      role="status"
+                      aria-busy="true"
+                      aria-label="Tailoring post ideas"
+                      className="inline-flex items-center gap-1.5"
+                    >
+                      <SkeletonBone delayMs={0} className="h-6 w-28 rounded-full" />
+                      <SkeletonBone delayMs={80} className="h-6 w-32 rounded-full" />
+                      <SkeletonBone delayMs={160} className="h-6 w-24 rounded-full" />
                     </span>
                   ) : (
                     activeIdeas.map((idea) => {
@@ -2115,8 +2125,12 @@ export function PostsStudio({
                       hasMedia={pendingCardMeta.wantsVisual}
                       mediaSlot={
                         pendingCardMeta.wantsVisual ? (
-                          <div className="border-y border-black/[0.08] bg-sidebar aspect-[4/5] p-6 flex flex-col items-center justify-center gap-3">
-                            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-[#0562EF]/20 shadow-xs">
+                          <div className="relative border-y border-black/[0.08] bg-sidebar aspect-[4/5] p-6 flex flex-col items-center justify-center gap-3 overflow-hidden">
+                            <SkeletonBone
+                              tone="soft"
+                              className="absolute inset-0 rounded-none"
+                            />
+                            <div className="relative z-10 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/95 border border-[#0562EF]/20 shadow-xs">
                               <CircularProgressSpinner
                                 percent={genProgress.progress.percent}
                                 size="xs"
@@ -2126,7 +2140,7 @@ export function PostsStudio({
                                 {genProgress.progress.label}
                               </span>
                             </div>
-                            <div className="w-full max-w-[220px] h-1.5 rounded-full bg-surface overflow-hidden">
+                            <div className="relative z-10 w-full max-w-[220px] h-1.5 rounded-full bg-white/80 border border-[#0562EF]/10 overflow-hidden">
                               <div
                                 className="h-full bg-cobalt rounded-full transition-all duration-200"
                                 style={{

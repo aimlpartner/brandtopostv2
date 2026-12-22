@@ -7,6 +7,7 @@ import { inspectLiveKitSipTrunkHealth } from "@brandtopost/providers";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentSessionUser } from "@/lib/session";
+import { VoicePageSkeleton } from "../_components/workspace-skeletons";
 import { VoiceStudio } from "./_components/voice-studio";
 
 async function VoiceWorkspaceContent() {
@@ -38,13 +39,7 @@ async function VoiceWorkspaceContent() {
 
 export default function VoicePage() {
   return (
-    <Suspense
-      fallback={
-        <div className="p-8 text-xs font-mono text-muted">
-          Loading calling assistant…
-        </div>
-      }
-    >
+    <Suspense fallback={<VoicePageSkeleton />}>
       <VoiceWorkspaceContent />
     </Suspense>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { CircularProgressSpinner } from "@/app/_components/progress-spinner";
@@ -25,6 +25,20 @@ export interface WorkspaceSidebarProps {
   callMinutesUsed?: number;
   callMinutesLimit?: number;
   isPlatformAdmin?: boolean;
+}
+
+/**
+ * Debounced (120ms) left-to-right Cobalt shimmer inside clicked sidebar links
+ * while prefetch={false} routes fetch from the server.
+ */
+function NavLinkPendingOverlay() {
+  const { pending } = useLinkStatus();
+  return (
+    <span
+      aria-hidden="true"
+      className={`nav-pending-bar ${pending ? "is-pending" : ""}`}
+    />
+  );
 }
 
 export function WorkspaceSidebar({
@@ -282,6 +296,7 @@ export function WorkspaceSidebar({
                 prefetch={false}
                 className={`nav-item ${isActive("/posts") ? "active" : ""}`}
               >
+                <NavLinkPendingOverlay />
                 <svg
                   viewBox="0 0 24 24"
                   fill="none"
@@ -298,6 +313,7 @@ export function WorkspaceSidebar({
                 prefetch={false}
                 className={`nav-item ${isActive("/voice") ? "active" : ""}`}
               >
+                <NavLinkPendingOverlay />
                 <svg
                   viewBox="0 0 24 24"
                   fill="none"
@@ -328,6 +344,7 @@ export function WorkspaceSidebar({
                   isActive("/inspiration") ? "active" : ""
                 }`}
               >
+                <NavLinkPendingOverlay />
                 <svg
                   viewBox="0 0 24 24"
                   fill="none"
@@ -347,6 +364,7 @@ export function WorkspaceSidebar({
                 prefetch={false}
                 className={`nav-item ${isActive("/styles") ? "active" : ""}`}
               >
+                <NavLinkPendingOverlay />
                 <svg
                   viewBox="0 0 24 24"
                   fill="none"
@@ -372,6 +390,7 @@ export function WorkspaceSidebar({
                 prefetch={false}
                 className={`nav-item ${isActive("/calendar") ? "active" : ""}`}
               >
+                <NavLinkPendingOverlay />
                 <svg
                   viewBox="0 0 24 24"
                   fill="none"
@@ -393,6 +412,7 @@ export function WorkspaceSidebar({
                 prefetch={false}
                 className={`nav-item ${isActive("/team") ? "active" : ""}`}
               >
+                <NavLinkPendingOverlay />
                 <svg
                   viewBox="0 0 24 24"
                   fill="none"
@@ -419,6 +439,7 @@ export function WorkspaceSidebar({
                 prefetch={false}
                 className={`nav-item ${isActive("/brain") ? "active" : ""}`}
               >
+                <NavLinkPendingOverlay />
                 <svg
                   viewBox="0 0 24 24"
                   fill="none"
@@ -435,6 +456,7 @@ export function WorkspaceSidebar({
                 prefetch={false}
                 className={`nav-item ${isActive("/company") ? "active" : ""}`}
               >
+                <NavLinkPendingOverlay />
                 <svg
                   viewBox="0 0 24 24"
                   fill="none"
@@ -461,6 +483,7 @@ export function WorkspaceSidebar({
                 prefetch={false}
                 className={`nav-item ${isActive("/analytics") ? "active" : ""}`}
               >
+                <NavLinkPendingOverlay />
                 <svg
                   viewBox="0 0 24 24"
                   fill="none"
@@ -478,6 +501,7 @@ export function WorkspaceSidebar({
                 prefetch={false}
                 className={`nav-item ${isActive("/profile") ? "active" : ""}`}
               >
+                <NavLinkPendingOverlay />
                 <svg
                   viewBox="0 0 24 24"
                   fill="none"

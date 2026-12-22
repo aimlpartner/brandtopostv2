@@ -2,6 +2,7 @@ import { getWaitlistStats, listWaitlistSignups } from "@brandtopost/db";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { requireAdminPageSession } from "@/lib/admin-auth";
+import { AdminDirectorySkeleton } from "../_components/admin-skeletons";
 import { GrowthView } from "./_components/growth-view";
 
 async function AdminGrowthLoader() {
@@ -26,9 +27,11 @@ export default function AdminGrowthPage() {
   return (
     <Suspense
       fallback={
-        <div className="p-6 text-xs font-mono text-muted">
-          Loading waitlist &amp; growth queue…
-        </div>
+        <AdminDirectorySkeleton
+          eyebrow="Product & Growth"
+          title="Growth & Waitlist"
+          label="Loading waitlist and growth queue"
+        />
       }
     >
       <AdminGrowthLoader />

@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import { Suspense, type ReactNode } from "react";
 import { requireAdminPageSession } from "@/lib/admin-auth";
 import { AdminSidebar } from "./_components/admin-sidebar";
+import { AdminShellSkeleton } from "./_components/admin-skeletons";
 
 async function AuthenticatedAdminShell({ children }: { children: ReactNode }) {
   await connection();
@@ -33,13 +34,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
           "radial-gradient(circle at 12% 0%, rgba(5,98,239,0.05), transparent 36%), radial-gradient(circle at 90% 4%, rgba(5,98,239,0.03), transparent 32%)",
       }}
     >
-      <Suspense
-        fallback={
-          <div className="flex-1 flex items-center justify-center text-xs font-mono text-muted">
-            Loading admin control plane…
-          </div>
-        }
-      >
+      <Suspense fallback={<AdminShellSkeleton />}>
         <AuthenticatedAdminShell>{children}</AuthenticatedAdminShell>
       </Suspense>
     </div>

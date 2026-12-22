@@ -19,6 +19,7 @@ import { getCurrentSessionUser } from "@/lib/session";
 import { BehaviorTracker } from "@/app/_components/behavior-tracker";
 import { ContextualNudgeCard } from "./_components/contextual-nudge-card";
 import { SubscriptionBanner } from "./_components/subscription-banner";
+import { WorkspaceShellSkeleton } from "./_components/workspace-shell-skeleton";
 import { WorkspaceSidebar } from "./_components/workspace-sidebar";
 import { WorkspaceStatusNotice } from "./_components/workspace-status-notice";
 
@@ -149,13 +150,7 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
         />
       </div>
 
-      <Suspense
-        fallback={
-          <div className="relative z-10 flex-1 flex items-center justify-center text-xs font-mono text-muted">
-            Loading workspace…
-          </div>
-        }
-      >
+      <Suspense fallback={<WorkspaceShellSkeleton />}>
         <AuthenticatedWorkspaceShell>{children}</AuthenticatedWorkspaceShell>
       </Suspense>
     </div>

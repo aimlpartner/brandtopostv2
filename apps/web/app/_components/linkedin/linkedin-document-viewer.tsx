@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { SkeletonBone } from "@/app/_components/skeleton";
 import {
   LinkedInChevronLeftIcon,
   LinkedInChevronRightIcon,
@@ -478,11 +479,17 @@ export function LinkedInDocumentViewer({
             {clampedIdx + 1} / {totalPages}
           </div>
 
-          {/* Non-intrusive PDF render status pill while initial canvas paints */}
+          {/* Non-intrusive dark-surface shimmer while initial PDF slide paints */}
           {isLoadingPdf && !renderedUrl ? (
-            <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-10 px-2.5 py-1 rounded-full bg-black/70 text-white/90 text-[10.5px] font-medium">
-              Loading PDF slides…
-            </div>
+            <>
+              <SkeletonBone
+                tone="dark"
+                className="pointer-events-none absolute inset-0 z-[5] rounded-none"
+              />
+              <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-10 px-2.5 py-1 rounded-full bg-black/70 text-white/90 text-[10.5px] font-medium">
+                Rendering slide…
+              </div>
+            </>
           ) : null}
 
           {/* Floating Left LinkedIn Circular Arrow (hidden on page 1) */}

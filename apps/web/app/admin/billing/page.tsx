@@ -2,6 +2,7 @@ import { getAdminBillingSnapshot } from "@brandtopost/db";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { requireAdminPageSession } from "@/lib/admin-auth";
+import { AdminDashboardSkeleton } from "../_components/admin-skeletons";
 import { BillingView } from "./_components/billing-view";
 
 async function AdminBillingLoader() {
@@ -15,9 +16,12 @@ export default function AdminBillingPage() {
   return (
     <Suspense
       fallback={
-        <div className="p-6 text-xs font-mono text-muted">
-          Loading billing &amp; margin analytics…
-        </div>
+        <AdminDashboardSkeleton
+          eyebrow="Economics"
+          title="Billing & Margins"
+          label="Loading billing and margin analytics"
+          withRangeToggle={false}
+        />
       }
     >
       <AdminBillingLoader />

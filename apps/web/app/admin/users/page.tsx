@@ -2,6 +2,7 @@ import { listAdminWorkspaces } from "@brandtopost/db";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { requireAdminPageSession } from "@/lib/admin-auth";
+import { AdminDirectorySkeleton } from "../_components/admin-skeletons";
 import { UsersDirectory } from "./_components/users-directory";
 
 async function AdminUsersLoader() {
@@ -15,9 +16,11 @@ export default function AdminUsersPage() {
   return (
     <Suspense
       fallback={
-        <div className="p-6 text-xs font-mono text-muted">
-          Loading workspaces directory…
-        </div>
+        <AdminDirectorySkeleton
+          eyebrow="Command"
+          title="Users & Controls"
+          label="Loading workspaces directory"
+        />
       }
     >
       <AdminUsersLoader />

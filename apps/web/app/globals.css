@@ -132,6 +132,8 @@ body {
 }
 
 .nav-item {
+  position: relative;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -288,6 +290,22 @@ body {
   .sim-cursor-ripple,
   .sim-pop-in {
     animation: none !important;
+  }
+  .sk-bone::after,
+  .nav-pending-bar.is-pending::after {
+    animation: none !important;
+    display: none;
+  }
+  .sk-region,
+  .sk-content-reveal {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .nav-pending-bar.is-pending {
+    animation: none !important;
+    opacity: 1 !important;
+    background: rgba(5, 98, 239, 0.08);
   }
   .landing-ink-underline {
     animation: none !important;
@@ -486,4 +504,137 @@ body {
   box-shadow:
     0 0 0 2px #0562EF,
     0 0 0 5px rgba(5, 98, 239, 0.18);
+}
+
+/* ============================================================================
+ * Skeleton Loading System
+ * - Left-to-right diagonal shimmer wave (105deg) aligned with reading order.
+ * - Unhurried 1.85s cycle with cubic-bezier(0.4, 0, 0.2, 1) easing.
+ * - Pure GPU compositor animation (transform: translate3d) for zero paint jank.
+ * - Coherent reading-order stagger cadence via --sk-delay.
+ * - Full prefers-reduced-motion fallback handled above.
+ * ============================================================================ */
+@keyframes b2pSkeletonWave {
+  0% {
+    transform: translate3d(-115%, 0, 0);
+  }
+  100% {
+    transform: translate3d(115%, 0, 0);
+  }
+}
+
+@keyframes b2pSkeletonEnter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes b2pContentReveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 3px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.sk-bone {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  background-color: rgba(15, 39, 86, 0.068);
+}
+
+.sk-bone-soft {
+  background-color: rgba(15, 39, 86, 0.044);
+}
+
+.sk-bone-strong {
+  background-color: rgba(15, 39, 86, 0.095);
+}
+
+.sk-bone-cobalt {
+  background-color: rgba(5, 98, 239, 0.14);
+}
+
+.sk-bone-dark {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.sk-bone::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    rgba(255, 255, 255, 0) 18%,
+    rgba(255, 255, 255, 0.56) 46%,
+    rgba(255, 255, 255, 0.72) 52%,
+    rgba(255, 255, 255, 0) 82%
+  );
+  transform: translate3d(-115%, 0, 0);
+  will-change: transform;
+  animation: b2pSkeletonWave 1.85s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation-delay: var(--sk-delay, 0ms);
+}
+
+.sk-bone-cobalt::after {
+  background: linear-gradient(
+    105deg,
+    rgba(255, 255, 255, 0) 18%,
+    rgba(255, 255, 255, 0.34) 46%,
+    rgba(255, 255, 255, 0.46) 52%,
+    rgba(255, 255, 255, 0) 82%
+  );
+}
+
+.sk-bone-dark::after {
+  background: linear-gradient(
+    105deg,
+    rgba(255, 255, 255, 0) 18%,
+    rgba(255, 255, 255, 0.09) 46%,
+    rgba(255, 255, 255, 0.15) 52%,
+    rgba(255, 255, 255, 0) 82%
+  );
+}
+
+.sk-region {
+  animation: b2pSkeletonEnter 160ms ease-out var(--sk-appear-delay, 0ms) both;
+}
+
+.sk-content-reveal {
+  animation: b2pContentReveal 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nav-pending-bar {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.nav-pending-bar.is-pending {
+  animation: b2pSkeletonEnter 160ms ease-out 120ms forwards;
+}
+
+.nav-pending-bar.is-pending::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    105deg,
+    rgba(5, 98, 239, 0) 20%,
+    rgba(5, 98, 239, 0.13) 50%,
+    rgba(5, 98, 239, 0) 80%
+  );
+  transform: translate3d(-115%, 0, 0);
+  animation: b2pSkeletonWave 1.45s cubic-bezier(0.4, 0, 0.2, 1) 120ms infinite;
 }

@@ -9,6 +9,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { getCurrentSessionUser } from "@/lib/session";
+import { ProfilePageSkeleton } from "../_components/workspace-skeletons";
 import { ProfileStudio } from "./_components/profile-studio";
 
 async function ProfileWorkspaceContent() {
@@ -91,13 +92,7 @@ async function ProfileWorkspaceContent() {
 
 export default function ProfilePage() {
   return (
-    <Suspense
-      fallback={
-        <div className="p-8 text-xs font-mono text-muted">
-          Loading profile…
-        </div>
-      }
-    >
+    <Suspense fallback={<ProfilePageSkeleton />}>
       <ProfileWorkspaceContent />
     </Suspense>
   );

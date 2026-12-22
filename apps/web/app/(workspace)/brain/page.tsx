@@ -5,6 +5,7 @@ import {
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentSessionUser } from "@/lib/session";
+import { BrainPageSkeleton } from "../_components/workspace-skeletons";
 import { BrainStudio } from "./_components/brain-studio";
 
 async function BrainPageServer() {
@@ -33,13 +34,7 @@ async function BrainPageServer() {
 
 export default function BrainPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="p-8 text-xs font-mono text-muted">
-          Loading My Brain…
-        </div>
-      }
-    >
+    <Suspense fallback={<BrainPageSkeleton />}>
       <BrainPageServer />
     </Suspense>
   );

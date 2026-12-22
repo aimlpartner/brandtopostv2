@@ -8,6 +8,7 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { requireAdminPageSession } from "@/lib/admin-auth";
+import { AdminDetailSkeleton } from "../../_components/admin-skeletons";
 import { UserDetailView } from "./_components/user-detail-view";
 
 async function AdminWorkspaceDetailLoader({
@@ -62,13 +63,7 @@ export default function AdminWorkspaceDetailPage({
   params: Promise<{ workspaceId: string }>;
 }) {
   return (
-    <Suspense
-      fallback={
-        <div className="p-6 text-xs font-mono text-muted">
-          Loading workspace 360° profile…
-        </div>
-      }
-    >
+    <Suspense fallback={<AdminDetailSkeleton />}>
       <AdminWorkspaceDetailLoader params={params} />
     </Suspense>
   );

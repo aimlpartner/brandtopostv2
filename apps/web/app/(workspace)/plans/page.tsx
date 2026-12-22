@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { getCurrentSessionUser } from "@/lib/session";
 import { PlansPricingContent } from "../_components/plans-pricing-view";
+import { PlansPageSkeleton } from "../_components/workspace-skeletons";
 
 async function PlansWorkspaceContent() {
   await connection();
@@ -55,13 +56,7 @@ async function PlansWorkspaceContent() {
 
 export default function PlansPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="p-8 text-xs font-mono text-muted">
-          Loading plans…
-        </div>
-      }
-    >
+    <Suspense fallback={<PlansPageSkeleton />}>
       <PlansWorkspaceContent />
     </Suspense>
   );

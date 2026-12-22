@@ -5,6 +5,7 @@ import {
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentSessionUser } from "@/lib/session";
+import { CalendarPageSkeleton } from "../_components/workspace-skeletons";
 import { CalendarStudio } from "./_components/calendar-studio";
 
 async function CalendarWorkspaceContent() {
@@ -25,13 +26,7 @@ async function CalendarWorkspaceContent() {
 
 export default function CalendarPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="p-8 text-xs font-mono text-muted">
-          Loading calendar…
-        </div>
-      }
-    >
+    <Suspense fallback={<CalendarPageSkeleton />}>
       <CalendarWorkspaceContent />
     </Suspense>
   );

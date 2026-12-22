@@ -3,6 +3,7 @@ import { getOrCreateWorkspaceInspirationState } from "@brandtopost/db";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentSessionUser } from "@/lib/session";
+import { InspirationPageSkeleton } from "../_components/workspace-skeletons";
 import { InspirationStudio } from "./_components/inspiration-studio";
 
 async function InspirationContent() {
@@ -22,13 +23,7 @@ async function InspirationContent() {
 
 export default function InspirationPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="p-8 text-xs font-mono text-muted">
-          Loading outlier feed…
-        </div>
-      }
-    >
+    <Suspense fallback={<InspirationPageSkeleton />}>
       <InspirationContent />
     </Suspense>
   );

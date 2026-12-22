@@ -3,6 +3,7 @@ import { getOrCreateVoiceAndTeamState } from "@brandtopost/db";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentSessionUser } from "@/lib/session";
+import { TeamPageSkeleton } from "../_components/workspace-skeletons";
 import { TeamStudio } from "./_components/team-studio";
 
 async function TeamWorkspaceContent() {
@@ -24,13 +25,7 @@ async function TeamWorkspaceContent() {
 
 export default function TeamPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="p-8 text-xs font-mono text-muted">
-          Loading team posts…
-        </div>
-      }
-    >
+    <Suspense fallback={<TeamPageSkeleton />}>
       <TeamWorkspaceContent />
     </Suspense>
   );

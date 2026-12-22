@@ -2,6 +2,7 @@ import { getAdminOperationsSnapshot } from "@brandtopost/db";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { requireAdminPageSession } from "@/lib/admin-auth";
+import { AdminDashboardSkeleton } from "../_components/admin-skeletons";
 import { OperationsView } from "./_components/operations-view";
 
 async function AdminOperationsLoader() {
@@ -17,9 +18,12 @@ export default function AdminOperationsPage() {
   return (
     <Suspense
       fallback={
-        <div className="p-6 text-xs font-mono text-muted">
-          Loading operations &amp; incidents console…
-        </div>
+        <AdminDashboardSkeleton
+          eyebrow="Operations"
+          title="Operations & Health"
+          label="Loading operations and incidents console"
+          withRangeToggle={false}
+        />
       }
     >
       <AdminOperationsLoader />

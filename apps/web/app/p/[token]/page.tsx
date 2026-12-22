@@ -1,6 +1,7 @@
 import { getPublicCallPreviewByToken } from "@brandtopost/core";
 import { hydrateByPublicTokenOrMcpFromPostgres } from "@brandtopost/db";
 import { Suspense } from "react";
+import { PublicPostPreviewSkeleton } from "@/app/_components/public-skeletons";
 import { CallPreviewCardClient } from "./call-preview-card";
 
 async function PublicCallPreviewContent({
@@ -50,9 +51,10 @@ export default function PublicCallPreviewPage({
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-paper flex items-center justify-center text-xs font-mono text-muted">
-          Loading post preview…
-        </div>
+        <PublicPostPreviewSkeleton
+          eyebrow="15-Minute Post-Call Preview"
+          label="Loading post preview"
+        />
       }
     >
       <PublicCallPreviewContent params={params} />

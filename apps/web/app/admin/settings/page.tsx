@@ -2,6 +2,7 @@ import { listAdminAuditLogs, listFeatureFlags } from "@brandtopost/db";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { requireAdminPageSession } from "@/lib/admin-auth";
+import { AdminDirectorySkeleton } from "../_components/admin-skeletons";
 import { SettingsAuditView } from "./_components/settings-audit-view";
 
 async function AdminSettingsLoader() {
@@ -25,9 +26,11 @@ export default function AdminSettingsPage() {
   return (
     <Suspense
       fallback={
-        <div className="p-6 text-xs font-mono text-muted">
-          Loading feature flags &amp; audit log…
-        </div>
+        <AdminDirectorySkeleton
+          eyebrow="Operations"
+          title="Flags & Audit Log"
+          label="Loading feature flags and audit log"
+        />
       }
     >
       <AdminSettingsLoader />

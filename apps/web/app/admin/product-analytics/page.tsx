@@ -2,6 +2,7 @@ import { getAdminProductAnalyticsOverview } from "@brandtopost/db";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { requireAdminPageSession } from "@/lib/admin-auth";
+import { AdminDashboardSkeleton } from "../_components/admin-skeletons";
 import { ProductAnalyticsView } from "./_components/product-analytics-view";
 
 async function ProductAnalyticsLoader({
@@ -34,9 +35,11 @@ export default function AdminProductAnalyticsPage({
   return (
     <Suspense
       fallback={
-        <div className="p-6 text-xs font-mono text-muted">
-          Loading behavioral funnels, friction signals, and health scores…
-        </div>
+        <AdminDashboardSkeleton
+          eyebrow="Product & Growth"
+          title="Product Analytics"
+          label="Loading behavioral funnels, friction signals, and health scores"
+        />
       }
     >
       <ProductAnalyticsLoader searchParams={searchParams} />

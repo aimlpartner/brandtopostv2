@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentSessionUser } from "@/lib/session";
 import { BehaviorTracker } from "@/app/_components/behavior-tracker";
+import { OnboardingPageSkeleton } from "@/app/_components/public-skeletons";
 import { ContextualNudgeCard } from "@/app/(workspace)/_components/contextual-nudge-card";
 import { OnboardingFlow } from "./_components/onboarding-flow";
 
@@ -37,13 +38,7 @@ async function OnboardingLoader() {
 
 export default function OnboardingPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen flex items-center justify-center bg-paper text-muted text-xs font-mono">
-          Loading your workspace…
-        </div>
-      }
-    >
+    <Suspense fallback={<OnboardingPageSkeleton />}>
       <OnboardingLoader />
     </Suspense>
   );

@@ -11,6 +11,7 @@ import {
   type LinkedInDocumentSlideFallback,
 } from "@/app/_components/linkedin";
 import { CircularProgressSpinner } from "@/app/_components/progress-spinner";
+import { SkeletonBone, SkeletonLinkedInCard } from "@/app/_components/skeleton";
 
 export interface Step8StarterPostsProps {
   cards: StarterPostCardRecord[];
@@ -260,26 +261,21 @@ export function Step8StarterPosts({
               </span>
             </div>
           </div>
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <div
+            role="status"
+            aria-busy="true"
+            aria-live="polite"
+            aria-label="Generating 3 starter LinkedIn posts"
+            className="grid grid-cols-1 lg:grid-cols-3 gap-5"
+          >
             {[0, 1, 2].map((idx) => (
-              <div
-                key={`starter-skeleton-${idx}`}
-                className="bg-white border border-rule rounded-xl p-4 space-y-3 animate-pulse"
-              >
-                <div className="flex items-center gap-2.5">
-                  <div className="w-11 h-11 rounded-full bg-surface shrink-0" />
-                  <div className="space-y-1.5 flex-1">
-                    <div className="h-3 w-1/2 rounded bg-surface" />
-                    <div className="h-2.5 w-2/3 rounded bg-surface" />
-                  </div>
-                </div>
-                <div className="space-y-2 pt-1">
-                  <div className="h-3 w-full rounded bg-surface" />
-                  <div className="h-3 w-5/6 rounded bg-surface" />
-                  <div className="h-3 w-3/4 rounded bg-surface" />
-                </div>
-                <div className="aspect-[4/5] w-full rounded-lg bg-surface" />
-                <div className="h-9 w-full rounded-lg bg-surface" />
+              <div key={`starter-skeleton-${idx}`} className="flex flex-col gap-2.5">
+                <SkeletonLinkedInCard withMedia staggerIndex={idx} />
+                <SkeletonBone
+                  tone="cobalt"
+                  delayMs={idx * 90}
+                  className="h-9 w-full rounded-lg"
+                />
               </div>
             ))}
           </div>

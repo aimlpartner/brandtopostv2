@@ -2,6 +2,7 @@ import { getOrCreateWorkspaceCoreState } from "@brandtopost/db";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getCurrentSessionUser } from "@/lib/session";
+import { StylesPageSkeleton } from "../_components/workspace-skeletons";
 import { StylesStudio } from "./_components/styles-studio";
 
 async function StylesPageServer() {
@@ -21,13 +22,7 @@ async function StylesPageServer() {
 
 export default function StylesPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="p-8 text-xs font-mono text-muted">
-          Loading Writing Styles…
-        </div>
-      }
-    >
+    <Suspense fallback={<StylesPageSkeleton />}>
       <StylesPageServer />
     </Suspense>
   );

@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { getCurrentSessionUser } from "@/lib/session";
+import { PostsPageSkeleton } from "../_components/workspace-skeletons";
 import { PostsStudio } from "./_components/posts-studio";
 
 async function PostsWorkspaceContent() {
@@ -27,11 +28,7 @@ async function PostsWorkspaceContent() {
 
 export default function PostsPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="p-8 text-xs font-mono text-muted">Loading posts…</div>
-      }
-    >
+    <Suspense fallback={<PostsPageSkeleton />}>
       <PostsWorkspaceContent />
     </Suspense>
   );

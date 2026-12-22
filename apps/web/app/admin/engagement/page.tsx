@@ -2,6 +2,7 @@ import { getAdminEngagementOverview, getFeatureFlag } from "@brandtopost/db";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { requireAdminPageSession } from "@/lib/admin-auth";
+import { AdminDashboardSkeleton } from "../_components/admin-skeletons";
 import { EngagementView } from "./_components/engagement-view";
 
 async function EngagementLoader() {
@@ -25,9 +26,12 @@ export default function AdminEngagementPage() {
   return (
     <Suspense
       fallback={
-        <div className="p-6 text-xs font-mono text-muted">
-          Loading contextual nudge playbooks &amp; conversion funnel…
-        </div>
+        <AdminDashboardSkeleton
+          eyebrow="Product & Growth"
+          title="Nudges & Funnels"
+          label="Loading contextual nudge playbooks and conversion funnel"
+          withRangeToggle={false}
+        />
       }
     >
       <EngagementLoader />
