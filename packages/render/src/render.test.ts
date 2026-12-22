@@ -216,7 +216,66 @@ describe("@brandtopost/render", () => {
 
     expect(bandHtml).toContain('class="bottom-band"');
     expect(bandHtml).toContain('class="band-footer"');
-    expect(bandHtml).toContain("Garvit Bansal · KNWN");
+    expect(bandHtml).toContain("KNWN");
+    expect(bandHtml).not.toContain("Garvit Bansal");
+    expect(bandHtml).not.toContain(">GB<");
+
+    const personalBandHtml = compileVisualSpecToHtml({
+      version: 1,
+      aspectRatio: "4:5",
+      visualFamily: "editorial_still_life",
+      brandBlendUsed: false,
+      palette: {
+        paperHex: "#F7F6F2",
+        inkHex: "#121210",
+        accentHex: "#134E8E",
+      },
+      fonts: { displayFont: "Instrument Serif", bodyFont: "Inter" },
+      authorSignature: "Garvit Bansal",
+      slides: [
+        {
+          slideIndex: 0,
+          kind: "single",
+          eyebrow: "Field Note",
+          headline: "Clear systems scale faster.",
+          supportingText: "Cut complexity before hiring.",
+          layoutMode: "bottom_paper_band",
+          solvedBox: { origin_x: 0.065, origin_y: 0.72, width: 0.87, height: 0.24 },
+          measuredLuminance: 245,
+          textInkHex: "#121210",
+          logoCorner: "bottom_right",
+          logoVariant: "none",
+        },
+        {
+          slideIndex: 1,
+          kind: "body",
+          headline: "Measure latency first.",
+          layoutMode: "svg_data",
+          solvedBox: { origin_x: 0.08, origin_y: 0.2, width: 0.84, height: 0.6 },
+          measuredLuminance: 245,
+          textInkHex: "#121210",
+          logoCorner: "top_left",
+          logoVariant: "none",
+        },
+        {
+          slideIndex: 2,
+          kind: "closer",
+          headline: "Ship what matters.",
+          layoutMode: "matte_editorial",
+          solvedBox: { origin_x: 0.08, origin_y: 0.35, width: 0.8, height: 0.4 },
+          measuredLuminance: 245,
+          textInkHex: "#121210",
+          logoCorner: "top_left",
+          logoVariant: "none",
+        },
+      ],
+    });
+    expect(personalBandHtml).not.toContain("Garvit Bansal");
+    expect(personalBandHtml).not.toContain(">GB<");
+    expect(personalBandHtml).not.toContain('class="monogram-mark"');
+    expect(personalBandHtml).not.toContain('class="band-monogram-mark"');
+    expect(personalBandHtml).not.toContain('class="author-sig"');
+    expect(personalBandHtml).not.toContain('class="band-footer"');
 
     const narrowOverlayHtml = compileVisualSpecToHtml(
       {

@@ -84,7 +84,6 @@ function buildSeedPosts(workspaceId: string): WorkspacePostRecord[] {
   });
   const brandBlend = core.brand.companyBrandEnabled;
   const accentHex = brandBlend ? core.brand.primaryHex : "#134E8E";
-  const authorSig = core.brain.displayName;
   const now = new Date();
   const nowIso = now.toISOString();
   const toLocalDateIso = (offsetDays: number): string => {
@@ -151,7 +150,7 @@ function buildSeedPosts(workspaceId: string): WorkspacePostRecord[] {
           accentHex,
         },
         fonts: { displayFont: "Instrument Serif", bodyFont: "Inter" },
-        authorSignature: authorSig,
+        authorSignature: "",
         slides: [
           {
             slideIndex: 0,
@@ -164,7 +163,7 @@ function buildSeedPosts(workspaceId: string): WorkspacePostRecord[] {
             measuredLuminance: brandBlend ? 45 : 245,
             textInkHex: brandBlend ? "#FAF7F2" : "#121210",
             logoCorner: "top_left",
-            logoVariant: brandBlend ? "light_svg" : "monogram",
+            logoVariant: brandBlend ? "light_svg" : "none",
           },
           {
             slideIndex: 1,
@@ -178,7 +177,7 @@ function buildSeedPosts(workspaceId: string): WorkspacePostRecord[] {
             measuredLuminance: 245,
             textInkHex: "#121210",
             logoCorner: "top_left",
-            logoVariant: brandBlend ? "dark_svg" : "monogram",
+            logoVariant: brandBlend ? "dark_svg" : "none",
           },
           {
             slideIndex: 2,
@@ -191,7 +190,7 @@ function buildSeedPosts(workspaceId: string): WorkspacePostRecord[] {
             measuredLuminance: 245,
             textInkHex: "#121210",
             logoCorner: "top_left",
-            logoVariant: brandBlend ? "dark_svg" : "monogram",
+            logoVariant: brandBlend ? "dark_svg" : "none",
           },
           {
             slideIndex: 3,
@@ -205,20 +204,22 @@ function buildSeedPosts(workspaceId: string): WorkspacePostRecord[] {
             measuredLuminance: 245,
             textInkHex: "#121210",
             logoCorner: "top_left",
-            logoVariant: brandBlend ? "dark_svg" : "monogram",
+            logoVariant: brandBlend ? "dark_svg" : "none",
           },
           {
             slideIndex: 4,
             kind: "closer",
             eyebrow: "TAKEAWAY",
             headline: "Confused buyers never ask. They quietly leave.",
-            supportingText: brandBlend ? core.brand.brandName : authorSig,
+            supportingText: brandBlend
+              ? core.brand.brandName
+              : "Clarity converts faster than feature lists.",
             layoutMode: "matte_editorial",
             solvedBox: { origin_x: 0.08, origin_y: 0.36, width: 0.82, height: 0.36 },
             measuredLuminance: 245,
             textInkHex: "#121210",
             logoCorner: "bottom_right",
-            logoVariant: brandBlend ? "dark_svg" : "monogram",
+            logoVariant: brandBlend ? "dark_svg" : "none",
           },
         ],
       },
@@ -264,7 +265,7 @@ function buildSeedPosts(workspaceId: string): WorkspacePostRecord[] {
           accentHex,
         },
         fonts: { displayFont: "Instrument Serif", bodyFont: "Inter" },
-        authorSignature: authorSig,
+        authorSignature: "",
         slides: [
           {
             slideIndex: 0,
@@ -277,7 +278,7 @@ function buildSeedPosts(workspaceId: string): WorkspacePostRecord[] {
             measuredLuminance: 247,
             textInkHex: "#121210",
             logoCorner: "bottom_right",
-            logoVariant: brandBlend ? "dark_svg" : "monogram",
+            logoVariant: brandBlend ? "dark_svg" : "none",
           },
         ],
       },
@@ -323,7 +324,7 @@ function buildSeedPosts(workspaceId: string): WorkspacePostRecord[] {
           accentHex: "#134E8E",
         },
         fonts: { displayFont: "Instrument Serif", bodyFont: "Inter" },
-        authorSignature: authorSig,
+        authorSignature: "",
         slides: [
           {
             slideIndex: 0,
@@ -336,7 +337,7 @@ function buildSeedPosts(workspaceId: string): WorkspacePostRecord[] {
             measuredLuminance: 245,
             textInkHex: "#121210",
               logoCorner: "top_right",
-              logoVariant: "monogram",
+              logoVariant: "none",
             },
           ],
         },
@@ -384,7 +385,7 @@ function buildSeedPosts(workspaceId: string): WorkspacePostRecord[] {
             accentHex,
           },
           fonts: { displayFont: "Instrument Serif", bodyFont: "Inter" },
-          authorSignature: authorSig,
+          authorSignature: "",
           slides: [
             {
               slideIndex: 0,
@@ -397,7 +398,7 @@ function buildSeedPosts(workspaceId: string): WorkspacePostRecord[] {
               measuredLuminance: 245,
               textInkHex: "#121210",
               logoCorner: "top_left",
-              logoVariant: brandBlend ? "dark_svg" : "monogram",
+              logoVariant: brandBlend ? "dark_svg" : "none",
             },
           ],
         },

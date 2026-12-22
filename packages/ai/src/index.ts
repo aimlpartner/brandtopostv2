@@ -312,7 +312,7 @@ export interface ArtDirectorPlanInput {
   brandBodyFont?: string;
   brandName: string;
   brandOneLiner?: string;
-  authorSignature: string;
+  authorSignature?: string;
   authorHeadline?: string;
   postType?: GuidedPostType;
   avoidRecentVisuals?: Array<{
@@ -442,8 +442,6 @@ export async function planAutonomousVisualSpec(
       accentHex: input.brandBlend ? lockedPrimaryHex : "#134E8E",
       brandPalette,
       brandFonts,
-      authorSignature: input.authorSignature,
-      authorHeadline: input.authorHeadline ?? "",
       bannedVisualCliches: BANNED_VISUAL_CLICHES,
       avoidRecentVisuals: (input.avoidRecentVisuals ?? []).slice(0, 8),
       preferAiPlate: input.preferAiPlate ?? false,
@@ -461,7 +459,15 @@ export async function planAutonomousVisualSpec(
     correlationId: getCorrelationId(),
   });
 
-  const budgetedSlides = enforceSlideWordBudgets(llmRes.data.slides);
+  const budgetedSlides = enforceSlideWordBudgets(llmRes.data.slides).map(
+    (s) =>
+      input.brandBlend
+        ? s
+        : {
+            ...s,
+            logoVariant: "none" as const,
+          }
+  );
   const spec: VisualSpec = {
     ...llmRes.data,
     brandBlendUsed: input.brandBlend,
@@ -491,7 +497,7 @@ export async function planAutonomousVisualSpec(
             llmRes.data.fonts?.displayFont?.trim() || "Instrument Serif",
           bodyFont: llmRes.data.fonts?.bodyFont?.trim() || "Inter",
         },
-    authorSignature: input.authorSignature,
+    authorSignature: "",
     slides: budgetedSlides,
   };
 

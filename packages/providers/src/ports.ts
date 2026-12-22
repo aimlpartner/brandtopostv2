@@ -83,7 +83,7 @@ export interface ComposeBespokeVisualInput {
   aspectRatio: "4:5" | "1:1";
   topic: string;
   captionExcerpt: string;
-  authorSignature: string;
+  authorSignature?: string;
   brandBlendUsed: boolean;
   brandName?: string;
   hasBrandLogo: boolean;

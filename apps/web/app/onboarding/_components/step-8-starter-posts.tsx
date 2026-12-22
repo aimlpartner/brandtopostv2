@@ -54,6 +54,10 @@ function BrandBadge({
 }) {
   const [failed, setFailed] = useState(false);
 
+  if (!logoUrl && !badgeLetter.trim()) {
+    return null;
+  }
+
   if (logoUrl && !failed) {
     return (
       <img
@@ -397,8 +401,12 @@ export function Step8StarterPosts({
                     paperHex: vStyle.bg,
                     inkHex: vStyle.fg,
                     darkCover: visualTheme === "Bold Brand Color",
-                    footerSignature: card.visualCard.footerLabel,
-                    badgeMark: card.visualCard.badgeLetter,
+                    footerSignature: hasCompanyBrand
+                      ? brandName?.trim() || card.visualCard.footerLabel
+                      : "",
+                    badgeMark: hasCompanyBrand
+                      ? card.visualCard.badgeLetter
+                      : "",
                     logoUrl: hasCompanyBrand ? logoUrl : null,
                   }}
                 />
@@ -508,18 +516,21 @@ export function Step8StarterPosts({
                         </p>
                       ) : null}
                     </div>
-                    <div className="flex items-center justify-between pt-1.5 border-t border-rule/70 text-[10px] text-muted">
-                      <span className="truncate pr-2">
-                        {card.visualCard.footerLabel}
-                      </span>
-                      <BrandBadge
-                        logoUrl={hasCompanyBrand ? logoUrl : undefined}
-                        badgeLetter={card.visualCard.badgeLetter}
-                        brandName={hasCompanyBrand ? brandName : undefined}
-                        accentBg="#FFFFFF"
-                        accentFg="#0A0A0A"
-                      />
-                    </div>
+                    {hasCompanyBrand &&
+                    (logoUrl || brandName?.trim() || card.visualCard.footerLabel) ? (
+                      <div className="flex items-center justify-between pt-1.5 border-t border-rule/70 text-[10px] text-muted">
+                        <span className="truncate pr-2">
+                          {brandName?.trim() || card.visualCard.footerLabel}
+                        </span>
+                        <BrandBadge
+                          logoUrl={logoUrl}
+                          badgeLetter={card.visualCard.badgeLetter}
+                          brandName={brandName}
+                          accentBg="#FFFFFF"
+                          accentFg="#0A0A0A"
+                        />
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               );
@@ -537,24 +548,29 @@ export function Step8StarterPosts({
                       className="inline-block w-7 h-0.5 rounded-full"
                       style={{ background: vStyle.accentBar }}
                     />
-                    <BrandBadge
-                      logoUrl={hasCompanyBrand ? logoUrl : undefined}
-                      badgeLetter={card.visualCard.badgeLetter}
-                      brandName={hasCompanyBrand ? brandName : undefined}
-                      accentBg={vStyle.badgeBg}
-                      accentFg={vStyle.badgeFg}
-                    />
+                    {hasCompanyBrand ? (
+                      <BrandBadge
+                        logoUrl={logoUrl}
+                        badgeLetter={card.visualCard.badgeLetter}
+                        brandName={brandName}
+                        accentBg={vStyle.badgeBg}
+                        accentFg={vStyle.badgeFg}
+                      />
+                    ) : null}
                   </div>
                   <div className="font-display font-semibold tracking-[-0.02em] text-[22px] leading-snug my-auto">
                     {card.visualCard.quoteHeadline}
                   </div>
-                  <div
-                    className="text-[10.5px] flex items-center justify-between pt-2.5 border-t border-current/15"
-                    style={{ color: vStyle.sub }}
-                  >
-                    <span>{card.visualCard.footerLabel}</span>
-                    <span>4:5 Editorial</span>
-                  </div>
+                  {hasCompanyBrand && (brandName?.trim() || card.visualCard.footerLabel) ? (
+                    <div
+                      className="text-[10.5px] flex items-center justify-between pt-2.5 border-t border-current/15"
+                      style={{ color: vStyle.sub }}
+                    >
+                      <span>{brandName?.trim() || card.visualCard.footerLabel}</span>
+                    </div>
+                  ) : (
+                    <div />
+                  )}
                 </div>
               );
             } else if (card.visualCard.kind === "comparison_card") {
@@ -571,13 +587,15 @@ export function Step8StarterPosts({
                       className="inline-block w-7 h-0.5 rounded-full"
                       style={{ background: vStyle.accentBar }}
                     />
-                    <BrandBadge
-                      logoUrl={hasCompanyBrand ? logoUrl : undefined}
-                      badgeLetter={card.visualCard.badgeLetter}
-                      brandName={hasCompanyBrand ? brandName : undefined}
-                      accentBg={vStyle.badgeBg}
-                      accentFg={vStyle.badgeFg}
-                    />
+                    {hasCompanyBrand ? (
+                      <BrandBadge
+                        logoUrl={logoUrl}
+                        badgeLetter={card.visualCard.badgeLetter}
+                        brandName={brandName}
+                        accentBg={vStyle.badgeBg}
+                        accentFg={vStyle.badgeFg}
+                      />
+                    ) : null}
                   </div>
                   <div className="grid grid-cols-2 gap-2.5 my-auto">
                     <div className="rounded-lg p-3 border border-current/12 bg-black/[0.03]">
@@ -621,13 +639,16 @@ export function Step8StarterPosts({
                       </div>
                     </div>
                   </div>
-                  <div
-                    className="text-[10.5px] flex items-center justify-between pt-2.5 border-t border-current/15 mt-2"
-                    style={{ color: vStyle.sub }}
-                  >
-                    <span>{card.visualCard.footerLabel}</span>
-                    <span>4:5 Shift</span>
-                  </div>
+                  {hasCompanyBrand && (brandName?.trim() || card.visualCard.footerLabel) ? (
+                    <div
+                      className="text-[10.5px] flex items-center justify-between pt-2.5 border-t border-current/15 mt-2"
+                      style={{ color: vStyle.sub }}
+                    >
+                      <span>{brandName?.trim() || card.visualCard.footerLabel}</span>
+                    </div>
+                  ) : (
+                    <div />
+                  )}
                 </div>
               );
             }

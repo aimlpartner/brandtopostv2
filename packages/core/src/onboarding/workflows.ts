@@ -130,14 +130,10 @@ export function buildStarterPostCardsForState(
     ? cfg.postsWebsite
     : cfg.postsPersonal;
   const domain = cleanDomainFromUrl(state.websiteUrl, cfg.sitePlaceholder);
-  const displayRole =
-    state.icpRole === "custom"
-      ? state.customRoleLabel || "Independent Creator"
-      : cfg.label;
   const badgeLetter = state.hasCompanyBrand
     ? domain.charAt(0).toUpperCase()
-    : "AF";
-  const footerLabel = state.hasCompanyBrand ? domain : displayRole;
+    : "";
+  const footerLabel = state.hasCompanyBrand ? domain : "";
   const activeVoice = resolveActiveStyleMode(workspaceId);
 
   const cards: StarterPostCardRecord[] = templates.map((tpl, idx) => {
@@ -1419,20 +1415,6 @@ function detectPlateMimeType(
   return "image/jpeg";
 }
 
-function deriveAuthorInitials(name: string): string {
-  const parts = name
-    .trim()
-    .split(/\s+/)
-    .filter((p) => /^[a-z0-9]/i.test(p));
-  if (parts.length >= 2) {
-    return `${parts[0]!.charAt(0)}${parts[1]!.charAt(0)}`.toUpperCase();
-  }
-  if (parts.length === 1) {
-    return parts[0]!.slice(0, 2).toUpperCase();
-  }
-  return "ME";
-}
-
 async function withSoftTimeout<T>(
   promise: Promise<T>,
   ms: number,
@@ -1571,11 +1553,11 @@ function buildStarterSlideVisualSpec(input: {
     : input.overrideFonts?.bodyFont ?? input.state.bodyFont?.trim() ?? "Inter";
   const isDarkPaper = computeHexLuminance(palette.paperHex) < 125;
   const textInkHex: "#121210" | "#FAF7F2" = isDarkPaper ? "#FAF7F2" : "#121210";
-  const logoVariant: "monogram" | "dark_svg" | "light_svg" = brandBlendUsed
+  const logoVariant: "none" | "dark_svg" | "light_svg" = brandBlendUsed
     ? isDarkPaper
       ? "light_svg"
       : "dark_svg"
-    : "monogram";
+    : "none";
   const defaultBox = {
     origin_x: 0.065,
     origin_y: 0.72,
@@ -1624,7 +1606,7 @@ function buildStarterSlideVisualSpec(input: {
       artMedium: input.artMedium ?? "Editorial Carousel Deck",
       palette,
       fonts: { displayFont, bodyFont },
-      authorSignature: clampText(input.authorDisplayName, 60) || "Founder",
+      authorSignature: "",
       slides: slideSpecs,
     });
   }
@@ -1637,7 +1619,7 @@ function buildStarterSlideVisualSpec(input: {
     artMedium: input.artMedium ?? "Original Editorial Visual",
     palette,
     fonts: { displayFont, bodyFont },
-    authorSignature: clampText(input.authorDisplayName, 60) || "Founder",
+    authorSignature: "",
     slides: [
       {
         slideIndex: 0,
@@ -1763,7 +1745,6 @@ async function renderAndUploadStarterCard(input: {
           aspectRatio: "4:5",
           topic: nextSpec.slides[0]?.headline ?? input.card.tag,
           captionExcerpt: input.card.bodyText.slice(0, 500),
-          authorSignature: nextSpec.authorSignature,
           brandBlendUsed: nextSpec.brandBlendUsed,
           brandName: nextSpec.brandBlendUsed ? input.effectiveBrandName : undefined,
           hasBrandLogo: Boolean(nextSpec.brandBlendUsed && input.brandLogoDataUrl),
@@ -2069,15 +2050,11 @@ export async function runGenerateStarterPostsWorkflow(input: {
     });
 
     const footerLabel =
-      state.hasCompanyBrand && effectiveBrandName
-        ? rawAuthorName
-          ? `${rawAuthorName} · ${effectiveBrandName}`
-          : effectiveBrandName
-        : authorDisplayName;
+      state.hasCompanyBrand && effectiveBrandName ? effectiveBrandName : "";
     const badgeLetter =
       state.hasCompanyBrand && effectiveBrandName
         ? effectiveBrandName.charAt(0).toUpperCase()
-        : deriveAuthorInitials(authorDisplayName);
+        : "";
 
     const cleanLines = (lines: string[]) =>
       lines.map((l) => inspectAndCleanCaption(l).cleanedBody).filter(Boolean);

@@ -615,13 +615,11 @@ export function PostsStudio({
     return p.status === filterTab;
   });
 
-  const authorHeadline = ws.brand.companyBrandEnabled
-    ? ws.brain.headline
-      ? `Founder at ${ws.brand.brandName} · ${ws.brain.headline.slice(0, 48)}`
-      : ws.brand.brandName
-        ? `Founder at ${ws.brand.brandName}`
-        : "LinkedIn Creator"
-    : ws.brain.headline.slice(0, 68) || "LinkedIn Creator";
+  const authorHeadline =
+    ws.brain.headline.trim().slice(0, 68) ||
+    (ws.brand.companyBrandEnabled && ws.brand.brandName.trim()
+      ? ws.brand.brandName.trim()
+      : "LinkedIn Creator");
   const authorInitials =
     ws.brain.displayName
       .split(/\s+/)
@@ -994,19 +992,14 @@ export function PostsStudio({
     const slides = spec?.slides ?? [];
     const accentHex = spec?.palette.accentHex ?? ws.brand.primaryHex ?? "#0562EF";
     const paperHex = spec?.palette.paperHex ?? "#F8FAFC";
-    const footerSig =
-      post.brandBlendUsed && ws.brand.companyBrandEnabled
-        ? cleanBrandDomain
-        : ws.brain.displayName;
-    const badgeMark =
-      post.brandBlendUsed && ws.brand.companyBrandEnabled
-        ? ws.brand.brandName.charAt(0).toUpperCase()
-        : ws.brain.displayName
-            .split(/\s+/)
-            .map((w) => w.charAt(0))
-            .join("")
-            .slice(0, 2)
-            .toUpperCase();
+    const showBrandIdentity =
+      post.brandBlendUsed && ws.brand.companyBrandEnabled;
+    const footerSig = showBrandIdentity
+      ? cleanBrandDomain || ws.brand.brandName.trim()
+      : "";
+    const badgeMark = showBrandIdentity
+      ? ws.brand.brandName.trim().charAt(0).toUpperCase()
+      : "";
 
     const finalAssetUrl = post.finalAssetR2Key
       ? `/api/posts/${encodeURIComponent(post.id)}/asset?kind=final&v=${post.version}`
@@ -1146,17 +1139,19 @@ export function PostsStudio({
                   </div>
                 )}
               </div>
-              <span className="w-7 h-7 rounded-full bg-cobalt text-white font-display text-xs font-semibold flex items-center justify-center shrink-0 overflow-hidden">
-                {post.brandBlendUsed && ws.brand.logoDataUrl ? (
-                  <img
-                    src={ws.brand.logoDataUrl}
-                    alt=""
-                    className="w-4 h-4 object-contain bg-white p-0.5 rounded-full"
-                  />
-                ) : (
-                  badgeMark
-                )}
-              </span>
+              {showBrandIdentity && (ws.brand.logoDataUrl || badgeMark) ? (
+                <span className="w-7 h-7 rounded-full bg-cobalt text-white font-display text-xs font-semibold flex items-center justify-center shrink-0 overflow-hidden">
+                  {ws.brand.logoDataUrl ? (
+                    <img
+                      src={ws.brand.logoDataUrl}
+                      alt=""
+                      className="w-4 h-4 object-contain bg-white p-0.5 rounded-full"
+                    />
+                  ) : (
+                    badgeMark
+                  )}
+                </span>
+              ) : null}
             </div>
           </div>
         ) : mode === "svg_data" ? (
@@ -1166,9 +1161,19 @@ export function PostsStudio({
           >
             <div className="flex items-center justify-between text-[10px] text-muted font-mono uppercase tracking-wider">
               <span>{primarySlide?.eyebrow ?? post.postType.toUpperCase()}</span>
-              <span className="w-6 h-6 rounded-full bg-cobalt text-white font-display text-[10.5px] font-semibold flex items-center justify-center">
-                {badgeMark}
-              </span>
+              {showBrandIdentity && (ws.brand.logoDataUrl || badgeMark) ? (
+                <span className="w-6 h-6 rounded-full bg-cobalt text-white font-display text-[10.5px] font-semibold flex items-center justify-center overflow-hidden">
+                  {ws.brand.logoDataUrl ? (
+                    <img
+                      src={ws.brand.logoDataUrl}
+                      alt=""
+                      className="w-4 h-4 object-contain bg-white p-0.5 rounded-full"
+                    />
+                  ) : (
+                    badgeMark
+                  )}
+                </span>
+              ) : null}
             </div>
             <div className="space-y-3 my-2">
               <div className="font-display font-semibold tracking-[-0.02em] text-[22px] leading-[1.15]">
@@ -1200,9 +1205,13 @@ export function PostsStudio({
                 </div>
               </div>
             </div>
-            <div className="flex items-center justify-between text-[10.5px] text-muted pt-2 border-t border-rule">
-              <span>{footerSig}</span>
-            </div>
+            {footerSig ? (
+              <div className="flex items-center justify-between text-[10.5px] text-muted pt-2 border-t border-rule">
+                <span>{footerSig}</span>
+              </div>
+            ) : (
+              <div />
+            )}
           </div>
         ) : (
           <div
@@ -1225,21 +1234,31 @@ export function PostsStudio({
             <div className="flex items-center justify-between text-[10px] opacity-75 font-mono uppercase tracking-wider">
               <span className="truncate">
                 {primarySlide?.eyebrow ||
-                  (post.brandBlendUsed && ws.brand.brandName
+                  (showBrandIdentity && ws.brand.brandName
                     ? ws.brand.brandName
                     : post.postType)}
               </span>
-              <span
-                className="w-6 h-6 rounded-full font-display text-[10.5px] font-semibold flex items-center justify-center shrink-0"
-                style={{
-                  background:
-                    spec?.visualFamily === "ink_sketch" ? "#0562EF" : "#FFFFFF",
-                  color:
-                    spec?.visualFamily === "ink_sketch" ? "#FFFFFF" : "#0A0A0A",
-                }}
-              >
-                {badgeMark}
-              </span>
+              {showBrandIdentity && (ws.brand.logoDataUrl || badgeMark) ? (
+                <span
+                  className="w-6 h-6 rounded-full font-display text-[10.5px] font-semibold flex items-center justify-center shrink-0 overflow-hidden"
+                  style={{
+                    background:
+                      spec?.visualFamily === "ink_sketch" ? "#0562EF" : "#FFFFFF",
+                    color:
+                      spec?.visualFamily === "ink_sketch" ? "#FFFFFF" : "#0A0A0A",
+                  }}
+                >
+                  {ws.brand.logoDataUrl ? (
+                    <img
+                      src={ws.brand.logoDataUrl}
+                      alt=""
+                      className="w-4 h-4 object-contain"
+                    />
+                  ) : (
+                    badgeMark
+                  )}
+                </span>
+              ) : null}
             </div>
 
             <div className="space-y-2 my-3">
@@ -1253,9 +1272,13 @@ export function PostsStudio({
               )}
             </div>
 
-            <div className="flex items-center justify-between text-[10.5px] opacity-75 pt-2 border-t border-current/20">
-              <span className="truncate pr-2">{footerSig}</span>
-            </div>
+            {footerSig ? (
+              <div className="flex items-center justify-between text-[10.5px] opacity-75 pt-2 border-t border-current/20">
+                <span className="truncate pr-2">{footerSig}</span>
+              </div>
+            ) : (
+              <div />
+            )}
           </div>
         )}
       </div>

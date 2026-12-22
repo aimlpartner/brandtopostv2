@@ -407,11 +407,6 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
             : brandBlend
               ? "Inter"
               : "DM Sans";
-        const authorSig =
-          typeof variables.authorSignature === "string" &&
-          variables.authorSignature.trim()
-            ? variables.authorSignature.trim()
-            : "Arjun Mehta";
         const customDirection =
           typeof variables.customArtDirection === "string"
             ? variables.customArtDirection.trim()
@@ -460,7 +455,7 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
               displayFont,
               bodyFont,
             },
-            authorSignature: authorSig,
+            authorSignature: "",
             artMedium,
             compositionSummary: `Multi-slide bespoke narrative for "${headlineShort}"`,
             needsAiPlate: false,
@@ -481,7 +476,7 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
                 measuredLuminance: brandBlend ? 45 : 245,
                 textInkHex: brandBlend ? "#FAF7F2" : "#121210",
                 logoCorner: "top_left",
-                logoVariant: brandBlend ? "light_svg" : "monogram",
+                logoVariant: brandBlend ? "light_svg" : "none",
               },
               {
                 slideIndex: 1,
@@ -500,7 +495,7 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
                 measuredLuminance: 245,
                 textInkHex: "#121210",
                 logoCorner: "top_left",
-                logoVariant: brandBlend ? "dark_svg" : "monogram",
+                logoVariant: brandBlend ? "dark_svg" : "none",
               },
               {
                 slideIndex: 2,
@@ -518,7 +513,7 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
                 measuredLuminance: 245,
                 textInkHex: "#121210",
                 logoCorner: "top_left",
-                logoVariant: brandBlend ? "dark_svg" : "monogram",
+                logoVariant: brandBlend ? "dark_svg" : "none",
               },
               {
                 slideIndex: 3,
@@ -537,14 +532,16 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
                 measuredLuminance: 245,
                 textInkHex: "#121210",
                 logoCorner: "top_left",
-                logoVariant: brandBlend ? "dark_svg" : "monogram",
+                logoVariant: brandBlend ? "dark_svg" : "none",
               },
               {
                 slideIndex: 4,
                 kind: "closer",
                 eyebrow: "TAKEAWAY",
                 headline: "Two honest stories beat 30 templates.",
-                supportingText: brandBlend ? brandName : authorSig,
+                supportingText: brandBlend
+                  ? brandName
+                  : "Keep every insight concrete and grounded.",
                 layoutMode: "matte_editorial",
                 solvedBox: {
                   origin_x: 0.08,
@@ -555,7 +552,7 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
                 measuredLuminance: 245,
                 textInkHex: "#121210",
                 logoCorner: "bottom_right",
-                logoVariant: brandBlend ? "dark_svg" : "monogram",
+                logoVariant: brandBlend ? "dark_svg" : "none",
               },
             ],
           };
@@ -579,7 +576,7 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
             displayFont,
             bodyFont,
           },
-          authorSignature: authorSig,
+          authorSignature: "",
           artMedium,
           compositionSummary: `Asymmetric editorial composition for "${headlineShort}"`,
           needsAiPlate,
@@ -605,7 +602,7 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
               measuredLuminance: 244,
               textInkHex: "#121210",
               logoCorner: "top_left",
-              logoVariant: brandBlend ? "dark_svg" : "monogram",
+              logoVariant: brandBlend ? "dark_svg" : "none",
             },
           ],
         };
@@ -895,6 +892,13 @@ export class FakeVisionAdapter implements VisionPort {
           total > 1
             ? `<span>${String(idx + 1).padStart(2, "0")} / ${String(total).padStart(2, "0")}</span>`
             : "";
+        const footHtml =
+          input.brandBlendUsed && (input.brandName || logoTag)
+            ? `<div class="bespoke-foot">
+              <span>${input.brandName ?? ""}</span>
+              ${logoTag}
+            </div>`
+            : "";
         return `<section class="slide">
           ${plateTag}
           <div class="bespoke-wrap">
@@ -906,10 +910,7 @@ export class FakeVisionAdapter implements VisionPort {
               <h1 class="bespoke-title">${s.headline}</h1>
               ${s.supportingText ? `<p class="bespoke-sub">${s.supportingText}</p>` : ""}
             </div>
-            <div class="bespoke-foot">
-              <span>${input.authorSignature}${input.brandBlendUsed && input.brandName ? ` · ${input.brandName}` : ""}</span>
-              ${logoTag}
-            </div>
+            ${footHtml}
           </div>
         </section>`;
       })

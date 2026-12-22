@@ -85,8 +85,6 @@ export function CallPreviewCardClient({
           accentHex: post.visualSpec?.palette.accentHex ?? "#0562EF",
           paperHex: post.visualSpec?.palette.paperHex ?? "#F8FAFC",
           inkHex: post.visualSpec?.palette.inkHex ?? "#0A0A0A",
-          footerSignature: recipientName,
-          badgeMark: deriveLinkedInInitials(recipientName),
         }}
       />
     );

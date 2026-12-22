@@ -268,6 +268,7 @@ function sanitizeTaskPayload(task: LlmTaskKind, raw: unknown): unknown {
     const fonts = (obj.fonts && typeof obj.fonts === "object"
       ? obj.fonts
       : {}) as Record<string, unknown>;
+    const brandBlendUsed = Boolean(obj.brandBlendUsed);
     const rawSlides = Array.isArray(obj.slides) ? obj.slides : [];
     const slides = rawSlides
       .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object"))
@@ -295,10 +296,13 @@ function sanitizeTaskPayload(task: LlmTaskKind, raw: unknown): unknown {
           typeof s.logoCorner === "string" && validCorners.has(s.logoCorner)
             ? s.logoCorner
             : "top_left";
-        const logoVariant =
-          typeof s.logoVariant === "string" && validLogoVariants.has(s.logoVariant)
+        const logoVariant = !brandBlendUsed
+          ? "none"
+          : typeof s.logoVariant === "string" &&
+              validLogoVariants.has(s.logoVariant) &&
+              s.logoVariant !== "monogram"
             ? s.logoVariant
-            : "monogram";
+            : "none";
         const headline =
           typeof s.headline === "string" && s.headline.trim().length >= 2
             ? s.headline.trim().slice(0, 90)
@@ -341,7 +345,7 @@ function sanitizeTaskPayload(task: LlmTaskKind, raw: unknown): unknown {
         typeof obj.visualFamily === "string" && validFamilies.has(obj.visualFamily)
           ? obj.visualFamily
           : "matte_text_plate",
-      brandBlendUsed: Boolean(obj.brandBlendUsed),
+      brandBlendUsed,
       palette: {
         paperHex: normalizeHexColor(pal.paperHex, "#F7F6F2"),
         inkHex: normalizeHexColor(pal.inkHex, "#121210"),
@@ -360,10 +364,7 @@ function sanitizeTaskPayload(task: LlmTaskKind, raw: unknown): unknown {
             ? fonts.bodyFont.trim()
             : "Inter",
       },
-      authorSignature:
-        typeof obj.authorSignature === "string" && obj.authorSignature.trim()
-          ? obj.authorSignature.trim().slice(0, 80)
-          : "Author",
+      authorSignature: "",
       ...(typeof obj.artMedium === "string" && obj.artMedium.trim()
         ? { artMedium: obj.artMedium.trim().slice(0, 120) }
         : {}),
@@ -601,15 +602,15 @@ async function callGeminiGenerateJson<T>(input: {
 }
 
 const TASK_JSON_CONTRACT_SPECS: Record<LlmTaskKind, string> = {
-  writer: `Return JSON matching: {"hook": string (5..210 chars), "bodyBlocks": string[] (2..12 short paragraphs, no URLs, no em-dashes), "fullBodyText": string (paragraphs joined by "\\n\\n", 40..2800 chars), "extractedUrls": string[], "suggestedFirstComment": string | null, "suggestedVisualFormat": "none" | "single" | "pdf_deck", "antiSlopClean": true}. If performanceInsights is present in input JSON, apply performanceInsights.winningHookPatterns, avoid performanceInsights.underperformingPatterns, match voice cadence to layer3Voice.voiceExemplars if provided, and weight suggestedVisualFormat toward performanceInsights.bestVisualFormat when natural — NEVER copy unrelated facts from past posts into the new topic.`,
-  team_rewriter: `Return JSON matching: {"hook": string (5..210 chars), "bodyBlocks": string[] (2..10 short paragraphs adapted to the teammate's roleTitle and voiceNotes), "fullBodyText": string (paragraphs joined by "\\n\\n"), "extractedUrls": string[], "suggestedFirstComment": string | null, "suggestedVisualFormat": "single", "antiSlopClean": true}.`,
+  writer: `Return JSON matching: {"hook": string (5..210 chars), "bodyBlocks": string[] (2..12 short paragraphs, no URLs, no em-dashes), "fullBodyText": string (paragraphs joined by "\\n\\n", 40..2800 chars), "extractedUrls": string[], "suggestedFirstComment": string | null, "suggestedVisualFormat": "none" | "single" | "pdf_deck", "antiSlopClean": true}. Write naturally in first person ("I", "we") — NEVER sign off, stamp, or include the author's personal name (authorDisplayName), personal initials (e.g. "- GB"), or self-attribution like "Founder [Name]" or "by Founder" in the post body because it publishes directly from their own LinkedIn account. If performanceInsights is present in input JSON, apply performanceInsights.winningHookPatterns, avoid performanceInsights.underperformingPatterns, match voice cadence to layer3Voice.voiceExemplars if provided, and weight suggestedVisualFormat toward performanceInsights.bestVisualFormat when natural — NEVER copy unrelated facts from past posts into the new topic.`,
+  team_rewriter: `Return JSON matching: {"hook": string (5..210 chars), "bodyBlocks": string[] (2..10 short paragraphs adapted to the teammate's roleTitle and voiceNotes), "fullBodyText": string (paragraphs joined by "\\n\\n"), "extractedUrls": string[], "suggestedFirstComment": string | null, "suggestedVisualFormat": "single", "antiSlopClean": true}. Write naturally in first person — NEVER sign off or include the author's personal name, initials, or "Founder [Name]" / "by Founder" in the post body.`,
   style_cloner: `Return JSON matching: {"version": 6, "vibeLabel": string, "mobileFormatting": {"targetCharsPerLine": number (30..70), "maxLinesPerParagraph": number (1..4), "hookMaxChars": number (60..210), "usesNumberedLists": boolean}, "signatureMoves": string[] (2..6 items), "hardRules": string[] (2..8 items), "antiSlopClean": true}.`,
   art_director: `You are the BrandToPost Autonomous Art Director. There are ZERO templates and ZERO fixed presets — invent an original visual direction from scratch for this post.
-Return strictly valid JSON: {"version": 1, "aspectRatio": "4:5", "visualFamily": "editorial_still_life" | "ink_sketch" | "matte_text_plate" | "vector_svg_data", "brandBlendUsed": boolean, "palette": {"paperHex": "#RRGGBB", "inkHex": "#RRGGBB", "accentHex": "#RRGGBB", "secondaryHex": "#RRGGBB"}, "fonts": {"displayFont": string, "bodyFont": string}, "authorSignature": string, "artMedium": string (concise 2..6 word description of the invented medium), "compositionSummary": string (1-sentence summary of the bespoke spatial layout you are inventing), "needsAiPlate": boolean, "slides": Array<{"slideIndex": number (0-based), "kind": "single" | "cover" | "body" | "closer", "eyebrow"?: string (1..3 crisp words, <=22 chars), "headline": string (punchy self-contained 4..8 word complete headline, <=56 chars), "supportingText"?: string (optional 1 short complete sentence <=10 words, <=72 chars -- never copy raw opening lines of captionBody), "layoutMode": "continuous_overlay" | "bottom_paper_band" | "matte_editorial" | "svg_data", "cleanPlatePrompt"?: string, "solvedBox": {"origin_x": number, "origin_y": number, "width": number, "height": number}, "measuredLuminance": number (0..255), "textInkHex": "#121210" | "#FAF7F2", "logoCorner": "top_left" | "top_right" | "bottom_left" | "bottom_right", "logoVariant": "none" | "monogram" | "dark_svg" | "light_svg"}>}.
+Return strictly valid JSON: {"version": 1, "aspectRatio": "4:5", "visualFamily": "editorial_still_life" | "ink_sketch" | "matte_text_plate" | "vector_svg_data", "brandBlendUsed": boolean, "palette": {"paperHex": "#RRGGBB", "inkHex": "#RRGGBB", "accentHex": "#RRGGBB", "secondaryHex": "#RRGGBB"}, "fonts": {"displayFont": string, "bodyFont": string}, "authorSignature": "", "artMedium": string (concise 2..6 word description of the invented medium), "compositionSummary": string (1-sentence summary of the bespoke spatial layout you are inventing), "needsAiPlate": boolean, "slides": Array<{"slideIndex": number (0-based), "kind": "single" | "cover" | "body" | "closer", "eyebrow"?: string (1..3 crisp words, <=22 chars), "headline": string (punchy self-contained 4..8 word complete headline, <=56 chars), "supportingText"?: string (optional 1 short complete sentence <=10 words, <=72 chars -- never copy raw opening lines of captionBody), "layoutMode": "continuous_overlay" | "bottom_paper_band" | "matte_editorial" | "svg_data", "cleanPlatePrompt"?: string, "solvedBox": {"origin_x": number, "origin_y": number, "width": number, "height": number}, "measuredLuminance": number (0..255), "textInkHex": "#121210" | "#FAF7F2", "logoCorner": "top_left" | "top_right" | "bottom_left" | "bottom_right", "logoVariant": "none" | "dark_svg" | "light_svg"}>}.
 Use 1 slide ("single") when visualFormat="single", or 5 slides ("cover", 3x "body", "closer") when visualFormat="pdf_deck".
 ZERO-TEMPLATE ART DIRECTION RULES:
 1. Invent a genuinely fresh visual medium every time (any discipline fits: architectural photography, 35mm monochrome cinema frame, macro studio still life, risograph ink print, woodblock/linocut, cyanotype, tactile 3D industrial materials, collage, pure bespoke vector data diagram/chart/timeline, or monumental Swiss typography). Set needsAiPlate=true when bespoke generated artwork drives the visual; set needsAiPlate=false when a pure bespoke vector SVG system diagram/comparison graphic or bold typographic composition works best (respect preferAiPlate or explicit customArtDirection!).
-2. BRAND IDENTITY RULE: If brandBlend=true, you MUST strictly use the exact hex values in brandPalette (paperHex, inkHex, accentHex, secondaryHex) and the exact fonts in brandFonts (displayFont, bodyFont), and harmonize cleanPlatePrompt colors/materials with brandPalette. If brandBlend=false, invent a fresh, cohesive, topic-matched palette (paperHex, inkHex, accentHex, secondaryHex) and distinct Google Fonts pairing (e.g. "Fraunces" + "DM Sans", "Syne" + "Inter", "Newsreader" + "Plus Jakarta Sans", "Space Grotesk" + "IBM Plex Sans", "Cormorant Garamond" + "Work Sans", "Bricolage Grotesque" + "Manrope", "Playfair Display" + "Source Sans 3")!
+2. BRAND IDENTITY & ZERO PERSONAL ATTRIBUTION RULE: Always return "authorSignature": "". NEVER put the author's personal name, personal initials/monogram, or self-attribution like "Founder", "by Founder", or "Founder [Name]" in any slide's eyebrow, headline, supportingText, or cleanPlatePrompt (LinkedIn already displays the poster's account above the post). If brandBlend=true, you MUST strictly use the exact hex values in brandPalette (paperHex, inkHex, accentHex, secondaryHex) and the exact fonts in brandFonts (displayFont, bodyFont), harmonize cleanPlatePrompt colors/materials with brandPalette, and set logoVariant to "dark_svg" or "light_svg". If brandBlend=false, set logoVariant="none" on every slide and invent a fresh, cohesive, topic-matched palette (paperHex, inkHex, accentHex, secondaryHex) and distinct Google Fonts pairing (e.g. "Fraunces" + "DM Sans", "Syne" + "Inter", "Newsreader" + "Plus Jakarta Sans", "Space Grotesk" + "IBM Plex Sans", "Cormorant Garamond" + "Work Sans", "Bricolage Grotesque" + "Manrope", "Playfair Display" + "Source Sans 3")!
 3. ANTI-REPETITION & ANTI-CLICHE: Inspect avoidRecentVisuals and diverge radically in artMedium, compositionSummary, subject matter, and color mood. NEVER use coffee cups, espresso mugs, open blank notebooks, journals, fountain pens, rotary telephones, wooden desks beside windows, laptops on cafe tables, or potted olive trees unless explicitly requested. NEVER put baked words, letters, UI screens, or internal labels ("AI ART-DIRECTED", "EDITORIAL PLATE", "4:5 PLATE", "QC") in cleanPlatePrompt.`,
   brain_synthesizer: `Return JSON matching: {"overview": string, "visualKitNotes": string, "offers": string, "icp": string, "proofStats": string, "battlecards": string, "lexicon": string}.`,
   starter_posts: `Write 3 original LinkedIn starter posts strictly grounded in the user's inputs.
@@ -618,6 +619,7 @@ CRITICAL GROUNDING & VARIETY RULES:
 - Give the 3 visuals 3 COMPLETELY DIFFERENT free-form art mediums & visual worlds (invent 3 distinct disciplines, lighting, materials, and conceptual metaphors grounded in the domain -- e.g. editorial ink cross-hatch illustration, dramatic architectural/studio study, tactile industrial 3D form, cyanotype, collage, etc.). BANNED CLICHES: NEVER use coffee cups, espresso mugs, open notebooks, fountain pens, rotary telephones, wooden desks by windows, or potted olive trees.
 - If hasCompanyBrand is false (Personal-Only mode): write 100% authentic personal operator/founder posts grounded strictly in authorDisplayName, authorHeadline, role, selectedGoals, selectedVibes, roleVibeOverride, personalStory, and sampleLinkedInPosts. NEVER invent a software product or SaaS company, NEVER say "We built ...", and NEVER mention "BrandToPost", "Brandtopost", "Brandtopost System", "2-Minute Voice Rant", "ChatGPT talking to itself", or "stop sounding like a robot on LinkedIn".
 - If hasCompanyBrand is true: ground all 3 posts in the user's real brandName, websiteUrl, offerSummary, and brandDocsSnippet -- never mention "BrandToPost" unless their own domain/company is literally BrandToPost.
+- ZERO PERSONAL NAME / INITIALS / FOUNDER ATTRIBUTION: Write naturally in first person ("I", "we"). NEVER include the author's personal name (authorDisplayName), personal initials, signature/sign-off (e.g. "- GB", "— [Name]"), or attribution like "Founder [Name]" or "by Founder" in any post lines, quoteHeadline, visualHeadline, eyebrow, supportingText, carousel slides, or cleanPlatePrompt — the post publishes directly from their own LinkedIn account.
 - Obey blockedPeeves strictly (zero banned AI buzzwords, zero em-dashes, no excessive emojis).
 Return strictly valid JSON matching:
 {
@@ -984,7 +986,6 @@ export class GeminiVisionAdapter implements VisionPort {
       canvasSizePx: { width: 1080, height: 1350 },
       topic: input.topic,
       captionExcerpt: input.captionExcerpt.slice(0, 600),
-      authorSignature: input.authorSignature,
       brandBlendUsed: input.brandBlendUsed,
       brandName: input.brandBlendUsed ? input.brandName ?? "" : "",
       hasBrandLogo: input.brandBlendUsed && input.hasBrandLogo,
@@ -1052,9 +1053,10 @@ HTML & CSS OUTPUT RULES:
 2. Each <section class="slide"> is 1080px wide by 1350px tall (position: relative; overflow: hidden; keep all text/marks >= 48px inside all four edges). Root CSS variables --brand-primary, --brand-secondary, --brand-paper, --brand-ink, --font-display, and --font-body are injected automatically on :root.
 3. ANTI-TEMPLATE & UNIQUENESS MANDATE: Do NOT repeat a standard "top image + plain white bottom box" pattern across posts, and NEVER reuse any composition listed in avoidRecentCompositions. Invent fresh spatial structures suited to THIS plate and THIS post: asymmetric split grids, inset/clipped geometric masks, oversized display numerals/typography with editorial margin notes, layered translucent frosted/solid architectural panels anchored to actual calm areas of {{PLATE_0}}, full-bleed darkroom posters with smooth directional scrims, custom inline <svg> system/comparison/timeline diagrams, diagonal/modular editorial grids, etc.
 4. PLATE IMAGE TOKEN: Whenever hasCleanPlate0 is true, slide 1 (or the single slide) MUST include <img src="{{PLATE_0}}" ... /> prominently without distorting aspect ratio (object-fit: cover). Position typography over the calmest area or build an asymmetric frame so the main subject breathes cleanly.
-5. STRICT BRAND ENFORCEMENT:
-   - When brandBlendUsed=true: STRICTLY use ONLY var(--brand-primary), var(--brand-secondary), var(--brand-paper), var(--brand-ink) (plus palette.extraHexes / rgba scrims derived from paperHex or inkHex) for all fills, text, borders, and SVG accents — NEVER invent unrelated colors! STRICTLY use var(--font-display) for headings/display numerals and var(--font-body) for body/metadata — NEVER name any other font family! When hasBrandLogo=true, place <img src="{{BRAND_LOGO}}" ... /> cleanly inside a corner/header/footer (max ~44-56px height, object-fit: contain, placed on a crisp contrasting badge/pill if behind photography so it stays crystal clear with zero overlap).
-   - When brandBlendUsed=false: use the fresh palette & font variables in "palette" / "fonts", include subtle authorSignature (and optional 2-letter initials monogram), and NEVER include {{BRAND_LOGO}} or a company logo.
+5. STRICT BRAND ENFORCEMENT & ZERO PERSONAL ATTRIBUTION:
+   - NEVER render any personal author name, 2-letter personal initials/monogram badge (e.g. a circle with initials like "GB"), personal byline/signature, or "Founder" / "by Founder" / "Founder [Name]" attribution anywhere on any slide — LinkedIn already shows the author's name and profile directly above the post.
+   - When brandBlendUsed=true: STRICTLY use ONLY var(--brand-primary), var(--brand-secondary), var(--brand-paper), var(--brand-ink) (plus palette.extraHexes / rgba scrims derived from paperHex or inkHex) for all fills, text, borders, and SVG accents — NEVER invent unrelated colors! STRICTLY use var(--font-display) for headings/display numerals and var(--font-body) for body/metadata — NEVER name any other font family! When hasBrandLogo=true, place <img src="{{BRAND_LOGO}}" ... /> cleanly inside a corner/header/footer (max ~44-56px height, object-fit: contain, placed on a crisp contrasting badge/pill if behind photography so it stays crystal clear with zero overlap). Using the company logo and brandName cleanly is great, but NEVER add "Founder", "by Founder", or any personal name/initials next to the brand or logo.
+   - When brandBlendUsed=false: use the fresh palette & font variables in "palette" / "fonts", keep the composition completely clean with NO personal name, NO initials/monogram circle, NO "Founder" label, NO byline/signature, and NEVER include {{BRAND_LOGO}} or a company logo.
 6. MOBILE READABILITY & ZERO CLIPPING: Headlines 44px..102px, text-wrap: balance, line-height 0.98..1.14, supporting text 22px..30px, micro labels >= 14px. Maintain >= 4.5:1 (aim >= 7:1) WCAG contrast behind EVERY single word — when ink sits on {{PLATE_0}}, add a smooth multi-stop directional gradient scrim or clean frosted/solid panel with generous padding so not a single letter is obscured. Never cut off text, never include internal tags like "4:5", "QC", or "AI ART-DIRECTED".
 7. CAROUSEL ("pdf_deck"): When slides.length > 1, compose all ${input.slides.length} slides sharing the same cohesive palette & typography while varying each slide's internal visual rhythm (e.g. cover with {{PLATE_0}}, body slides combining custom inline <svg> step diagrams / pull-quote compositions / stat callouts / two-column contrasts, crisp closer with "01 / ${input.slides.length}" page badges).`;
 

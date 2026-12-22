@@ -108,7 +108,7 @@ export const VisualSpecSchema = z.object({
     displayFont: z.string().min(1).default("Instrument Serif"),
     bodyFont: z.string().min(1).default("Inter"),
   }),
-  authorSignature: z.string().min(1).max(80),
+  authorSignature: z.string().max(80).default(""),
   artMedium: z.string().max(120).optional(),
   compositionSummary: z.string().max(280).optional(),
   needsAiPlate: z.boolean().optional(),

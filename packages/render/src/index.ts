@@ -33,8 +33,8 @@ export function selectContrastInkHex(luminance: number): "#121210" | "#FAF7F2" {
 export function selectLogoVariantForLuminance(
   luminance: number,
   brandBlendUsed: boolean
-): "monogram" | "dark_svg" | "light_svg" {
-  if (!brandBlendUsed) return "monogram";
+): "none" | "dark_svg" | "light_svg" {
+  if (!brandBlendUsed) return "none";
   return luminance >= 125 ? "dark_svg" : "light_svg";
 }
 
@@ -63,7 +63,7 @@ export interface SolvedPlacementResult {
   solvedBox: FreeSpaceBox;
   logoCorner: LogoCorner;
   textInkHex: "#121210" | "#FAF7F2";
-  logoVariant: "monogram" | "dark_svg" | "light_svg";
+  logoVariant: "none" | "monogram" | "dark_svg" | "light_svg";
 }
 
 export function solveContinuousSlidePlacement(input: {
@@ -720,11 +720,10 @@ export function compileVisualSpecToHtml(
   assets: CompileVisualHtmlAssets = {}
 ): string {
   const totalSlides = spec.slides.length;
-  const monogram = spec.authorSignature
-    .split(/\s+/)
-    .map((p) => p.charAt(0).toUpperCase())
-    .join("")
-    .slice(0, 2) || "AM";
+  const brandNameClean =
+    spec.brandBlendUsed && assets.brandName?.trim()
+      ? assets.brandName.trim()
+      : "";
 
   const slidesHtml = spec.slides
     .map((slide, idx) => {
@@ -754,30 +753,32 @@ export function compileVisualSpecToHtml(
         spec.brandBlendUsed && assets.brandLogoDataUrl
           ? `<div class="brand-mark" style="${renderCornerPositionCss(
               slide.logoCorner
-            )}"><img src="${assets.brandLogoDataUrl}" alt="Brand" /></div>`
-          : `<div class="monogram-mark" style="${renderCornerPositionCss(
-              slide.logoCorner
-            )}color:${slide.textInkHex};border-color:${slide.textInkHex}44;background:${markBg};backdrop-filter:blur(6px);">${escapeHtml(
-              spec.brandBlendUsed && assets.brandName
-                ? assets.brandName.charAt(0).toUpperCase()
-                : monogram
-            )}</div>`;
+            )}"><img src="${assets.brandLogoDataUrl}" alt="${escapeHtml(
+              brandNameClean || "Brand"
+            )}" /></div>`
+          : brandNameClean
+            ? `<div class="monogram-mark" style="${renderCornerPositionCss(
+                slide.logoCorner
+              )}color:${slide.textInkHex};border-color:${slide.textInkHex}44;background:${markBg};backdrop-filter:blur(6px);">${escapeHtml(
+                brandNameClean.charAt(0).toUpperCase()
+              )}</div>`
+            : "";
 
       if (slide.layoutMode === "bottom_paper_band") {
         const bandTextInk = spec.palette.inkHex || "#121210";
         const bandIsDark = computeHexLuminance(spec.palette.paperHex) < 125;
         const bandMarkInline =
           spec.brandBlendUsed && assets.brandLogoDataUrl
-            ? `<div class="band-brand-mark"><img src="${assets.brandLogoDataUrl}" alt="Brand" /></div>`
-            : `<div class="band-monogram-mark" style="color:${bandTextInk};border-color:${bandTextInk}38;background:${bandIsDark ? "rgba(255,255,255,0.08)" : "#FFFFFF"};">${escapeHtml(
-                spec.brandBlendUsed && assets.brandName
-                  ? assets.brandName.charAt(0).toUpperCase()
-                  : monogram
-              )}</div>`;
-        const footerLabel =
-          spec.brandBlendUsed && assets.brandName
-            ? `${spec.authorSignature} · ${assets.brandName}`
-            : spec.authorSignature;
+            ? `<div class="band-brand-mark"><img src="${assets.brandLogoDataUrl}" alt="${escapeHtml(
+                brandNameClean || "Brand"
+              )}" /></div>`
+            : brandNameClean
+              ? `<div class="band-monogram-mark" style="color:${bandTextInk};border-color:${bandTextInk}38;background:${bandIsDark ? "rgba(255,255,255,0.08)" : "#FFFFFF"};">${escapeHtml(
+                  brandNameClean.charAt(0).toUpperCase()
+                )}</div>`
+              : "";
+        const footerLabel = brandNameClean;
+        const hasBandFooter = Boolean(footerLabel || bandMarkInline);
         return `<section class="slide" style="background:${spec.palette.paperHex};color:${bandTextInk};">
           <div class="top-plate" style="background:linear-gradient(145deg, ${spec.palette.accentHex} 0%, #0E1726 100%);">
             ${
@@ -786,7 +787,7 @@ export function compileVisualSpecToHtml(
                 : `<div class="editorial-grain"></div>`
             }
           </div>
-          <div class="bottom-band" style="background:${spec.palette.paperHex};border-top-color:${bandTextInk}1A;">
+          <div class="bottom-band" style="background:${spec.palette.paperHex};border-top-color:${bandTextInk}1A;${hasBandFooter ? "" : "justify-content:center;"}">
             <div class="band-copy">
               <div class="band-meta">
                 <span class="accent-bar" style="background:${spec.palette.accentHex};"></span>
@@ -801,10 +802,14 @@ export function compileVisualSpecToHtml(
                   : ""
               }
             </div>
-            <div class="band-footer" style="border-top-color:${bandTextInk}1A;">
+            ${
+              hasBandFooter
+                ? `<div class="band-footer" style="border-top-color:${bandTextInk}1A;">
               <span class="band-author-inline" style="color:${bandTextInk};opacity:0.74;">${escapeHtml(footerLabel)}</span>
               ${bandMarkInline}
-            </div>
+            </div>`
+                : ""
+            }
           </div>
           ${pageBadge}
         </section>`;
@@ -834,9 +839,13 @@ export function compileVisualSpecToHtml(
               )}</text>
             </svg>
           </div>
-          <div class="author-sig" style="color:${spec.palette.inkHex};">${escapeHtml(
-            spec.authorSignature
-          )}</div>
+          ${
+            brandNameClean
+              ? `<div class="author-sig" style="color:${spec.palette.inkHex};">${escapeHtml(
+                  brandNameClean
+                )}</div>`
+              : ""
+          }
           ${markHtml}
           ${pageBadge}
         </section>`;
@@ -885,9 +894,13 @@ export function compileVisualSpecToHtml(
               : ""
           }
         </div>
-        <div class="author-sig" style="color:${slide.textInkHex};${textShadowCss}">${escapeHtml(
-          spec.authorSignature
-        )}</div>
+        ${
+          brandNameClean
+            ? `<div class="author-sig" style="color:${slide.textInkHex};${textShadowCss}">${escapeHtml(
+                brandNameClean
+              )}</div>`
+            : ""
+        }
         ${markHtml}
         ${pageBadge}
       </section>`;

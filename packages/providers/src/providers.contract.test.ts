@@ -109,6 +109,29 @@ describe("@brandtopost/providers contract suite (PROVIDERS_MODE=fake)", () => {
     expect(composed.slidesHtml).toContain('class="slide"');
     expect(composed.slidesHtml).toContain("{{PLATE_0}}");
     expect(composed.slidesHtml).toContain("{{BRAND_LOGO}}");
+    expect(composed.slidesHtml).toContain("BrandToPost");
+    expect(composed.slidesHtml).not.toContain("Arjun Mehta");
+
+    const composedPersonal = await providers.vision.composeBespokeVisual({
+      format: "single",
+      aspectRatio: "4:5",
+      topic: "2 plans beat 5 tiers.",
+      captionExcerpt: "Simplifying pricing lifts conversion.",
+      authorSignature: "Garvit Bansal",
+      brandBlendUsed: false,
+      hasBrandLogo: false,
+      palette: {
+        primaryHex: "#134E8E",
+        secondaryHex: "#1E3A34",
+        paperHex: "#F7F6F2",
+        inkHex: "#121210",
+      },
+      fonts: { displayFont: "Instrument Serif", bodyFont: "Inter" },
+      slides: [{ slideIndex: 0, kind: "single", headline: "2 plans beat 5 tiers." }],
+    });
+    expect(composedPersonal.slidesHtml).not.toContain("Garvit Bansal");
+    expect(composedPersonal.slidesHtml).not.toContain(">GB<");
+    expect(composedPersonal.slidesHtml).not.toContain("{{BRAND_LOGO}}");
 
     const qc = await providers.vision.auditRenderedVisual(
       plate.pngBuffer,
