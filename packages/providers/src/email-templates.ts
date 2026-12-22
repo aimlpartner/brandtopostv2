@@ -291,7 +291,7 @@ function renderEmailShell(input: {
               </p>
               <p style="margin:0;font-family:${FONT_MONO};font-size:11px;line-height:1.5;color:#64748B;">
                 <a href="${siteUrl}" target="_blank" style="color:#334155;text-decoration:none;font-weight:600;">BrandToPost</a>
-                &nbsp;&middot;&nbsp; LinkedIn Personal Brand OS
+                &nbsp;&middot;&nbsp; Your AI Marketing Companion
               </p>
             </td>
           </tr>
@@ -338,7 +338,7 @@ export function renderMagicLinkEmail(input: {
     badgeTone: "teal",
     eyebrow: "Welcome Back",
     headingHtml: `Sign in to <span style="color:#0562EF;">your studio.</span>`,
-    introText: `${greetingPrefix} below to pick up right where your last voice note left off.`,
+    introText: `${greetingPrefix} below to open your marketing companion workspace.`,
     bodySectionsHtml,
     fallbackUrl: input.magicLinkUrl,
     footerReason: "You received this email because a sign-in link was requested for your BrandToPost account.",
@@ -425,21 +425,21 @@ export function renderCallPreviewEmail(input: {
 
   const htmlBody = renderEmailShell({
     preheader: is15mPreview
-      ? `Your morning call post publishes at ${input.publishTimeLabel} unless you edit or cancel.`
-      : `Your LinkedIn post from today's call is scheduled for ${input.publishTimeLabel}.`,
-    badgeLabel: is15mPreview ? "15-Min Preview" : "Daily AI Call",
+      ? `Your scheduled assistant call draft publishes at ${input.publishTimeLabel} unless you edit or cancel.`
+      : `Your post from your scheduled assistant call is lined up for ${input.publishTimeLabel}.`,
+    badgeLabel: is15mPreview ? "15-Min Preview" : "Calling Assistant",
     badgeTone: is15mPreview ? "amber" : "teal",
-    eyebrow: is15mPreview ? "Auto-Publish Safety Window" : "Draft Ready",
+    eyebrow: is15mPreview ? "Approval Safety Window" : "Draft Ready",
     headingHtml: is15mPreview
       ? `Your post publishes at <span style="color:#0562EF;">${escapeHtml(input.publishTimeLabel)}.</span>`
-      : `Your LinkedIn post is <span style="color:#0562EF;">lined up.</span>`,
+      : `Your post is <span style="color:#0562EF;">lined up.</span>`,
     introText: is15mPreview
-      ? `Here is the LinkedIn post drafted from your call. You have a 15-minute window to edit or cancel before it publishes automatically.`
-      : `Here is the LinkedIn post drafted from your call and queued for ${input.publishTimeLabel}.`,
+      ? `Here is the draft from your scheduled check-in. You have a 15-minute window to edit or cancel before it publishes.`
+      : `Here is the draft from your scheduled check-in, queued for ${input.publishTimeLabel}.`,
     bodySectionsHtml,
     fallbackUrl: input.previewCancelUrl,
     fallbackLabel: "Direct preview & cancel link:",
-    footerReason: "Sent automatically after your BrandToPost Daily AI Call.",
+    footerReason: "Sent automatically after your BrandToPost Calling Assistant check-in.",
     appUrl: input.appUrl,
   });
 
@@ -573,7 +573,7 @@ export function renderExecVoiceInviteEmail(input: {
 
   const htmlBody = renderEmailShell({
     preheader: `${input.senderName} sent you a private 2-minute voice link — no login required.`,
-    badgeLabel: "Voice Capture",
+    badgeLabel: "Quick Perspective",
     badgeTone: "teal",
     eyebrow: "2-Minute Voice Note",
     headingHtml: `Share your take, <span style="color:#0562EF;">${escapeHtml(firstName)}.</span>`,

@@ -14,6 +14,11 @@ import {
   type LinkedInPostAuthor,
 } from "../../_components/linkedin";
 import { CircularProgressSpinner } from "../../_components/progress-spinner";
+import {
+  DatePickerField,
+  addDaysToIso,
+  getLocalTodayIso,
+} from "./date-picker-field";
 import { TimePickerField } from "./time-picker-field";
 
 function usePendingActionPercent(active: boolean) {
@@ -346,7 +351,8 @@ export function SchedulePostModal({
   onConfirmSchedule,
   onPublishNow,
 }: SchedulePostModalProps) {
-  const [schedDate, setSchedDate] = useState("2026-12-03");
+  const todayIso = getLocalTodayIso();
+  const [schedDate, setSchedDate] = useState(() => addDaysToIso(todayIso, 1));
   const [schedTime, setSchedTime] = useState("09:30");
   const [autoFirstComment, setAutoFirstComment] = useState(true);
   const [activeBtn, setActiveBtn] = useState<"publish" | "schedule" | null>(null);
@@ -358,13 +364,16 @@ export function SchedulePostModal({
 
   useEffect(() => {
     if (post) {
-      if (post.calendarDateIso) {
-        setSchedDate(post.calendarDateIso);
-      } else if (post.scheduledForIso) {
-        setSchedDate(post.scheduledForIso.slice(0, 10));
+      const currentTodayIso = getLocalTodayIso();
+      const candidateIso =
+        post.calendarDateIso ??
+        (post.scheduledForIso ? post.scheduledForIso.slice(0, 10) : null);
+      if (candidateIso && candidateIso >= currentTodayIso) {
+        setSchedDate(candidateIso);
+      } else if (candidateIso) {
+        setSchedDate(currentTodayIso);
       } else {
-        const tomorrow = new Date(Date.now() + 86_400_000);
-        setSchedDate(tomorrow.toISOString().slice(0, 10));
+        setSchedDate(addDaysToIso(currentTodayIso, 1));
       }
 
       if (typeof post.calendarHour === "number") {
@@ -391,7 +400,7 @@ export function SchedulePostModal({
         role="dialog"
         aria-modal="true"
         aria-label="Schedule to LinkedIn"
-        className="bg-white border border-rule rounded-xl max-w-md w-full p-5 space-y-4 shadow-lg"
+        className="bg-white border border-rule rounded-xl max-w-[480px] w-full p-5 space-y-4 shadow-lg"
       >
         <div className="flex items-center justify-between pb-3 border-b border-rule">
           <div>
@@ -412,16 +421,18 @@ export function SchedulePostModal({
         </div>
 
         <div className="space-y-3 text-xs">
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div>
               <label className="block text-[11px] font-medium text-ink-soft mb-1">
                 Date
               </label>
-              <input
-                type="date"
+              <DatePickerField
+                label="Publish date"
                 value={schedDate}
-                onChange={(e) => setSchedDate(e.target.value)}
-                className="clean-input w-full rounded-lg px-3 py-2 text-xs text-ink font-mono"
+                onChange={setSchedDate}
+                minDateIso={todayIso}
+                constraintHint="Past dates cannot be scheduled"
+                className="w-full"
               />
             </div>
             <div>

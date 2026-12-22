@@ -18,6 +18,7 @@ import { Suspense, type ReactNode } from "react";
 import { getCurrentSessionUser } from "@/lib/session";
 import { BehaviorTracker } from "@/app/_components/behavior-tracker";
 import { ContextualNudgeCard } from "./_components/contextual-nudge-card";
+import { SubscriptionBanner } from "./_components/subscription-banner";
 import { WorkspaceSidebar } from "./_components/workspace-sidebar";
 import { WorkspaceStatusNotice } from "./_components/workspace-status-notice";
 
@@ -101,7 +102,17 @@ async function AuthenticatedWorkspaceShell({
         isPlatformAdmin={adminAccess.isAdmin}
       />
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-        {children}
+        <SubscriptionBanner
+          plan={usage.plan}
+          subscriptionStatus={usage.subscriptionStatus}
+          visualsUsed={usage.visualsUsed}
+          visualsLimit={usage.visualsLimit}
+          callMinutesUsed={usage.callMinutesUsed}
+          callMinutesLimit={usage.callMinutesLimit}
+        />
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          {children}
+        </div>
       </div>
       <BehaviorTracker
         userId={user.userId}

@@ -11,6 +11,7 @@ import type {
 } from "@brandtopost/db";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { DatePickerField } from "../../_components/date-picker-field";
 import {
   PostEditorModal,
   SchedulePostModal,
@@ -1694,12 +1695,17 @@ export function CalendarStudio({
                   <label className="block text-[11px] font-medium text-muted uppercase tracking-wider">
                     Date
                   </label>
-                  <input
-                    type="date"
-                    required
+                  <DatePickerField
+                    label="Slot date"
                     value={planDate}
-                    onChange={(e) => setPlanDate(e.target.value)}
-                    className="clean-input w-full rounded-lg px-3 py-2 text-xs font-mono text-ink"
+                    onChange={setPlanDate}
+                    minDateIso={planSlotMode === "scheduled" ? todayIso : undefined}
+                    constraintHint={
+                      planSlotMode === "scheduled"
+                        ? "Scheduled posts require today or a future date"
+                        : "Pick any calendar date for this slot"
+                    }
+                    className="w-full"
                   />
                 </div>
 
