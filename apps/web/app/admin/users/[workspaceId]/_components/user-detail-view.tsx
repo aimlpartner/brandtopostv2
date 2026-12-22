@@ -87,7 +87,7 @@ export function UserDetailView({
   const [nudgeChannel, setNudgeChannel] = useState<NudgeChannel>("in_app");
   const [nudgeHeadline, setNudgeHeadline] = useState("");
   const [nudgeBody, setNudgeBody] = useState("");
-  const [nudgeCtaLabel, setNudgeCtaLabel] = useState("Open Voice Capture");
+  const [nudgeCtaLabel, setNudgeCtaLabel] = useState("Open Calling Assistant");
   const [nudgeCtaHref, setNudgeCtaHref] = useState("/voice");
   const [nudgeReason, setNudgeReason] = useState("");
 

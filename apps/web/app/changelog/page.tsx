@@ -236,7 +236,7 @@ export default function ChangelogPage() {
               height={20}
               className="w-5 h-5 object-contain shrink-0 rounded"
             />
-            <span>BrandToPost · Your ideas. Your voice. Your brand.</span>
+            <span>BrandToPost · Your AI marketing companion. You stay the boss.</span>
           </div>
           <div className="flex flex-wrap items-center gap-6">
             <Link href="/" className="hover:text-[#FFFFFF] transition-colors">

@@ -10,6 +10,7 @@ import {
   type CapturedCustomerProblem,
   CompleteBrowserInterviewToolSchema,
   type DailyCallOutcome,
+  EndDailyCallToolSchema,
   LiveKitWebhookPayloadSchema,
   type LiveKitWebhookPayload,
   type PreparedDailyPostContext,
@@ -20,7 +21,7 @@ import {
 } from "@brandtopost/contracts";
 import { detectSpokenOptOut } from "@brandtopost/core";
 import { createLogger } from "@brandtopost/observability";
-import { beta, llm } from "@livekit/agents";
+import { llm } from "@livekit/agents";
 
 const logger = createLogger("apps/voice-agent");
 
@@ -83,11 +84,13 @@ export function extractCasualFirstName(founderName: string): string {
 }
 
 function cleanTopicForSpeech(rawTopic: string): string {
-  return rawTopic
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/[.:;]+$/, "")
-    .slice(0, 140);
+  let cleaned = rawTopic.replace(/\s+/g, " ").trim();
+  while (/^(?:daily ai call|test call)\s*[·:—-]\s*/i.test(cleaned)) {
+    cleaned = cleaned
+      .replace(/^(?:daily ai call|test call)\s*[·:—-]\s*/i, "")
+      .trim();
+  }
+  return cleaned.replace(/[.:;]+$/, "").slice(0, 140);
 }
 
 function normalizeTurnComparisonKey(text: string): string {
@@ -217,18 +220,18 @@ export function buildMandatoryAiDisclosureGreeting(
 
   if (config.mode === "daily_phone_call") {
     const intro = firstName
-      ? `Hey ${firstName}, it's your BrandToPost AI assistant calling with a quick daily LinkedIn check-in.`
-      : `Hey there, it's your BrandToPost AI assistant calling with a quick daily LinkedIn check-in.`;
+      ? `Hey ${firstName}, it's your BrandToPost AI assistant calling for a quick LinkedIn check-in.`
+      : `Hey there, it's your BrandToPost AI assistant calling for a quick LinkedIn check-in.`;
 
     if (config.preparedPost) {
       const timeClause = config.preparedPost.publishTimeLabel
         ? ` for ${config.preparedPost.publishTimeLabel}`
         : "";
       const spokenTopic = cleanTopicForSpeech(config.preparedPost.topic);
-      return `${intro} I've got today's post lined up${timeClause} — it's about ${spokenTopic}. Is there anything new from your day you want to fold in, or does that sound good as is?`;
+      return `${intro} Today's post${timeClause} is about ${spokenTopic}. Want to add anything from your day, or keep it as is?`;
     }
 
-    return `${intro} I'm putting together today's LinkedIn post for you. Did anything new come up today — like a customer problem or quick update you'd want included — or would you rather keep today light?`;
+    return `${intro} Did a customer problem or quick update come up today, or want me to ask one fast question?`;
   }
 
   if (config.mode === "browser_self") {
@@ -273,6 +276,8 @@ export function buildInterviewInstructions(config: VoiceInterviewConfig): string
       "- Sound natural, casual, warm, and conversational — like a helpful teammate checking in for 60 seconds, never like a robotic script or formal interviewer.",
       "- Use everyday contractions (it's, that's, I'll, we've) and keep every reply to 1-2 short spoken sentences suitable for phone audio.",
       "- Never read markdown, bullet points, emojis, or hashtags aloud.",
+      "- Phone audio & accent note: Always interpret and reply in English. Over phone lines, Indian or international English accents and short replies like 'yeah, go ahead', 'sure', or 'tell me' can sound clipped — NEVER mistake 'go ahead' for 'hang up' or 'goodbye'.",
+      "- If the caller says 'go ahead', 'ask me', or 'ask the questions', jump in warmly with 1-2 short, easy questions to draw out a real story, win, or customer problem from their week.",
       "- If the user didn't catch something or asks what you're calling about ('who is this?', 'what post?', 'can you clarify?'), give a clear, simple 1-sentence answer about BrandToPost and today's post without repeating canned boilerplate.",
       "",
       postContextLines,
@@ -282,7 +287,7 @@ export function buildInterviewInstructions(config: VoiceInterviewConfig): string
       "2. Optional updates to today's post: If they share an update, metric, quote, or angle to add to today's post, call `record_daily_post_addition` right away and acknowledge it briefly. Only ask a quick clarifying question if something they said was genuinely ambiguous or cut off.",
       "3. New customer problems: If they mention a new customer problem, objection, or pain point they ran into, immediately call `capture_customer_problem`. Unless they already explicitly said whether they want a post about it today or later, ask casually whether they want a post based on that problem today or saved for later — then call `set_customer_problem_timing` once they answer.",
       "4. Post link offer before wrapping up: Before ending the call, casually offer to send them the link to review or tweak the post after the call (unless they already asked for or declined it), and record their preference by calling `set_post_link_delivery`.",
-      "5. Clean wrap-up: Once you've confirmed what to do for today's post and whether to send the link, call `end_call` to say a brief, warm goodbye and hang up cleanly.",
+      "5. Clean wrap-up (IMPORTANT): Never call `end_call` on the very first turn of the call or when intent is ambiguous — ask one quick clarifying sentence instead. Only call `end_call` with `reason: 'checkin_complete'` AFTER confirming today's post plan and recording their link preference with `set_post_link_delivery`, or `reason: 'caller_explicit_goodbye'` after they clearly confirm they need to go.",
       '6. Opt-out: If the speaker says "stop calling", "do not call", or "unsubscribe", immediately acknowledge politely and let the call end.',
     ].join("\n");
   }
@@ -503,6 +508,8 @@ export class VoiceInterviewSessionRuntime {
   private readonly customerProblems: CapturedCustomerProblem[] = [];
   private sendPostLinkAfterCall = false;
   private postLinkPreferenceAsked = false;
+  private endCallAttempts = 0;
+  private callEndApproved = false;
   private problemSeq = 0;
   private questionIdx = 0;
   private browserCoverage: StoryCoverageChecklist = {
@@ -1056,6 +1063,54 @@ export class VoiceInterviewSessionRuntime {
     };
   }
 
+  public requestDailyCallEnd(
+    reason: "checkin_complete" | "caller_explicit_goodbye"
+  ): {
+    allowHangup: boolean;
+    status: "missing_link_offer" | "confirm_first_turn_exit" | "ending_call";
+    instruction: string;
+  } {
+    this.endCallAttempts += 1;
+
+    if (reason === "checkin_complete" && !this.postLinkPreferenceAsked) {
+      return {
+        allowHangup: false,
+        status: "missing_link_offer",
+        instruction:
+          "Do NOT end the call yet. Briefly ask if they want the post preview link sent after the call (and record their choice with set_post_link_delivery) before calling end_call.",
+      };
+    }
+
+    if (
+      !this.postLinkPreferenceAsked &&
+      this.userUtterances.length <= 1 &&
+      this.endCallAttempts <= 1
+    ) {
+      return {
+        allowHangup: false,
+        status: "confirm_first_turn_exit",
+        instruction:
+          "Do NOT hang up on the very first turn — phone audio can mishear 'go ahead'. Ask one short sentence to confirm whether they want to go ahead with today's quick check-in or wrap up for now.",
+      };
+    }
+
+    this.callEndApproved = true;
+    return {
+      allowHangup: true,
+      status: "ending_call",
+      instruction:
+        "Say one brief, warm goodbye sentence letting them know you'll take care of today's post, then stop speaking.",
+    };
+  }
+
+  public cancelPendingCallEnd(): void {
+    this.callEndApproved = false;
+  }
+
+  public isCallEndApproved(): boolean {
+    return this.callEndApproved;
+  }
+
   public getCallOutcome(): DailyCallOutcome {
     const userTranscriptText = cleanSpokenTranscript(this.userUtterances).slice(
       0,
@@ -1179,6 +1234,9 @@ export function createDailyCallAgentTools(
   runtime: VoiceInterviewSessionRuntime,
   options?: {
     includeEndCall?: boolean;
+    onEndCallApproved?: (info: {
+      reason: "checkin_complete" | "caller_explicit_goodbye";
+    }) => Promise<void> | void;
     onEndCallCompleted?: () => Promise<void> | void;
   }
 ): llm.ToolContextEntry[] {
@@ -1237,15 +1295,21 @@ export function createDailyCallAgentTools(
   ];
 
   if (options?.includeEndCall ?? true) {
-    tools.push(
-      beta.createEndCallTool({
-        deleteRoom: true,
-        ignoreOnEnter: true,
-        endInstructions:
-          "Say a brief, warm goodbye and let them know you'll take care of the post.",
-        onToolCompleted: options?.onEndCallCompleted,
-      })
-    );
+    const endCall = llm.tool({
+      name: "end_call",
+      description:
+        "End the phone call ONLY after confirming today's post plan and recording post-link preference via set_post_link_delivery (reason: 'checkin_complete'), or after the caller clearly confirms they need to go (reason: 'caller_explicit_goodbye'). Never call on an ambiguous first reply or when the caller says 'go ahead'.",
+      parameters: EndDailyCallToolSchema,
+      execute: async (args) => {
+        const res = runtime.requestDailyCallEnd(args.reason);
+        if (res.allowHangup) {
+          await options?.onEndCallApproved?.({ reason: args.reason });
+          await options?.onEndCallCompleted?.();
+        }
+        return res;
+      },
+    });
+    tools.push(endCall);
   }
 
   return tools;

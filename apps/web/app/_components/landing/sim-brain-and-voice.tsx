@@ -240,11 +240,11 @@ export function BrainAndBrandDnaSim() {
           </div>
         </div>
         <div className="hidden sm:flex items-center gap-2 text-xs">
-          <span className="px-3 py-1.5 bg-[#FFFFFF] border border-[#E2E8F0] rounded-lg font-medium text-[#0A0A0A]">
-            Update via voice
+          <span className="px-3 py-1.5 bg-[#EEF4FF] border border-[#D9E4F7] rounded-lg font-medium text-[#0562EF]">
+            Claude MCP Ready ✓
           </span>
           <span className="px-3 py-1.5 bg-white border border-[#E2E8F0] rounded-lg font-medium text-[#0A0A0A]">
-            Sync LinkedIn posts
+            Sync Channels
           </span>
         </div>
       </div>
@@ -338,8 +338,8 @@ export function BrainAndBrandDnaSim() {
                       Personal Identity &amp; Story Arc
                     </h3>
                     <p className="text-xs text-[#64748B] mt-1">
-                      Your human foundation on LinkedIn — works standalone even
-                      if you have no company brand.
+                      Your ICP, competitors, voice, target market &amp; industry
+                      — usable across BrandToPost and inside Claude via MCP.
                     </p>
                   </div>
                   <span className="text-[11px] font-medium text-emerald-700">
@@ -731,9 +731,9 @@ export function BrainAndBrandDnaSim() {
                   {BRAIN_CHAPTERS.find((c) => c.key === chapter)?.label}
                 </h3>
                 <p className="text-xs sm:text-sm text-[#334155] leading-relaxed max-w-xl">
-                  Indexed directly into every AI Co-Writer draft, voice note
-                  extraction, and MCP query—so your posts stay consistent without
-                  re-explaining your business.
+                  Indexed directly into every companion draft, daily channel
+                  research brief, and Claude MCP query—so your marketing stays
+                  sharp without re-explaining your business.
                 </p>
               </div>
             ) : null}
@@ -887,7 +887,7 @@ export function BrainAndBrandDnaSim() {
 }
 
 /* -------------------------------------------------------------------------- */
-/* 2. VOICE CAPTURE STUDIO SIMULATION (SECTION 5, #voice-to-content)          */
+/* 2. CALLING ASSISTANT SIMULATION (SECTION 5, #calling-assistant)            */
 /* -------------------------------------------------------------------------- */
 
 const VC_CALL_DAYS = [
@@ -936,9 +936,9 @@ export function VoiceCaptureStudioSim() {
   const steps: ReadonlyArray<SimStep> = [
     {
       id: "vc-pick",
-      label: "Pick topic",
+      label: "Pick focus",
       targetId: "vc-topic-0",
-      cursorLabel: "Pick a voice prompt",
+      cursorLabel: "Pick a check-in focus",
       holdBeforeClickMs: 750,
       holdAfterClickMs: 1100,
       onEnter: () => {
@@ -950,9 +950,9 @@ export function VoiceCaptureStudioSim() {
     },
     {
       id: "vc-start",
-      label: "Live interview",
+      label: "Live check-in",
       targetId: "vc-start",
-      cursorLabel: "Start browser mic interview",
+      cursorLabel: "Start feedback check-in",
       holdBeforeClickMs: 720,
       holdAfterClickMs: 2200,
       onClick: () => setSubState("live"),
@@ -961,7 +961,7 @@ export function VoiceCaptureStudioSim() {
       id: "vc-finish",
       label: "3 post angles",
       targetId: "vc-finish",
-      cursorLabel: "Transcribe & extract 3 drafts",
+      cursorLabel: "Update Brain & draft 3 posts",
       holdBeforeClickMs: 820,
       holdAfterClickMs: 2200,
       onEnter: () => {
@@ -972,31 +972,31 @@ export function VoiceCaptureStudioSim() {
     },
     {
       id: "vc-call-tab",
-      label: "Daily AI Call",
+      label: "Call schedule",
       targetId: "vc-tab-call",
-      cursorLabel: "Open Daily AI Phone Call",
+      cursorLabel: "Open Scheduled Calling Assistant",
       holdBeforeClickMs: 720,
       holdAfterClickMs: 1000,
       onClick: () => setMode("call"),
     },
     {
       id: "vc-day-thu",
-      label: "Call schedule",
+      label: "Pick your days",
       targetId: "vc-day-th",
-      cursorLabel: "Add Thursday 8:15 AM call",
+      cursorLabel: "Add Thursday 8:15 AM check-in",
       holdBeforeClickMs: 700,
       holdAfterClickMs: 1900,
       onEnter: () => setMode("call"),
       onClick: () => {
         setActiveDays((prev) => ({ ...prev, th: true }));
-        setToast("Saved Daily AI Call schedule (Mon, Wed, Thu, Fri)");
+        setToast("Saved your calling schedule (optional pre-call summary on)");
       },
     },
     {
       id: "vc-link-tab",
-      label: "Exec voice link",
+      label: "Guest link",
       targetId: "vc-tab-link",
-      cursorLabel: "Send no-login phone link",
+      cursorLabel: "Send no-login partner link",
       holdBeforeClickMs: 720,
       holdAfterClickMs: 1000,
       onEnter: () => setToast(null),
@@ -1006,13 +1006,13 @@ export function VoiceCaptureStudioSim() {
       id: "vc-mint-link",
       label: "Share link",
       targetId: "vc-mint-link",
-      cursorLabel: "Mint private 2-min link",
+      cursorLabel: "Mint private input link",
       holdBeforeClickMs: 750,
       holdAfterClickMs: 2300,
       onEnter: () => setMode("link"),
       onClick: () => {
         setLinkMinted(true);
-        setToast("Private phone link created & copied!");
+        setToast("Private partner link created & copied!");
       },
     },
   ];
@@ -1047,7 +1047,7 @@ export function VoiceCaptureStudioSim() {
       <div className="min-h-14 px-5 sm:px-6 py-2.5 border-b border-[#E2E8F0] bg-[#FFFFFF] flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-[15px] font-semibold text-[#0A0A0A]">
-            Voice Capture
+            Calling Assistant
           </span>
           <div className="inline-flex flex-wrap bg-[#EEF4FF] p-0.5 rounded-lg border border-[#E2E8F0]/80">
             <button
@@ -1059,7 +1059,7 @@ export function VoiceCaptureStudioSim() {
                   : "text-[#334155] hover:text-[#0A0A0A]"
               }`}
             >
-              Record Yourself
+              Quick Check-In
             </button>
             <button
               type="button"
@@ -1071,7 +1071,7 @@ export function VoiceCaptureStudioSim() {
                   : "text-[#334155] hover:text-[#0A0A0A]"
               } ${sim.activeTargetId === "vc-tab-call" ? "sim-target-active" : ""}`}
             >
-              <span>Daily AI Phone Call</span>
+              <span>Scheduled Call</span>
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
             </button>
             <button
@@ -1084,18 +1084,18 @@ export function VoiceCaptureStudioSim() {
                   : "text-[#334155] hover:text-[#0A0A0A]"
               } ${sim.activeTargetId === "vc-tab-link" ? "sim-target-active" : ""}`}
             >
-              Send Link to Someone Else
+              Ask a Teammate
             </button>
           </div>
         </div>
         <span className="hidden xl:inline text-xs font-medium text-emerald-700">
-          Unlimited · Free on all plans
+          Your schedule · Nothing forced
         </span>
       </div>
 
       {/* 2-Pane Split Matching voice-studio.tsx */}
       <div className="flex-1 flex flex-col lg:flex-row min-h-[544px] relative">
-        {/* Left Saved Recordings Rail */}
+        {/* Left Saved Check-Ins Rail */}
         <aside className="hidden lg:flex w-[248px] shrink-0 border-r border-[#E2E8F0] bg-[#FFFFFF] p-4 flex-col justify-between">
           <div className="space-y-4">
             <button
@@ -1107,7 +1107,7 @@ export function VoiceCaptureStudioSim() {
               className="w-full py-2 px-3 rounded-lg border border-[#E2E8F0] bg-white hover:border-[#0A0A0A] text-xs font-medium text-[#0A0A0A] flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <span>+</span>
-              <span>New voice interview</span>
+              <span>New quick check-in</span>
             </button>
 
             <button
@@ -1118,10 +1118,10 @@ export function VoiceCaptureStudioSim() {
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0A0A0A]">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0" />
-                  <span>Daily AI Call (+1 US)</span>
+                  <span>Scheduled Call (+1 US)</span>
                 </div>
                 <div className="text-[11px] text-[#64748B] mt-0.5 truncate">
-                  08:15 AM → Auto-post 09:30 AM
+                  Your cadence · Pre-call brief on
                 </div>
               </div>
               <span className="text-[11px] text-[#0562EF] font-medium">
@@ -1131,24 +1131,24 @@ export function VoiceCaptureStudioSim() {
 
             <div className="space-y-1">
               <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#64748B]">
-                Saved Recordings (3)
+                Recent Check-Ins (3)
               </div>
               {[
                 {
                   title: "Why clarity beats ad spend",
-                  source: "Browser Mic",
+                  source: "Quick Check-In",
                   dur: "01:48",
                   active: mode === "self" && subState === "result",
                 },
                 {
-                  title: "Morning call · Client objection",
-                  source: "Daily AI Call",
+                  title: "Weekly sync · Client objection",
+                  source: "Scheduled Call",
                   dur: "02:04",
                   active: false,
                 },
                 {
                   title: "Rohan (CTO) · Scaling fix",
-                  source: "Phone Link",
+                  source: "Partner Link",
                   dur: "01:32",
                   active: false,
                 },
@@ -1180,41 +1180,41 @@ export function VoiceCaptureStudioSim() {
 
           <div className="pt-4 border-t border-[#E2E8F0] space-y-1.5 text-[11px] text-[#64748B]">
             <div className="text-[10px] font-semibold uppercase tracking-[0.12em]">
-              How It Works
+              How It Learns
             </div>
             <div className="flex gap-2">
               <span className="font-mono text-[#0A0A0A]">01</span>
-              <span>Pick a topic or speak freely</span>
+              <span>Optional summary before the call</span>
             </div>
             <div className="flex gap-2">
               <span className="font-mono text-[#0A0A0A]">02</span>
-              <span>AI asks 3 quick follow-ups</span>
+              <span>Share feedback on your schedule</span>
             </div>
             <div className="flex gap-2">
               <span className="font-mono text-[#0A0A0A]">03</span>
-              <span>Turn your words into 3 posts</span>
+              <span>Updates Brain &amp; drafts for approval</span>
             </div>
           </div>
         </aside>
 
-        {/* Right Editorial Voice Canvas */}
+        {/* Right Editorial Companion Canvas */}
         <div className="flex-1 px-6 sm:px-9 py-7 bg-[#FFFFFF] min-w-0">
-          {/* MODE 1: RECORD YOURSELF */}
+          {/* MODE 1: QUICK CHECK-IN */}
           {mode === "self" ? (
             <div className="max-w-3xl">
               {subState === "ready" ? (
                 <div className="space-y-6 sim-pop-in">
                   <div className="pb-5 border-b border-[#E2E8F0] space-y-1.5">
                     <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#0562EF]">
-                      Voice-to-Post Interview
+                      Calling Assistant · Feedback &amp; Learning Loop
                     </div>
                     <h3 className="font-display font-semibold text-3xl sm:text-4xl font-medium text-[#0A0A0A] leading-tight">
-                      Don’t stare at a blank page. Just talk.
+                      Steer your companion in two minutes.
                     </h3>
                     <p className="text-xs sm:text-[13px] text-[#334155] leading-relaxed">
-                      Start with a rough thought, customer question, or
-                      observation. BrandToPost transcribes it cleanly and builds
-                      3 ready drafts in your voice.
+                      Share quick feedback on what’s working, react to a client
+                      conversation, or shape an upcoming campaign. Your Brain
+                      learns and drafts 3 posts for your approval.
                     </p>
                   </div>
 
@@ -1412,17 +1412,18 @@ export function VoiceCaptureStudioSim() {
             </div>
           ) : null}
 
-          {/* MODE 2: DAILY AI PHONE CALL */}
+          {/* MODE 2: SCHEDULED CALLING ASSISTANT */}
           {mode === "call" ? (
             <div className="max-w-2xl space-y-6 sim-pop-in">
               <div className="pb-4 border-b border-[#E2E8F0] flex items-center justify-between gap-4">
                 <div>
                   <h3 className="text-lg font-semibold text-[#0A0A0A]">
-                    Daily AI Phone Call
+                    Scheduled Calling Assistant
                   </h3>
                   <p className="text-xs text-[#64748B] mt-0.5">
-                    We call your verified US (+1) phone for 2 minutes via
-                    LiveKit, draft your post, and send a 15m email preview.
+                    Calls only on the schedule you set, with an optional
+                    pre-call summary—serving as a calm feedback &amp; learning
+                    loop.
                   </p>
                 </div>
                 <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold shrink-0">
@@ -1453,10 +1454,11 @@ export function VoiceCaptureStudioSim() {
                 <div className="py-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="font-medium text-[#0A0A0A]">
-                      Call days · 08:15 AM ET
+                      Your chosen days · 08:15 AM ET
                     </div>
                     <div className="text-[11px] text-[#64748B] mt-0.5">
-                      Tap weekdays you want a 2-minute walk-and-talk call
+                      Pick only the days you want a quick feedback call—pause
+                      anytime
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -1490,10 +1492,10 @@ export function VoiceCaptureStudioSim() {
 
                 <div className="py-4 flex items-center justify-between gap-3">
                   <span className="font-medium text-[#0A0A0A]">
-                    If I miss the call
+                    Pre-call summary
                   </span>
                   <span className="text-[#334155]">
-                    Call again in 30 minutes (no spam)
+                    Optional email summary sent before the call
                   </span>
                 </div>
 
@@ -1502,29 +1504,29 @@ export function VoiceCaptureStudioSim() {
                     Before publishing
                   </span>
                   <span className="font-medium text-[#0562EF]">
-                    15m Email preview (1-click edit or cancel)
+                    Always waits for your approval (1-click edit or skip)
                   </span>
                 </div>
               </div>
             </div>
           ) : null}
 
-          {/* MODE 3: SEND LINK TO SOMEONE ELSE (/v/[token]) */}
+          {/* MODE 3: ASK A TEAMMATE (/v/[token]) */}
           {mode === "link" ? (
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start sim-pop-in">
               <div className="xl:col-span-7 space-y-4">
                 <div className="pb-4 border-b border-[#E2E8F0]">
                   <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#0562EF]">
-                    No-Login Executive &amp; Client Links
+                    No-Login Partner &amp; Executive Input Links
                   </div>
                   <h3 className="font-display font-semibold text-3xl text-[#0A0A0A] mt-0.5">
-                    Collect a 2-minute voice note from someone else.
+                    Collect a quick perspective from a partner or teammate.
                   </h3>
                 </div>
 
                 <div className="space-y-1.5">
                   <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#64748B]">
-                    Who are you interviewing?
+                    Who are you asking?
                   </div>
                   <div className="clean-input rounded-lg px-3.5 py-2 text-xs text-[#0A0A0A] bg-white">
                     Rohan (CTO)

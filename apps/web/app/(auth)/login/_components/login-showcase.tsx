@@ -14,10 +14,10 @@ const SLIDES: readonly ShowcaseSlide[] = [
   {
     id: "founder-post",
     indexLabel: "01 / 03",
-    title: "Founder post",
-    tabLabel: "01 Founder post",
+    title: "Companion draft",
+    tabLabel: "01 Companion draft",
     caption:
-      "A 90-second voice note shaped into a plain-spoken LinkedIn post in the author’s own phrasing.",
+      "Drafted from your Brand Brain and daily channel research—ready for your sign-off in your own phrasing.",
   },
   {
     id: "brand-carousel",
@@ -42,8 +42,6 @@ const LINKEDIN_FONT =
 const EDITORIAL_SERIF =
   'var(--font-display), var(--font-inter), sans-serif';
 const BOOK_SERIF = 'Georgia, "Times New Roman", serif';
-
-const WAVE_BARS = [6, 11, 8, 15, 10, 14, 7, 12, 9, 13, 6, 10];
 
 export function LoginShowcase() {
   const [activeIndex, setActiveIndex] = useState(0);
@@ -119,32 +117,14 @@ export function LoginShowcase() {
           }`}
         >
           <div className="w-full space-y-3">
-            {/* Quiet source voice memo chip */}
+            {/* Quiet Brand Brain + research source chip */}
             <div className="inline-flex items-center gap-2.5 rounded-full bg-white border border-[#E4E7EC] px-3.5 py-1.5 shadow-[0_2px_8px_rgba(15,23,42,0.04)]">
-              <span className="w-5 h-5 rounded-full bg-[#111827] text-white flex items-center justify-center shrink-0">
-                <svg
-                  className="w-2.5 h-2.5 ml-0.5"
-                  viewBox="0 0 12 12"
-                  fill="currentColor"
-                  aria-hidden="true"
-                >
-                  <path d="M2.5 1.8L10 6L2.5 10.2V1.8Z" />
-                </svg>
+              <span className="w-2 h-2 rounded-full bg-[#0562EF] shrink-0" />
+              <span className="text-[11px] text-[#111827] font-semibold">
+                Brand Brain + Daily Research
               </span>
-              <div className="flex items-center gap-[2px] h-4" aria-hidden="true">
-                {WAVE_BARS.map((h, i) => (
-                  <span
-                    key={i}
-                    className="w-[2px] rounded-full bg-[#9CA3AF]"
-                    style={{ height: `${h}px` }}
-                  />
-                ))}
-              </div>
-              <span className="text-[11px] text-[#4B5563] font-medium">
-                1:34 voice memo
-              </span>
-              <span className="hidden sm:inline text-[11px] text-[#9CA3AF]">
-                · After Friday customer call
+              <span className="hidden sm:inline text-[11px] text-[#6B7280]">
+                · Ready for your approval
               </span>
             </div>
 

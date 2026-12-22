@@ -196,6 +196,14 @@ export const SetPostLinkDeliveryToolSchema = z.object({
     ),
 });
 
+export const EndDailyCallToolSchema = z.object({
+  reason: z
+    .enum(["checkin_complete", "caller_explicit_goodbye"])
+    .describe(
+      "Use 'checkin_complete' ONLY after you have confirmed today's post plan AND asked whether to send the post preview link (via set_post_link_delivery). Use 'caller_explicit_goodbye' ONLY if the caller clearly confirms they want to end the call now."
+    ),
+});
+
 export const LiveKitWebhookPayloadSchema = z.object({
   eventId: z.string().min(4).max(160),
   event: LiveKitWebhookEventTypeSchema,

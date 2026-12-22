@@ -733,4 +733,171 @@ describe("@brandtopost/voice-agent", () => {
     });
     expect(tools).toHaveLength(1);
   });
+
+  it("strips Daily AI Call prefixes from greeting topics and guards against premature turn-1 end_call hangups", async () => {
+    const config = {
+      workspaceId: "00000000-0000-4000-a000-000000000001",
+      sessionId: "00000000-0000-4000-a000-000000000040",
+      founderName: "Garvit Bansal",
+      mode: "daily_phone_call" as const,
+      preparedPost: {
+        postId: "post-clean",
+        topic: "Daily AI Call · Daily AI Call · Why peer-vetted crew hiring beats open directories",
+        spokenSummary: "Peer-vetted crew networks eliminate production hiring noise.",
+        status: "draft" as const,
+        publishTimeLabel: "09:30 AM",
+      },
+    };
+
+    const greeting = buildMandatoryAiDisclosureGreeting(config);
+    expect(greeting).toContain("Why peer-vetted crew hiring beats open directories");
+    expect(greeting).not.toContain("Daily AI Call");
+
+    const instructions = buildInterviewInstructions(config);
+    expect(instructions).toContain("NEVER mistake 'go ahead' for 'hang up'");
+
+    const runtime = new VoiceInterviewSessionRuntime(config);
+    runtime.start();
+
+    const approvedReasons: string[] = [];
+    const tools = createDailyCallAgentTools(runtime, {
+      includeEndCall: true,
+      onEndCallApproved: ({ reason }) => {
+        approvedReasons.push(reason);
+      },
+    });
+
+    const firstTurnRefusal = JSON.stringify({
+      allowHangup: false,
+      status: "confirm_first_turn_exit",
+      instruction:
+        "Do NOT hang up on the very first turn — phone audio can mishear 'go ahead'. Ask one short sentence to confirm whether they want to go ahead with today's quick check-in or wrap up for now.",
+    });
+    const missingLinkRefusal = JSON.stringify({
+      allowHangup: false,
+      status: "missing_link_offer",
+      instruction:
+        "Do NOT end the call yet. Briefly ask if they want the post preview link sent after the call (and record their choice with set_post_link_delivery) before calling end_call.",
+    });
+    const linkSavedOutput = JSON.stringify({ sendLinkAfterCall: true });
+    const approvedOutput = JSON.stringify({
+      allowHangup: true,
+      status: "ending_call",
+      instruction:
+        "Say one brief, warm goodbye sentence letting them know you'll take care of today's post, then stop speaking.",
+    });
+
+    const fakeLlm = new voice.testing.FakeLLM([
+      {
+        input: "Yeah, go ahead.",
+        toolCalls: [
+          {
+            name: "end_call",
+            args: { reason: "caller_explicit_goodbye" },
+          },
+        ],
+      },
+      {
+        input: firstTurnRefusal,
+        content:
+          "Just checking — did you want to go ahead with today's quick check-in or wrap up for now?",
+      },
+      {
+        input: "Go ahead, today's post sounds good as is.",
+        toolCalls: [
+          {
+            name: "end_call",
+            args: { reason: "checkin_complete" },
+          },
+        ],
+      },
+      {
+        input: missingLinkRefusal,
+        content: "Awesome! Want me to email you the post preview link after this call?",
+      },
+      {
+        input: "Yes please send it.",
+        toolCalls: [
+          {
+            name: "set_post_link_delivery",
+            args: { sendLinkAfterCall: true },
+          },
+        ],
+      },
+      {
+        input: linkSavedOutput,
+        toolCalls: [
+          {
+            name: "end_call",
+            args: { reason: "checkin_complete" },
+          },
+        ],
+      },
+      {
+        input: approvedOutput,
+        content: "Got it, I'll send that link right over. Have a great day!",
+      },
+    ]);
+
+    const session = new voice.AgentSession({ llm: fakeLlm, vad: null });
+    const agent = new voice.Agent({ instructions, tools });
+    await session.start({ agent });
+
+    // Turn 1: premature end_call must be refused so the call does NOT disconnect
+    const r1 = await session.run({ userInput: "Yeah, go ahead." }).wait();
+    r1.expect
+      .nextEvent()
+      .isFunctionCall({
+        name: "end_call",
+        args: { reason: "caller_explicit_goodbye" },
+      });
+    r1.expect.nextEvent().isFunctionCallOutput({ output: firstTurnRefusal });
+    r1.expect.nextEvent().isMessage({ role: "assistant" });
+    r1.expect.noMoreEvents();
+    expect(approvedReasons).toEqual([]);
+    expect(runtime.isCallEndApproved()).toBe(false);
+
+    // Turn 2: checkin_complete before link offer is also refused
+    const r2 = await session
+      .run({ userInput: "Go ahead, today's post sounds good as is." })
+      .wait();
+    r2.expect
+      .nextEvent()
+      .isFunctionCall({
+        name: "end_call",
+        args: { reason: "checkin_complete" },
+      });
+    r2.expect.nextEvent().isFunctionCallOutput({ output: missingLinkRefusal });
+    r2.expect.nextEvent().isMessage({ role: "assistant" });
+    r2.expect.noMoreEvents();
+    expect(approvedReasons).toEqual([]);
+
+    // Turn 3: after set_post_link_delivery, end_call is approved cleanly
+    const r3 = await session.run({ userInput: "Yes please send it." }).wait();
+    r3.expect
+      .nextEvent()
+      .isFunctionCall({
+        name: "set_post_link_delivery",
+        args: { sendLinkAfterCall: true },
+      });
+    r3.expect.nextEvent().isFunctionCallOutput({ output: linkSavedOutput });
+    r3.expect
+      .nextEvent()
+      .isFunctionCall({
+        name: "end_call",
+        args: { reason: "checkin_complete" },
+      });
+    r3.expect.nextEvent().isFunctionCallOutput({ output: approvedOutput });
+    r3.expect.nextEvent().isMessage({ role: "assistant" });
+    r3.expect.noMoreEvents();
+
+    expect(approvedReasons).toEqual(["checkin_complete"]);
+    expect(runtime.isCallEndApproved()).toBe(true);
+
+    // If caller speaks during goodbye/settle, cancelling pending end_call resets approval
+    runtime.cancelPendingCallEnd();
+    expect(runtime.isCallEndApproved()).toBe(false);
+
+    await session.close();
+  });
 });

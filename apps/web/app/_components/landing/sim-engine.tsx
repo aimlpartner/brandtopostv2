@@ -610,9 +610,9 @@ export function SimWorkspaceSidebar({
                   <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
                   <line x1="12" x2="12" y1="19" y2="22" />
                 </svg>
-                <span className="flex-1 truncate">Voice Capture</span>
+                <span className="flex-1 truncate">Calling Assistant</span>
                 <span className="text-[9.5px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded">
-                  Free
+                  Opt-in
                 </span>
               </button>
             </div>

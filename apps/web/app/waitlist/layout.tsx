@@ -2,28 +2,28 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
 export const metadata: Metadata = {
-  title: "BrandToPost Early Access | Turn Your Ideas Into Content",
+  title: "BrandToPost Early Access | Your AI Marketing Companion",
   description:
-    "Join the BrandToPost waitlist. Turn your voice notes, expertise and everyday ideas into consistent content that sounds like your brand.",
+    "Join the BrandToPost waitlist. A marketing companion for consultants and founders: build a Brand Brain usable in Claude via MCP, get daily channel research, approve timely campaigns, and stay the boss.",
   keywords: [
-    "AI content creation for founders",
-    "AI brand voice tool",
-    "Voice notes to social media posts",
-    "Personal branding content tool",
-    "Content creation for small businesses",
-    "AI content marketing platform",
+    "AI marketing companion for consultants",
+    "AI marketing companion for founders",
+    "Brand Brain Claude MCP",
+    "Daily social channel research",
+    "Approval-first post scheduling",
+    "AI calling assistant for marketing",
   ],
   openGraph: {
-    title: "Your ideas. Your voice. Your brand. | BrandToPost",
+    title: "Your AI Marketing Companion. You Stay the Boss. | BrandToPost",
     description:
-      "We’re building a better way for founders and businesses to turn what they know into content worth sharing. Join early access.",
+      "Built for consultants and founders. Build your Brand Brain (usable in Claude via MCP), get daily channel research, approve timely campaigns, and check in only on your schedule.",
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Your ideas. Your voice. Your brand. | BrandToPost",
+    title: "Your AI Marketing Companion. You Stay the Boss. | BrandToPost",
     description:
-      "We’re building a better way for founders and businesses to turn what they know into content worth sharing. Join early access.",
+      "A marketing companion, not a daily interview. Join early access to BrandToPost.",
   },
 };
 

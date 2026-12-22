@@ -193,8 +193,8 @@ export function CalendarAndAnalyticsSim() {
             </div>
             <span className="hidden md:inline text-xs text-[#64748B]">
               {sectionTab === "calendar"
-                ? "Planned slots stay inert · Scheduled posts publish via bundle.social"
-                : "30-day LinkedIn reach & Free OAuth 2.1 Remote MCP"}
+                ? "Festival & news campaigns · Every post waits for your approval"
+                : "Channel insights & Brand Brain inside Claude via Remote MCP"}
             </span>
           </div>
 
@@ -623,7 +623,7 @@ export function CalendarAndAnalyticsSim() {
                   Free Remote MCP · OAuth 2.1 PKCE Live
                 </div>
                 <h3 className="font-display font-semibold text-3xl text-[#0A0A0A] mt-0.5">
-                  Use My Brain &amp; Calendar inside Claude, ChatGPT, or Cursor
+                  Use your Brand Brain &amp; Calendar inside Claude via MCP
                 </h3>
               </div>
               <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-medium">

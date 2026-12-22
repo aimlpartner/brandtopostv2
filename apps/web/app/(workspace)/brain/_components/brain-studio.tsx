@@ -930,8 +930,8 @@ export function BrainStudio({
                     </h2>
                     <p className="text-xs text-muted mt-1">
                       Measured mathematically across your{" "}
-                      {ws.brain.analyzedPostsCount} LinkedIn posts &amp; voice
-                      interviews — defines exact mobile line rhythm, hooks, and
+                      {ws.brain.analyzedPostsCount} posts &amp; assistant
+                      check-ins — defines exact mobile line rhythm, hooks, and
                       rhetorical moves.
                     </p>
                   </div>
@@ -1319,7 +1319,7 @@ export function BrainStudio({
                 <div className="divide-y divide-rule/70 border-b border-rule">
                   {ws.brain.stories.length === 0 ? (
                     <div className="py-8 text-center text-xs text-muted">
-                      No stories saved yet. Capture a real call moment, win, or mistake above — or record a 2-minute note in Voice Capture.
+                      No stories saved yet. Capture a real call moment, win, or mistake above — or share one during a quick Calling Assistant check-in.
                     </div>
                   ) : (
                     ws.brain.stories.map((story) => (
@@ -1483,8 +1483,8 @@ export function BrainStudio({
                   </h2>
                   <p className="text-xs text-muted mt-1">
                     Deterministic anti-slop rules enforced mechanically on every
-                    single draft — across Guided AI, Manual linter, Voice
-                    Capture, and MCP.
+                    single draft — across Guided AI, Manual linter, Calling
+                    Assistant, and Claude MCP.
                   </p>
                 </div>
 

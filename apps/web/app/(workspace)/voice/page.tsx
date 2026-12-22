@@ -41,7 +41,7 @@ export default function VoicePage() {
     <Suspense
       fallback={
         <div className="p-8 text-xs font-mono text-muted">
-          Loading voice capture…
+          Loading calling assistant…
         </div>
       }
     >

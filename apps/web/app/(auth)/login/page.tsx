@@ -119,7 +119,7 @@ export default function LoginPage(props: {
               Sign in to <span className="text-[#0562EF]">your studio.</span>
             </h1>
             <p className="text-[13px] text-ink-soft leading-relaxed">
-              Pick up right where your last voice note left off.
+              Your marketing companion is ready — you stay the boss.
             </p>
           </div>
 
@@ -193,7 +193,7 @@ export default function LoginPage(props: {
         </main>
 
         <footer className="w-full max-w-[420px] mx-auto text-[11px] text-muted">
-          Your real voice · Every social channel · Zero generic AI slop
+          Your Brand Brain · Daily channel research · Nothing forced
         </footer>
       </div>
 

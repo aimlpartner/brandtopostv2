@@ -523,12 +523,23 @@ export function saveDailyCallScheduleWorkflow(input: {
   return { ok: true, state: updated };
 }
 
+export function stripVoiceCallTitlePrefix(raw: string): string {
+  let clean = raw.replace(/\s+/g, " ").trim();
+  while (/^(?:daily ai call|test call)\s*[·:—-]\s*/i.test(clean)) {
+    clean = clean.replace(/^(?:daily ai call|test call)\s*[·:—-]\s*/i, "").trim();
+  }
+  return clean;
+}
+
 function isBrokenCallFragmentPost(post: WorkspacePostRecord): boolean {
   const body = post.bodyText.trim();
   if (body.length < 45) return true;
+  const cleanTopic = stripVoiceCallTitlePrefix(post.topic);
+  if (cleanTopic.length < 12) return true;
   if (
-    /^(can you|you're calling|what|huh|hello)\b/i.test(post.topic.trim()) &&
-    body.length < 90
+    /^(can you\b|could you\b|would you\b|you'?re calling|who is this|who'?s calling|what post\b|what\??$|huh\??$|hello\??$|repeat\b|pardon\b|sorry\??$|wait what\b)/i.test(
+      cleanTopic
+    )
   ) {
     return true;
   }
@@ -587,7 +598,11 @@ export async function prepareDailyCallPostContextWorkflow(input: {
   const pub12 = format24hTo12hLabel(sched.localPublishTime);
 
   const posts = getOrCreateWorkspacePosts(input.workspaceId).filter(
-    (p) => p.status !== "published" && !isBrokenCallFragmentPost(p)
+    (p) =>
+      (p.status === "scheduled" ||
+        p.status === "draft" ||
+        p.status === "planned") &&
+      !isBrokenCallFragmentPost(p)
   );
 
   const scheduledPosts = posts
@@ -695,10 +710,13 @@ export async function prepareDailyCallPostContextWorkflow(input: {
     prependWorkspacePost(input.workspaceId, chosen);
   }
 
+  const cleanChosenTopic =
+    stripVoiceCallTitlePrefix(chosen.topic) || chosen.topic.trim();
+
   return {
     postId: chosen.id,
-    topic: chosen.topic.slice(0, 240),
-    spokenSummary: buildSpokenPostSummary(chosen.topic, chosen.bodyText),
+    topic: cleanChosenTopic.slice(0, 240),
+    spokenSummary: buildSpokenPostSummary(cleanChosenTopic, chosen.bodyText),
     status:
       chosen.status === "scheduled" || chosen.status === "planned"
         ? chosen.status
@@ -787,7 +805,7 @@ export async function runVoiceDispatchCallWorkflow(input: {
       target.status = "in_progress";
       target.dailyCallStatus = transitioned.nextStatus;
       target.linkedPostId = preparedPost.postId;
-      target.title = `Daily AI Call · ${preparedPost.topic.slice(0, 44)}`;
+      target.title = `Daily AI Call · ${stripVoiceCallTitlePrefix(preparedPost.topic).slice(0, 44)}`;
     }
   });
 
@@ -1906,7 +1924,9 @@ export async function completeDailyCallAndAutopostWorkflow(input: {
 
   recomputeWorkspaceScheduledCount(input.workspaceId);
 
-  const derivedTitle = `Daily AI Call · ${finalPost.topic.slice(0, 44)}`;
+  const cleanFinalTopic =
+    stripVoiceCallTitlePrefix(finalPost.topic) || finalPost.topic.trim();
+  const derivedTitle = `Daily AI Call · ${cleanFinalTopic.slice(0, 44)}`;
   const recordingRecord: VoiceRecordingSessionRecord = {
     id: sessionId,
     workspaceId: input.workspaceId,
@@ -2069,6 +2089,7 @@ export async function acceptVoiceAngleToPostsWorkflow(input: {
   const nowIso = new Date().toISOString();
   const wantVisual = input.generateVisual ?? true;
 
+  const cleanRecTopic = stripVoiceCallTitlePrefix(rec.title) || rec.title;
   const created: WorkspacePostRecord = {
     id: postId,
     workspaceId: input.workspaceId,
@@ -2076,7 +2097,7 @@ export async function acceptVoiceAngleToPostsWorkflow(input: {
     statusLabel: `Draft · From ${rec.source}`,
     sourceKind: rec.mode === "exec_magic_link" ? "exec_link" : "voice_self",
     postType: angle.postType,
-    topic: rec.title,
+    topic: cleanRecTopic,
     proof: angle.hook,
     voiceStyleId: activeStyle?.id ?? "own",
     voiceName: activeStyle?.name ?? "My own voice",
@@ -2106,7 +2127,7 @@ export async function acceptVoiceAngleToPostsWorkflow(input: {
   updateWorkspaceCoreState(input.workspaceId, (draft) => {
     draft.draftPrefill = {
       postType: angle.postType,
-      topic: rec.title,
+      topic: cleanRecTopic,
       proof: angle.hook,
       requestedVisualFormat: angle.suggestedVisualFormat,
     };

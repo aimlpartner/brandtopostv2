@@ -14,6 +14,7 @@ import {
   type LinkedInPostAuthor,
 } from "../../_components/linkedin";
 import { CircularProgressSpinner } from "../../_components/progress-spinner";
+import { TimePickerField } from "./time-picker-field";
 
 function usePendingActionPercent(active: boolean) {
   const [percent, setPercent] = useState(0);
@@ -427,11 +428,18 @@ export function SchedulePostModal({
               <label className="block text-[11px] font-medium text-ink-soft mb-1">
                 Time ({tzOpt.shortLabel})
               </label>
-              <input
-                type="time"
+              <TimePickerField
+                label="Publish time"
                 value={schedTime}
-                onChange={(e) => setSchedTime(e.target.value)}
-                className="clean-input w-full rounded-lg px-3 py-2 text-xs text-ink font-mono"
+                onChange={setSchedTime}
+                timezoneLabel={tzOpt.shortLabel}
+                className="w-full"
+                presets={[
+                  { label: "08:30 AM", time24: "08:30" },
+                  { label: "09:30 AM", time24: "09:30" },
+                  { label: "12:30 PM", time24: "12:30" },
+                  { label: "05:00 PM", time24: "17:00" },
+                ]}
               />
             </div>
           </div>

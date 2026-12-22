@@ -1,10 +1,12 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
+import { CALENDAR_TIMEZONE_OPTIONS } from "@brandtopost/config";
 import { DailyCallPublishModeSchema } from "@brandtopost/contracts";
 import {
   acceptVoiceAngleToPostsWorkflow,
   completeDailyCallAndAutopostWorkflow,
+  computeNextDailyCallUtcIso,
   confirmPhoneVerificationCodeWorkflow,
   ensureFakeOnboardingJobRunnerRegistered,
   mintExecVoiceLinkWorkflow,
@@ -18,6 +20,7 @@ import {
   getOrCreateVoiceAndTeamState,
   getOrCreateWorkspaceCoreState,
   updateVoiceAndTeamState,
+  updateWorkspaceCoreState,
   type VoiceAndTeamWorkspaceState,
   type WorkspaceCoreState,
 } from "@brandtopost/db";
@@ -480,6 +483,48 @@ export async function simulateExecVoiceReplyAction(
         recordingId: rec.id,
         snapshot,
       };
+    }
+  );
+}
+
+const UpdateVoiceTimezoneSchema = z.object({
+  timezone: z
+    .string()
+    .trim()
+    .refine(
+      (tz) => CALENDAR_TIMEZONE_OPTIONS.some((opt) => opt.iana === tz),
+      "Unsupported IANA timezone"
+    ),
+});
+
+export async function updateVoiceTimezoneAction(
+  rawInput: z.input<typeof UpdateVoiceTimezoneSchema>
+): Promise<VoiceWorkspaceSnapshot> {
+  const input = UpdateVoiceTimezoneSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      updateWorkspaceCoreState(user.workspaceId, (draft) => {
+        draft.timezone = input.timezone;
+      });
+      updateVoiceAndTeamState(user.workspaceId, (draft) => {
+        if (draft.callSchedule.enabled) {
+          draft.callSchedule.nextCallAtIso = computeNextDailyCallUtcIso({
+            localCallTime: draft.callSchedule.localCallTime,
+            activeDays: draft.callSchedule.activeDays,
+            ianaTimezone: input.timezone,
+          });
+          draft.callSchedule.version += 1;
+          draft.callSchedule.updatedAtIso = new Date().toISOString();
+        }
+      });
+
+      await flushPendingPostgresWrites();
+      revalidatePath("/voice");
+      revalidatePath("/calendar");
+      return getVoiceWorkspaceSnapshotAction();
     }
   );
 }

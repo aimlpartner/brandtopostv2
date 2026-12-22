@@ -242,7 +242,7 @@ export function InspirationAndRepurposeSim({
           </div>
         </div>
         <span className="hidden lg:inline text-xs text-[#64748B]">
-          Live LinkedIn outliers &amp; real compiled creator structures
+          Daily channel research across X, Facebook &amp; LinkedIn · Trends, algorithms &amp; winning formats
         </span>
       </div>
 
@@ -908,7 +908,7 @@ export function PostsStudioSim() {
           </div>
         </div>
         <span className="hidden sm:inline text-xs font-medium text-[#334155]">
-          Record 2-min voice note →
+          Calling Assistant →
         </span>
       </div>
 

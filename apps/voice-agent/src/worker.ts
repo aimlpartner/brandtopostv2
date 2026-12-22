@@ -334,7 +334,24 @@ export default defineAgent({
       fallbackTimer: ReturnType<typeof setTimeout> | null;
       settleTimer: ReturnType<typeof setTimeout> | null;
     } | null = null;
+    let pendingCallHangup: {
+      reason: "checkin_complete" | "caller_explicit_goodbye";
+      armedAtMs: number;
+      sawSpeaking: boolean;
+      fallbackTimer: ReturnType<typeof setTimeout> | null;
+      settleTimer: ReturnType<typeof setTimeout> | null;
+    } | null = null;
     let postCompletionIdleTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearCallHangupTimers = () => {
+      if (pendingCallHangup?.fallbackTimer) {
+        clearTimeout(pendingCallHangup.fallbackTimer);
+      }
+      if (pendingCallHangup?.settleTimer) {
+        clearTimeout(pendingCallHangup.settleTimer);
+      }
+      pendingCallHangup = null;
+    };
 
     const clearCompletionTimers = () => {
       if (pendingCompletion?.fallbackTimer) {
@@ -344,10 +361,21 @@ export default defineAgent({
         clearTimeout(pendingCompletion.settleTimer);
       }
       pendingCompletion = null;
+      clearCallHangupTimers();
       if (postCompletionIdleTimer) {
         clearTimeout(postCompletionIdleTimer);
         postCompletionIdleTimer = null;
       }
+    };
+
+    const cancelPendingCallHangup = (trigger: string) => {
+      if (!pendingCallHangup) return;
+      clearCallHangupTimers();
+      runtime.cancelPendingCallEnd();
+      logger.info(
+        { roomName: ctx.room.name, trigger },
+        "Cancelled pending end_call hangup due to continued caller speech"
+      );
     };
 
     const publishBrowserInterviewEvent = async (
@@ -456,10 +484,21 @@ export default defineAgent({
         language: "en-US",
         inputAudioTranscription: {},
         outputAudioTranscription: {},
+        toolBehavior: "BLOCKING" as NonNullable<
+          ConstructorParameters<typeof google.realtime.RealtimeModel>[0]
+        >["toolBehavior"],
         ...(geminiApiKey ? { apiKey: geminiApiKey } : {}),
       }),
     });
     sessionRef = session;
+
+    const executeApprovedCallHangup = async () => {
+      clearCallHangupTimers();
+      await finalizeAndPostWebhook("agent_end_call");
+      await session.close().catch(() => undefined);
+      await hangupRoom(ctx);
+      ctx.shutdown("agent_end_call");
+    };
 
     const emitInterviewCompletedNow = (
       reason: "all_questions_answered" | "user_finished" | "freestyle_done",
@@ -499,6 +538,20 @@ export default defineAgent({
         ? {
             tools: createDailyCallAgentTools(runtime, {
               includeEndCall: isSipMode,
+              onEndCallApproved: ({ reason }) => {
+                clearCallHangupTimers();
+                pendingCallHangup = {
+                  reason,
+                  armedAtMs: Date.now(),
+                  sawSpeaking: currentAgentState === "speaking",
+                  fallbackTimer: setTimeout(() => {
+                    if (pendingCallHangup) {
+                      void executeApprovedCallHangup();
+                    }
+                  }, 8500),
+                  settleTimer: null,
+                };
+              },
             }),
           }
         : config.mode === "browser_self"
@@ -602,29 +655,64 @@ export default defineAgent({
       voice.AgentSessionEventTypes.AgentStateChanged,
       (ev: voice.AgentStateChangedEvent) => {
         currentAgentState = ev.newState;
-        if (!pendingCompletion) return;
-
-        if (ev.newState === "speaking") {
-          pendingCompletion.sawSpeaking = true;
-          if (pendingCompletion.settleTimer) {
-            clearTimeout(pendingCompletion.settleTimer);
-            pendingCompletion.settleTimer = null;
-          }
-        } else if (
-          pendingCompletion.sawSpeaking &&
-          (ev.newState === "listening" || ev.newState === "idle")
-        ) {
-          if (pendingCompletion.settleTimer) {
-            clearTimeout(pendingCompletion.settleTimer);
-          }
-          pendingCompletion.settleTimer = setTimeout(() => {
-            if (pendingCompletion) {
-              emitInterviewCompletedNow(
-                pendingCompletion.reason,
-                pendingCompletion.coverage
-              );
+        if (pendingCompletion) {
+          if (ev.newState === "speaking") {
+            pendingCompletion.sawSpeaking = true;
+            if (pendingCompletion.settleTimer) {
+              clearTimeout(pendingCompletion.settleTimer);
+              pendingCompletion.settleTimer = null;
             }
-          }, 350);
+          } else if (
+            pendingCompletion.sawSpeaking &&
+            (ev.newState === "listening" || ev.newState === "idle")
+          ) {
+            if (pendingCompletion.settleTimer) {
+              clearTimeout(pendingCompletion.settleTimer);
+            }
+            pendingCompletion.settleTimer = setTimeout(() => {
+              if (pendingCompletion) {
+                emitInterviewCompletedNow(
+                  pendingCompletion.reason,
+                  pendingCompletion.coverage
+                );
+              }
+            }, 350);
+          }
+        }
+
+        if (pendingCallHangup) {
+          if (ev.newState === "speaking") {
+            pendingCallHangup.sawSpeaking = true;
+            if (pendingCallHangup.settleTimer) {
+              clearTimeout(pendingCallHangup.settleTimer);
+              pendingCallHangup.settleTimer = null;
+            }
+          } else if (
+            pendingCallHangup.sawSpeaking &&
+            (ev.newState === "listening" || ev.newState === "idle")
+          ) {
+            if (pendingCallHangup.settleTimer) {
+              clearTimeout(pendingCallHangup.settleTimer);
+            }
+            pendingCallHangup.settleTimer = setTimeout(() => {
+              if (pendingCallHangup) {
+                void executeApprovedCallHangup();
+              }
+            }, 1600);
+          }
+        }
+      }
+    );
+
+    session.on(
+      voice.AgentSessionEventTypes.UserStateChanged,
+      (ev: voice.UserStateChangedEvent) => {
+        if (
+          ev.newState === "speaking" &&
+          pendingCallHangup &&
+          Date.now() - pendingCallHangup.armedAtMs > 500
+        ) {
+          cancelPendingCallHangup("user_state_speaking");
         }
       }
     );
@@ -638,6 +726,12 @@ export default defineAgent({
 
         const elapsedSeconds = Math.round((Date.now() - startedAtMs) / 1000);
         if (ev.item.role === "user") {
+          if (
+            pendingCallHangup &&
+            Date.now() - pendingCallHangup.armedAtMs > 350
+          ) {
+            cancelPendingCallHangup("user_conversation_item");
+          }
           if (config.mode === "browser_self" && postCompletionIdleTimer) {
             clearTimeout(postCompletionIdleTimer);
             postCompletionIdleTimer = null;
@@ -668,6 +762,18 @@ export default defineAgent({
               }
             }, 1200);
           }
+          if (
+            pendingCallHangup &&
+            !pendingCallHangup.sawSpeaking &&
+            !pendingCallHangup.settleTimer &&
+            currentAgentState !== "speaking"
+          ) {
+            pendingCallHangup.settleTimer = setTimeout(() => {
+              if (pendingCallHangup && currentAgentState !== "speaking") {
+                void executeApprovedCallHangup();
+              }
+            }, 2000);
+          }
         }
       }
     );
@@ -690,8 +796,16 @@ export default defineAgent({
     session.on(
       voice.AgentSessionEventTypes.UserInputTranscribed,
       (ev: voice.UserInputTranscribedEvent) => {
+        const rawTranscript = ev.transcript.trim();
+        if (
+          pendingCallHangup &&
+          rawTranscript.length >= 2 &&
+          Date.now() - pendingCallHangup.armedAtMs > 350
+        ) {
+          cancelPendingCallHangup("user_input_transcribed");
+        }
         if (!ev.isFinal) return;
-        const utterance = ev.transcript.trim();
+        const utterance = rawTranscript;
         if (!utterance) return;
 
         logger.info(

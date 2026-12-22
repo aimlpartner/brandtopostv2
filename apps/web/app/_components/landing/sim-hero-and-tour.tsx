@@ -81,9 +81,9 @@ export function HeroWorkspaceSim() {
   const steps: ReadonlyArray<SimStep> = [
     {
       id: "pick-topic",
-      label: "Pick prompt",
+      label: "Pick check-in",
       targetId: "hero-topic-0",
-      cursorLabel: "Pick a customer story",
+      cursorLabel: "Pick a feedback check-in focus",
       holdBeforeClickMs: 750,
       holdAfterClickMs: 1100,
       onEnter: () => {
@@ -98,9 +98,9 @@ export function HeroWorkspaceSim() {
     },
     {
       id: "start-talking",
-      label: "Start talking",
+      label: "Start check-in",
       targetId: "hero-start-talk",
-      cursorLabel: "Start 2-min voice note",
+      cursorLabel: "Start optional companion check-in",
       holdBeforeClickMs: 700,
       holdAfterClickMs: 2400,
       onClick: () => {
@@ -216,11 +216,11 @@ export function HeroWorkspaceSim() {
           <div className="flex-1 flex flex-col min-w-0 relative bg-[#FFFFFF]">
             {nav === "voice" ? (
               <div className="flex-1 flex flex-col">
-                {/* Authentic Voice Capture Header */}
+                {/* Authentic Calling Assistant Header */}
                 <div className="h-14 px-5 sm:px-6 border-b border-[#E2E8F0] bg-[#FFFFFF] flex items-center justify-between gap-3 shrink-0">
                   <div className="flex items-center gap-3 flex-wrap">
                     <span className="font-display text-[15px] font-semibold text-[#0A0A0A]">
-                      Voice Capture
+                      Calling Assistant
                     </span>
                     <div className="inline-flex bg-[#EEF4FF] p-0.5 rounded-lg border border-[#D9E4F7]">
                       <button
@@ -228,39 +228,39 @@ export function HeroWorkspaceSim() {
                         onClick={() => setVoiceStage("ready")}
                         className="px-2.5 py-1 rounded-md text-[11.5px] font-medium bg-[#0562EF] text-[#FFFFFF]"
                       >
-                        Record Yourself
+                        Quick Check-In
                       </button>
                       <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 text-[11.5px] font-medium text-[#334155]">
-                        Daily AI Phone Call
+                        Scheduled Call
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                       </span>
                       <span className="hidden md:inline-flex px-2.5 py-1 text-[11.5px] font-medium text-[#334155]">
-                        Send Link to Someone Else
+                        Guest Input Link
                       </span>
                     </div>
                   </div>
                   <span className="hidden sm:inline text-xs font-medium text-emerald-700">
-                    Unlimited · Free on all plans
+                    Your schedule · Nothing forced
                   </span>
                 </div>
 
-                {/* Voice Canvas */}
+                {/* Calling Assistant Canvas */}
                 <div className="flex-1 p-5 sm:p-7">
                   {voiceStage === "ready" ? (
                     <div className="max-w-3xl space-y-6 sim-pop-in">
                       <div className="pb-4 border-b border-[#E2E8F0] space-y-1">
                         <div className="text-[10.5px] font-mono uppercase tracking-[0.14em] text-[#0562EF] font-semibold">
-                          Voice-to-Post Interview
+                          Calling Assistant · Feedback &amp; Learning Loop
                         </div>
                         <h3 className="font-display text-3xl sm:text-4xl font-semibold text-[#0A0A0A] leading-tight">
-                          Don’t stare at a blank page. Just talk.
+                          Brief your companion on your schedule.
                         </h3>
                         <p className="text-xs sm:text-[13px] text-[#334155] leading-relaxed">
-                          Pick a topic below and hit{" "}
-                          <strong>Start Talking</strong>. An AI interviewer asks
-                          3 short follow-ups so your best stories come out
-                          naturally — then converts your exact words into 3
-                          LinkedIn posts.
+                          Not a forced daily interview. Pick a focus or review
+                          your optional pre-call summary, hit{" "}
+                          <strong>Start Check-In</strong>, and let your
+                          companion sharpen your Brand Brain and draft 3
+                          approval-ready posts.
                         </p>
                       </div>
 
@@ -337,14 +337,14 @@ export function HeroWorkspaceSim() {
                             <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
                             <line x1="12" x2="12" y1="19" y2="22" />
                           </svg>
-                          <span>Start Talking</span>
+                          <span>Start Check-In</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => setVoiceStage("result")}
                           className="text-xs text-[#334155] hover:text-[#0562EF] underline underline-offset-4 cursor-pointer"
                         >
-                          See an example finished recording →
+                          See an example completed check-in →
                         </button>
                       </div>
                     </div>
@@ -418,7 +418,7 @@ export function HeroWorkspaceSim() {
                         </div>
                         <div className="flex gap-3">
                           <span className="text-[11px] font-mono font-semibold text-[#0562EF] w-20 shrink-0 mt-0.5">
-                            Interviewer
+                            Companion
                           </span>
                           <p className="text-[#334155]">
                             What happened when you showed the Q3 roadmap slide?
@@ -527,7 +527,7 @@ export function HeroWorkspaceSim() {
                     }}
                     className="text-xs font-medium text-[#334155] hover:text-[#0562EF] cursor-pointer"
                   >
-                    Record 2-min voice note →
+                    Open Calling Assistant →
                   </button>
                 </div>
 
@@ -925,9 +925,9 @@ export function FullWorkspaceTourSim({
   const steps: ReadonlyArray<SimStep> = [
     {
       id: "tour-voice",
-      label: "Voice Capture",
+      label: "Calling Assistant",
       targetId: "tour-voice-call",
-      cursorLabel: "Switch to Daily AI Phone Call",
+      cursorLabel: "View Scheduled Calling Assistant",
       holdBeforeClickMs: 780,
       holdAfterClickMs: 2000,
       onEnter: () => {
@@ -1036,10 +1036,10 @@ export function FullWorkspaceTourSim({
   const sim = useChoreographedSim(steps, { onReset: resetAll });
 
   const mobileTabs: ReadonlyArray<{ key: TourScreen; label: string }> = [
-    { key: "voice", label: "Voice" },
+    { key: "voice", label: "Assistant" },
     { key: "posts", label: "Posts" },
-    { key: "inspiration", label: "Inspiration" },
-    { key: "styles", label: "Styles" },
+    { key: "inspiration", label: "Research" },
+    { key: "styles", label: "Formats" },
     { key: "calendar", label: "Calendar" },
     { key: "brain", label: "My Brain" },
   ];
@@ -1050,10 +1050,10 @@ export function FullWorkspaceTourSim({
         urlPath={TOUR_ROUTE[screen]}
         surface="on-white"
         steps={[
-          { id: "v", label: "Voice" },
+          { id: "v", label: "Assistant" },
           { id: "p", label: "Posts" },
-          { id: "i", label: "Fast Feed" },
-          { id: "s", label: "180 Styles" },
+          { id: "i", label: "Research" },
+          { id: "s", label: "Formats" },
           { id: "c", label: "Calendar" },
           { id: "b", label: "My Brain" },
         ]}
@@ -1128,13 +1128,13 @@ export function FullWorkspaceTourSim({
           />
 
           <div className="flex-1 flex flex-col min-w-0 bg-[#FFFFFF]">
-            {/* 1. VOICE CAPTURE */}
+            {/* 1. CALLING ASSISTANT */}
             {screen === "voice" ? (
               <div className="flex-1 flex flex-col sim-pop-in">
                 <div className="h-14 px-6 border-b border-[#E2E8F0] flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 flex-wrap">
                     <span className="font-display text-[15px] font-semibold text-[#0A0A0A]">
-                      Voice Capture
+                      Calling Assistant
                     </span>
                     <div className="inline-flex bg-[#EEF4FF] p-0.5 rounded-lg border border-[#D9E4F7]">
                       <button
@@ -1146,7 +1146,7 @@ export function FullWorkspaceTourSim({
                             : "text-[#334155]"
                         }`}
                       >
-                        Record Yourself
+                        Quick Check-In
                       </button>
                       <button
                         type="button"
@@ -1158,13 +1158,13 @@ export function FullWorkspaceTourSim({
                             : "text-[#334155]"
                         } ${sim.activeTargetId === "tour-voice-call" ? "sim-target-active" : ""}`}
                       >
-                        <span>Daily AI Phone Call</span>
+                        <span>Scheduled Call</span>
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                       </button>
                     </div>
                   </div>
                   <span className="hidden sm:inline text-xs font-medium text-emerald-700">
-                    Free on all plans
+                    On your schedule
                   </span>
                 </div>
 
@@ -1172,22 +1172,23 @@ export function FullWorkspaceTourSim({
                   {voiceMode === "self" ? (
                     <div className="max-w-2xl space-y-5">
                       <h3 className="font-display text-3xl font-semibold text-[#0A0A0A]">
-                        Don’t stare at a blank page. Just talk.
+                        Feedback &amp; learning loop—only when you want it.
                       </h3>
                       <p className="text-xs sm:text-sm text-[#334155] leading-relaxed">
-                        Record a 2-minute note in your browser, get a morning AI
-                        phone call, or send a zero-login link to your CEO.
+                        Hop on a quick browser check-in, schedule your calling
+                        assistant with an optional pre-call summary, or collect
+                        input from a partner—nothing is ever forced.
                       </p>
                       <div className="rounded-xl bg-[#F7F9FC] border border-[#E2E8F0] p-4 space-y-2.5 text-xs">
                         <div className="font-mono text-[10.5px] uppercase text-emerald-700">
-                          ✓ Latest recording · 01:42 · 3 angles ready
+                          ✓ Latest check-in · 01:42 · Brain updated + 3 drafts
                         </div>
                         <div className="font-semibold text-[#0A0A0A]">
                           “Why our enterprise renewal skipped the roadmap slide”
                         </div>
                         <p className="text-[#334155]">
-                          Extracted Story, Contrarian Take, and How-To Carousel
-                          using your exact spoken cadence.
+                          Captured your feedback, updated your Brand Brain, and
+                          queued 3 approval-ready drafts in your voice.
                         </p>
                       </div>
                     </div>
@@ -1196,15 +1197,15 @@ export function FullWorkspaceTourSim({
                       <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-4">
                         <div>
                           <h3 className="font-display text-lg font-semibold text-[#0A0A0A]">
-                            Daily AI Phone Call (US +1)
+                            Scheduled Calling Assistant (US +1)
                           </h3>
                           <p className="text-xs text-[#64748B] mt-0.5">
-                            2-minute morning interview on your walk · 15-minute
-                            email preview before posting
+                            User-set cadence · Optional summary before the call
+                            · Feedback &amp; learning loop
                           </p>
                         </div>
                         <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-medium">
-                          Active ✓
+                          Your schedule ✓
                         </span>
                       </div>
                       <div className="divide-y divide-[#E2E8F0] text-xs">
@@ -1218,18 +1219,18 @@ export function FullWorkspaceTourSim({
                         </div>
                         <div className="py-3 flex items-center justify-between">
                           <span className="font-medium text-[#0A0A0A]">
-                            Schedule
+                            Your Schedule
                           </span>
                           <span className="font-medium text-[#0A0A0A]">
-                            Mon, Wed, Fri · 08:15 AM ET
+                            Mon, Thu · 08:15 AM ET (skip anytime)
                           </span>
                         </div>
                         <div className="py-3 flex items-center justify-between">
                           <span className="font-medium text-[#0A0A0A]">
-                            Before Publishing
+                            Pre-Call Summary &amp; Approval
                           </span>
                           <span className="text-[#0562EF] font-medium">
-                            15m Email preview (1-click cancel)
+                            Optional brief before call · You approve every post
                           </span>
                         </div>
                       </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  CALENDAR_TIMEZONE_OPTIONS,
   getTimezoneOption,
   VOICE_INTERVIEW_PROMPTS,
 } from "@brandtopost/config";
@@ -24,6 +25,7 @@ import {
   LinkedInPostCard,
   deriveLinkedInInitials,
 } from "../../../_components/linkedin";
+import { TimePickerField } from "../../_components/time-picker-field";
 import {
   acceptVoiceDraftAction,
   confirmPhoneVerifyCodeAction,
@@ -34,6 +36,7 @@ import {
   simulateExecVoiceReplyAction,
   startPhoneVerifyCallAction,
   triggerTestCallAction,
+  updateVoiceTimezoneAction,
   updateVoiceTranscriptAction,
 } from "../actions";
 
@@ -94,6 +97,37 @@ function format24To12(hhmm: string): string {
   const ampm = hRaw >= 12 ? "PM" : "AM";
   const h12 = hRaw % 12 || 12;
   return `${String(h12).padStart(2, "0")}:${String(mRaw).padStart(2, "0")} ${ampm}`;
+}
+
+function toTotalMinutes(hhmm: string): number {
+  const parts = hhmm.split(":").map((part) => Number.parseInt(part, 10));
+  const h = Number.isFinite(parts[0]) ? Math.min(23, Math.max(0, parts[0]!)) : 8;
+  const m = Number.isFinite(parts[1]) ? Math.min(59, Math.max(0, parts[1]!)) : 0;
+  return h * 60 + m;
+}
+
+function addMinutesTo24h(hhmm: string, deltaMins: number): string {
+  const nextTotal = Math.min(23 * 60 + 55, Math.max(0, toTotalMinutes(hhmm) + deltaMins));
+  const h = Math.floor(nextTotal / 60);
+  const m = nextTotal % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+function formatPublishGapHint(callHhmm: string, pubHhmm: string): string {
+  const diff = toTotalMinutes(pubHhmm) - toTotalMinutes(callHhmm);
+  if (diff <= 0) {
+    return "Earlier than call time · publishes right after call";
+  }
+  const hrs = Math.floor(diff / 60);
+  const mins = diff % 60;
+  if (hrs > 0 && mins > 0) return `${hrs}h ${mins}m after call`;
+  if (hrs > 0) return `${hrs}h after call`;
+  return `${mins}m after call`;
+}
+
+function normalizeTenUsDigits(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  return digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
 }
 
 function formatNationalUsInput(phoneE164: string): string {
@@ -240,15 +274,17 @@ export function VoiceStudio({
   const [otpInput, setOtpInput] = useState<string>("");
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [callAction, setCallAction] = useState<
-    "verify" | "otp" | "save" | "test" | null
+    "verify" | "otp" | "save" | "test" | "tz" | null
   >(null);
   const [callBanner, setCallBanner] = useState<string | null>(
     initialVoiceTeam.callSchedule.lastCallBanner
   );
   const [latestPreviewUrl, setLatestPreviewUrl] = useState<string | null>(null);
 
-  // Custom dropdowns ("retry" | "pubmode" | null)
-  const [openMenu, setOpenMenu] = useState<"retry" | "pubmode" | null>(null);
+  // Custom dropdowns ("retry" | "pubmode" | "tz" | null)
+  const [openMenu, setOpenMenu] = useState<"retry" | "pubmode" | "tz" | null>(
+    null
+  );
   const callPanelRef = useRef<HTMLDivElement | null>(null);
 
   const [isPending, startTransition] = useTransition();
@@ -651,7 +687,7 @@ export function VoiceStudio({
             } else {
               setPaused(true);
               showToast(
-                "Interviewer disconnected — click Start Talking to reconnect or type below."
+                "Companion disconnected — click Start Check-In to reconnect or type below."
               );
             }
           },
@@ -670,7 +706,7 @@ export function VoiceStudio({
         await client.connect({
           wsUrl,
           token: participantToken,
-          agentJoinTimeoutMs: 8000,
+          agentJoinTimeoutMs: 18000,
         });
       } else {
         await startStudioRecorderFallback();
@@ -891,7 +927,7 @@ export function VoiceStudio({
         setVoiceTeam(res.snapshot.voiceTeam);
         setActiveRecId(res.recordingId);
         setSubState("result");
-        showToast("Interview transcribed — 3 LinkedIn post angles ready");
+        showToast("Check-in captured — 3 post angles ready for your approval");
       } catch (err) {
         isFinishingRef.current = false;
         showToast(
@@ -943,7 +979,7 @@ export function VoiceStudio({
   function toggleCallDay(dayIso: number) {
     if (activeDays.includes(dayIso)) {
       if (activeDays.length === 1) {
-        showToast("Keep at least 1 active day or toggle Daily AI Call off");
+        showToast("Keep at least 1 active day or toggle Scheduled Call off");
         return;
       }
       setActiveDays(activeDays.filter((d) => d !== dayIso));
@@ -1063,11 +1099,19 @@ export function VoiceStudio({
           return;
         }
         setCallEnabled(nextEnabled);
-        showToast(
-          nextEnabled
-            ? `Saved: calls ${format24To12(callTime)}, auto-posts ${format24To12(publishTime)}`
-            : "Daily AI Phone Call paused"
-        );
+        if (overrideEnabled !== undefined) {
+          showToast(
+            nextEnabled
+              ? `Scheduled Call enabled — calls ${format24To12(callTime)} (${tzOpt.shortLabel})`
+              : "Scheduled Call paused"
+          );
+        } else {
+          showToast(
+            nextEnabled
+              ? `Saved — calls ${format24To12(callTime)} (${tzOpt.shortLabel}), auto-posts ${format24To12(publishTime)}`
+              : `Schedule saved (${format24To12(callTime)} → ${format24To12(publishTime)} ${tzOpt.shortLabel}) · toggle On when ready`
+          );
+        }
       } catch (err) {
         if (overrideEnabled !== undefined) {
           setCallEnabled(!nextEnabled);
@@ -1075,6 +1119,27 @@ export function VoiceStudio({
         const msg =
           err instanceof Error ? err.message : "Could not save call schedule.";
         showToast(msg);
+      } finally {
+        setCallAction(null);
+      }
+    });
+  }
+
+  function handleChangeTimezone(nextIana: string) {
+    setOpenMenu(null);
+    if (nextIana === ws.timezone) return;
+    setCallAction("tz");
+    startTransition(async () => {
+      try {
+        const snap = await updateVoiceTimezoneAction({ timezone: nextIana });
+        setWs(snap.ws);
+        setVoiceTeam(snap.voiceTeam);
+        const nextOpt = getTimezoneOption(nextIana);
+        showToast(`Timezone updated to ${nextOpt.shortLabel}`);
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : "Could not update timezone."
+        );
       } finally {
         setCallAction(null);
       }
@@ -1144,7 +1209,7 @@ export function VoiceStudio({
 
   function handleMintExecLink() {
     if (!execName.trim()) {
-      showToast("Enter who you are interviewing first");
+      showToast("Enter who you are asking first");
       return;
     }
     startTransition(async () => {
@@ -1209,13 +1274,32 @@ export function VoiceStudio({
     PUBLISH_MODE_OPTIONS.find((p) => p.mode === publishMode)?.label ??
     "Publish automatically";
 
+  const savedSchedule = voiceTeam.callSchedule;
+  const savedDaysKey = [...savedSchedule.activeDays].sort((a, b) => a - b).join(",");
+  const currentDaysKey = [...activeDays].sort((a, b) => a - b).join(",");
+  const hasUnsavedScheduleChanges =
+    callTime !== savedSchedule.localCallTime ||
+    publishTime !== savedSchedule.localPublishTime ||
+    currentDaysKey !== savedDaysKey ||
+    retryMins !== savedSchedule.retryDelayMins ||
+    publishMode !== savedSchedule.publishMode ||
+    autoVisual !== savedSchedule.autoVisual ||
+    tcpaConsented !== savedSchedule.tcpaConsented ||
+    normalizeTenUsDigits(phoneInput) !==
+      normalizeTenUsDigits(savedSchedule.phoneE164);
+
+  const publishBeforeOrAtCall =
+    toTotalMinutes(publishTime) <= toTotalMinutes(callTime);
+  const suggestedPublishAfterCall = addMinutesTo24h(callTime, 45);
+  const publishGapLabel = formatPublishGapHint(callTime, publishTime);
+
   return (
     <section className="flex flex-col h-full overflow-hidden bg-paper">
       {/* Top Header + 3-Mode Switcher */}
       <header className="h-14 px-7 border-b border-rule bg-paper flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-4 min-w-0 flex-wrap">
           <h1 className="font-display text-[15px] font-semibold text-ink shrink-0">
-            Voice Capture
+            Calling Assistant
           </h1>
           <div className="inline-flex bg-surface p-0.5 rounded-lg border border-[#0562EF]/15 shrink-0">
             <button
@@ -1240,7 +1324,7 @@ export function VoiceStudio({
                 <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
                 <line x1="12" x2="12" y1="19" y2="22" />
               </svg>
-              <span>Record Yourself</span>
+              <span>Quick Check-In</span>
             </button>
 
             <button
@@ -1263,7 +1347,7 @@ export function VoiceStudio({
               >
                 <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
               </svg>
-              <span>Daily AI Phone Call</span>
+              <span>Scheduled Call</span>
               {callEnabled && (
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
               )}
@@ -1290,12 +1374,12 @@ export function VoiceStudio({
                 <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
                 <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
               </svg>
-              <span>Send Link to Someone Else</span>
+              <span>Ask a Teammate</span>
             </button>
           </div>
         </div>
         <span className="hidden lg:inline text-xs text-emerald-700 font-medium shrink-0">
-          Unlimited · Free on all plans
+          Your schedule · Nothing forced
         </span>
       </header>
 
@@ -1318,10 +1402,10 @@ export function VoiceStudio({
               >
                 <path d="M12 5v14M5 12h14" />
               </svg>
-              <span>New voice interview</span>
+              <span>New check-in</span>
             </button>
 
-            {/* Compact Autopilot Call Status Row */}
+            {/* Compact Scheduled Call Status Row */}
             <button
               type="button"
               onClick={() => setMode("call")}
@@ -1334,12 +1418,12 @@ export function VoiceStudio({
                       callEnabled ? "bg-emerald-600" : "bg-muted"
                     }`}
                   />
-                  <span>Daily AI Call (+1 US)</span>
+                  <span>Scheduled Call (+1 US)</span>
                 </div>
                 <div className="text-[11px] text-muted mt-0.5 truncate">
                   {callEnabled
                     ? `${format24To12(callTime)} → Auto-post ${format24To12(publishTime)}`
-                    : "Paused"}
+                    : `Paused · ${format24To12(callTime)} → ${format24To12(publishTime)}`}
                 </div>
               </div>
               <span className="text-[11px] text-cobalt font-medium shrink-0">
@@ -1415,17 +1499,16 @@ export function VoiceStudio({
                   <div className="space-y-8">
                     <div className="pb-6 border-b border-rule space-y-1.5">
                       <div className="text-[11px] font-mono font-semibold uppercase tracking-[0.14em] text-cobalt">
-                        Voice-to-Post Interview
+                        Calling Assistant · Feedback &amp; Learning Loop
                       </div>
                       <h2 className="font-display font-semibold tracking-[-0.03em] text-4xl text-ink leading-tight">
-                        Don’t stare at a blank page. Just talk.
+                        Brief your companion on your schedule.
                       </h2>
                       <p className="text-[13px] text-ink-soft max-w-2xl leading-relaxed">
-                        Pick a topic below and hit{" "}
-                        <strong>Start Talking</strong>. An AI interviewer asks 3
-                        short follow-up questions so your best stories come out
-                        naturally — then converts your exact words into 3
-                        LinkedIn posts.
+                        Not a forced daily interview. Pick a focus below and hit{" "}
+                        <strong>Start Check-In</strong> so your marketing
+                        companion can ask 3 brief follow-ups, learn how you
+                        think, and draft 3 posts ready for your approval.
                       </p>
                     </div>
 
@@ -1498,7 +1581,7 @@ export function VoiceStudio({
                           <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
                           <line x1="12" x2="12" y1="19" y2="22" />
                         </svg>
-                        <span>Start Talking</span>
+                        <span>Start Check-In</span>
                       </button>
 
                       {voiceTeam.recordings[0] && (
@@ -1539,21 +1622,21 @@ export function VoiceStudio({
                           />
                           <span className="text-xs font-semibold text-ink">
                             {wrapUpState?.active
-                              ? "Interview complete · mic off"
+                              ? "Check-in complete · mic off"
                               : isTranscribingAudio
                                 ? "Transcribing…"
                                 : paused
-                                  ? "Interview paused"
+                                  ? "Check-in paused"
                                   : liveEngine === "connecting"
-                                    ? "Connecting to interviewer…"
+                                    ? "Connecting to your companion…"
                                     : liveEngine === "gemini-transcribe"
                                       ? "Recording your voice"
                                       : liveEngine === "gemini-live" &&
                                           agentTurnState === "speaking"
-                                        ? "Interviewer is speaking…"
+                                        ? "Companion is speaking…"
                                         : liveEngine === "gemini-live" &&
                                             agentTurnState === "thinking"
-                                          ? "Interviewer is thinking…"
+                                          ? "Companion is thinking…"
                                           : isFreestyle
                                             ? "Listening — speak freely"
                                             : "Your turn — listening"}
@@ -1632,8 +1715,8 @@ export function VoiceStudio({
                           <div className="min-w-0 space-y-0.5">
                             <div className="text-xs font-semibold text-emerald-900">
                               {wrapUpState.reason === "max_duration_reached"
-                                ? `10-minute session limit reached — generating your 3 LinkedIn posts in ${wrapUpState.secondsLeft}s…`
-                                : `Interview complete — generating your 3 LinkedIn posts in ${wrapUpState.secondsLeft}s…`}
+                                ? `10-minute session limit reached — drafting your 3 posts in ${wrapUpState.secondsLeft}s…`
+                                : `Check-in complete — drafting your 3 posts in ${wrapUpState.secondsLeft}s…`}
                             </div>
                             <div className="text-[11.5px] text-emerald-800/80">
                               Your microphone is off. Sit tight, or click Keep
@@ -1737,7 +1820,7 @@ export function VoiceStudio({
                               Question {qIdx + 1} of 3 · Answer out loud
                             </span>
                             <div
-                              aria-label="Interview question progress"
+                              aria-label="Check-in question progress"
                               className="flex items-center gap-1"
                             >
                               {[0, 1, 2].map((step) => (
@@ -1827,7 +1910,7 @@ export function VoiceStudio({
                         {liveRows.length === 0 ? (
                           <div className="text-xs text-muted italic">
                             {liveEngine === "connecting"
-                              ? "Connecting your AI interviewer…"
+                              ? "Connecting your marketing companion…"
                               : "Transcript will appear here as you speak…"}
                           </div>
                         ) : (
@@ -1840,7 +1923,7 @@ export function VoiceStudio({
                                     : "text-ink"
                                 }`}
                               >
-                                {row.speaker === "AI" ? "Interviewer" : "You"}
+                                {row.speaker === "AI" ? "Companion" : "You"}
                               </span>
                               <div
                                 className={`flex-1 ${
@@ -1963,7 +2046,7 @@ export function VoiceStudio({
                                 bodyText={fullAngleBody}
                                 engagement={{
                                   mode: "preview",
-                                  rightLabel: "From voice note",
+                                  rightLabel: "From check-in",
                                 }}
                               />
                               <button
@@ -2052,7 +2135,7 @@ export function VoiceStudio({
                   <div className="lg:col-span-7 space-y-5">
                     <div className="space-y-1.5">
                       <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted">
-                        Who are you interviewing?
+                        Who are you asking?
                       </label>
                       <input
                         type="text"
@@ -2221,11 +2304,12 @@ export function VoiceStudio({
                 <div className="pb-5 border-b border-rule flex items-center justify-between gap-4">
                   <div>
                     <h2 className="text-lg font-semibold text-ink">
-                      Daily AI Phone Call
+                      Scheduled Calling Assistant
                     </h2>
                     <p className="text-xs text-muted mt-0.5">
-                      We call your verified US (+1) phone for 2 minutes, draft
-                      your post, and publish to LinkedIn automatically.
+                      Calls only on the schedule you set—with an optional
+                      summary beforehand—as a calm feedback and learning loop.
+                      Nothing is forced.
                     </p>
                   </div>
                   <div className="flex items-center gap-2.5 shrink-0">
@@ -2353,20 +2437,83 @@ export function VoiceStudio({
 
                   {/* Row 2: Daily Call Time & Days */}
                   <div className="py-4 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
-                    <div className="sm:col-span-4">
+                    <div className="sm:col-span-4 space-y-1">
                       <div className="text-xs font-medium text-ink">
                         Call schedule
                       </div>
-                      <div className="text-[11px] text-muted mt-0.5">
-                        {tzOpt.shortLabel} · 8am–9pm TCPA
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="relative inline-block" data-dropdown-menu="tz">
+                          <button
+                            type="button"
+                            disabled={callAction === "tz"}
+                            onClick={() =>
+                              setOpenMenu(openMenu === "tz" ? null : "tz")
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-rule bg-sidebar/70 hover:border-cobalt/60 text-[10.5px] font-mono text-ink-soft hover:text-ink transition-colors cursor-pointer disabled:opacity-60"
+                          >
+                            <span>
+                              {callAction === "tz" ? "Saving…" : tzOpt.shortLabel}
+                            </span>
+                            <svg
+                              className={`w-2.5 h-2.5 text-muted transition-transform ${
+                                openMenu === "tz" ? "rotate-180 text-cobalt" : ""
+                              }`}
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                            >
+                              <path d="m6 9 6 6 6-6" />
+                            </svg>
+                          </button>
+
+                          {openMenu === "tz" && (
+                            <div className="absolute left-0 top-full mt-1.5 w-60 bg-white border border-rule rounded-xl shadow-lg py-1 z-50 text-xs sim-pop-in">
+                              <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted border-b border-rule/70">
+                                Workspace timezone
+                              </div>
+                              {CALENDAR_TIMEZONE_OPTIONS.map((opt) => (
+                                <button
+                                  key={opt.iana}
+                                  type="button"
+                                  onClick={() => handleChangeTimezone(opt.iana)}
+                                  className={`w-full text-left px-3 py-1.5 hover:bg-surface text-ink flex items-center justify-between gap-2 cursor-pointer ${
+                                    opt.iana === ws.timezone
+                                      ? "font-semibold text-cobalt bg-surface/50"
+                                      : ""
+                                  }`}
+                                >
+                                  <span className="truncate">{opt.menuLabel}</span>
+                                  {opt.iana === ws.timezone && (
+                                    <span className="text-cobalt text-[11px]">✓</span>
+                                  )}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                        <span className="text-[10.5px] text-muted">
+                          · 8am–9pm TCPA
+                        </span>
                       </div>
                     </div>
                     <div className="sm:col-span-8 flex flex-wrap items-center gap-3">
-                      <input
-                        type="time"
+                      <TimePickerField
+                        label="Scheduled call time"
                         value={callTime}
-                        onChange={(e) => setCallTime(e.target.value)}
-                        className="clean-input rounded-lg px-3 py-2 text-xs font-mono text-ink bg-white w-32"
+                        onChange={setCallTime}
+                        timezoneLabel={tzOpt.shortLabel}
+                        minHour24={8}
+                        maxHour24={20}
+                        constraintHint="8:00 AM – 9:00 PM local (TCPA)"
+                        isModified={callTime !== savedSchedule.localCallTime}
+                        presets={[
+                          { label: "08:15 AM", time24: "08:15" },
+                          { label: "09:00 AM", time24: "09:00" },
+                          { label: "11:00 AM", time24: "11:00" },
+                          { label: "02:00 PM", time24: "14:00" },
+                          { label: "05:30 PM", time24: "17:30" },
+                        ]}
                       />
                       <div className="flex items-center gap-1">
                         {CALL_DAYS.map((d) => {
@@ -2456,11 +2603,26 @@ export function VoiceStudio({
                       </div>
                     </div>
                     <div className="sm:col-span-8 flex flex-wrap items-center gap-2.5">
-                      <input
-                        type="time"
+                      <TimePickerField
+                        label="Auto-post to LinkedIn"
                         value={publishTime}
-                        onChange={(e) => setPublishTime(e.target.value)}
-                        className="clean-input rounded-lg px-3 py-2 text-xs font-mono text-ink bg-white w-32"
+                        onChange={setPublishTime}
+                        timezoneLabel={tzOpt.shortLabel}
+                        isModified={publishTime !== savedSchedule.localPublishTime}
+                        constraintHint={publishGapLabel}
+                        presets={[
+                          {
+                            label: "+45m after call",
+                            time24: addMinutesTo24h(callTime, 45),
+                          },
+                          {
+                            label: "+1h 15m after call",
+                            time24: addMinutesTo24h(callTime, 75),
+                          },
+                          { label: "09:30 AM", time24: "09:30" },
+                          { label: "12:30 PM", time24: "12:30" },
+                          { label: "05:00 PM", time24: "17:00" },
+                        ]}
                       />
                       <div className="relative" data-dropdown-menu="pubmode">
                         <button
@@ -2470,7 +2632,7 @@ export function VoiceStudio({
                               openMenu === "pubmode" ? null : "pubmode"
                             )
                           }
-                          className="clean-input rounded-lg px-3 py-2 text-xs text-ink bg-white flex items-center justify-between gap-3 cursor-pointer"
+                          className="clean-input h-10 rounded-xl px-3.5 text-xs text-ink bg-white flex items-center justify-between gap-3 cursor-pointer"
                         >
                           <span>{activePubModeLabel}</span>
                           <svg
@@ -2551,38 +2713,78 @@ export function VoiceStudio({
                   </div>
                 </div>
 
-                {/* Quiet 1-Line Summary + Actions */}
+                {/* Live Call -> Publish Timeline Preview + Actions */}
                 <div className="space-y-4">
-                  <div className="text-xs text-ink-soft leading-relaxed">
-                    {!callEnabled ? (
-                      <span>
-                        Daily AI Phone Call is currently paused. Toggle{" "}
-                        <strong className="text-ink">On</strong> above to
-                        resume.
+                  <div className="rounded-xl border border-rule bg-sidebar/60 px-4 py-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-[11.5px] font-medium">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            callEnabled ? "bg-emerald-600" : "bg-amber-500"
+                          }`}
+                        />
+                        <span
+                          className={
+                            callEnabled ? "text-emerald-800" : "text-ink"
+                          }
+                        >
+                          {callEnabled
+                            ? `Active · ${daySummary} (${tzOpt.shortLabel})`
+                            : `Paused · Previewing ${daySummary} (${tzOpt.shortLabel})`}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-mono text-muted">
+                        +1 {phoneInput || "(415) 890-4321"}
                       </span>
-                    ) : (
-                      <span>
-                        Calls{" "}
-                        <strong className="text-ink">
-                          +1 {phoneInput || "(415) 890-4321"}
-                        </strong>{" "}
-                        ({daySummary}) at{" "}
-                        <strong className="text-ink">
-                          {format24To12(callTime)}
-                        </strong>{" "}
-                        (
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-rule font-mono text-[11.5px] font-semibold text-ink">
+                        <span className="text-[10px] font-sans font-medium uppercase tracking-wider text-muted">
+                          Call
+                        </span>
+                        <span>{format24To12(callTime)}</span>
+                      </span>
+                      <span className="text-muted text-xs">→</span>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-rule font-mono text-[11.5px] font-semibold text-ink">
+                        <span className="text-[10px] font-sans font-medium uppercase tracking-wider text-muted">
+                          {publishMode === "auto" ? "Auto-post" : "15m Preview"}
+                        </span>
+                        <span>{format24To12(publishTime)}</span>
+                      </span>
+                      <span className="text-[11px] text-muted">
+                        · {publishGapLabel}
                         {retryMins > 0
-                          ? `retries in ${retryMins}m if missed`
-                          : "skips day if missed"}
-                        ) →{" "}
-                        {publishMode === "auto"
-                          ? "publishes to LinkedIn at "
-                          : "emails 15m preview cancel link, then publishes at "}
-                        <strong className="text-ink">
-                          {format24To12(publishTime)}
-                        </strong>
-                        .
+                          ? ` · retries in ${retryMins}m if missed`
+                          : " · skips day if missed"}
                       </span>
+                    </div>
+
+                    {!callEnabled && (
+                      <div className="text-[11px] text-ink-soft">
+                        Save your preferred times anytime, then toggle{" "}
+                        <strong className="text-ink">On</strong> above whenever
+                        you&apos;re ready for scheduled assistant calls.
+                      </div>
+                    )}
+
+                    {publishBeforeOrAtCall && (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-900">
+                        <span>
+                          Publish time ({format24To12(publishTime)}) is earlier
+                          than your call ({format24To12(callTime)}) — posts will
+                          schedule immediately after the call finishes.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPublishTime(suggestedPublishAfterCall)
+                          }
+                          className="px-2.5 py-1 rounded-md bg-white border border-amber-300 hover:border-amber-500 font-mono text-[10.5px] font-semibold text-amber-950 transition-colors cursor-pointer shrink-0"
+                        >
+                          Set publish to {format24To12(suggestedPublishAfterCall)}
+                        </button>
+                      </div>
                     )}
                   </div>
 
@@ -2606,14 +2808,18 @@ export function VoiceStudio({
                     </div>
                   )}
 
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     <button
                       type="button"
                       disabled={isPending}
                       onClick={() => handleSaveDailyCallSchedule()}
-                      className="px-4 py-2 rounded-lg bg-ink hover:bg-cobalt text-paper text-xs font-medium transition-colors cursor-pointer disabled:opacity-60"
+                      className={`px-4 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer disabled:opacity-60 ${
+                        hasUnsavedScheduleChanges
+                          ? "bg-cobalt hover:bg-cobalt-hover text-white shadow-sm"
+                          : "bg-ink hover:bg-cobalt text-paper"
+                      }`}
                     >
-                      Save schedule
+                      {callAction === "save" ? "Saving…" : "Save schedule"}
                     </button>
                     <button
                       type="button"
@@ -2623,6 +2829,16 @@ export function VoiceStudio({
                     >
                       {callAction === "test" ? "Dialing…" : "Test call now"}
                     </button>
+                    {hasUnsavedScheduleChanges ? (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-[11px] font-medium text-amber-800">
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                        Unsaved changes
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-medium text-emerald-700">
+                        ✓ Schedule saved
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>

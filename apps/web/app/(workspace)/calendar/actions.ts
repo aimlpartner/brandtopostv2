@@ -14,6 +14,7 @@ import {
 } from "@brandtopost/core";
 import {
   deleteWorkspacePostById,
+  flushPendingPostgresWrites,
   getOrCreateWorkspaceCoreState,
   getOrCreateWorkspacePosts,
   prependWorkspacePost,
@@ -487,6 +488,7 @@ export async function updateTimezoneAction(
     draft.timezone = input.timezone;
   });
 
+  await flushPendingPostgresWrites();
   revalidatePath("/calendar");
   revalidatePath("/posts");
   return buildCalendarSnapshot(user);

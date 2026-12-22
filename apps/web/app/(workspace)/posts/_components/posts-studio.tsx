@@ -1435,7 +1435,7 @@ export function PostsStudio({
           href="/voice"
           className="text-xs font-medium text-cobalt hover:underline transition-colors"
         >
-          Record 2-min voice note →
+          Calling Assistant →
         </Link>
       </header>
 

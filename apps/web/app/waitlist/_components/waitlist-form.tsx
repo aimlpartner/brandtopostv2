@@ -34,23 +34,15 @@ const CHALLENGES: ReadonlyArray<string> = [
 ];
 
 function buildLinkedInCopy(waitlistUrl: string): string {
-  return `I have a lot of ideas. The problem is getting them out of my head and into the world consistently.
+  return `Most marketing tools either leave you staring at a blank screen or push rigid daily routines that break the moment client work gets busy.
 
-That’s the problem we’re working on with BrandToPost.
+That’s why I’m excited about BrandToPost—an AI marketing companion built for consultants and founders.
 
-We’re building a simpler way for founders and businesses to turn everyday thoughts, voice notes and expertise into content that actually sounds like them.
+You build your Brand Brain once (ICP, competitors, voice, target market, industry—even usable inside Claude via MCP), agents research X, Facebook and LinkedIn daily for trends and formats, timely campaigns around festivals and news land in your queue, and a calling assistant checks in only on your schedule as a learning loop.
 
-Not another generic AI post generator.
+You stay the boss. Nothing is forced.
 
-A better way to capture what you know, communicate what makes you different and keep showing up.
-
-We’re opening early access.
-
-If you’ve ever thought, “I should post about this” and then never did, I’d love for you to check it out.
-
-Join the waitlist: ${waitlistUrl}
-
-Your ideas. Your voice. Your brand.`;
+Early access is open: ${waitlistUrl}`;
 }
 
 export function WaitlistForm({
@@ -302,7 +294,7 @@ export function WaitlistForm({
       linkedInText
     )}`;
     const emailSubject = "Early access to BrandToPost";
-    const emailBody = `Thought of you—BrandToPost is building a simpler way to turn everyday thoughts, voice notes and expertise into content that actually sounds like you.\n\nJoin the early-access waitlist here: ${shareUrl}`;
+    const emailBody = `Thought of you—BrandToPost is building an AI marketing companion for consultants and founders (Brand Brain usable in Claude via MCP, daily channel research, timely campaign suggestions, and flexible approval-first scheduling—nothing forced).\n\nJoin the early-access waitlist here: ${shareUrl}`;
     const mailtoHref = `mailto:?subject=${encodeURIComponent(
       emailSubject
     )}&body=${encodeURIComponent(emailBody)}`;

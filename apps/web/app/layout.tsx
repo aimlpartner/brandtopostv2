@@ -22,9 +22,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "BrandToPost | Turn Your Ideas Into Content That Sounds Like You",
+  title: "BrandToPost | Your AI Marketing Companion for Consultants & Founders",
   description:
-    "Turn your expertise, voice notes and everyday ideas into consistent brand-aware content. Create, repurpose and plan content with BrandToPost.",
+    "Your AI marketing companion for consultants and founders. Build your Brand Brain (usable in Claude via MCP), get daily channel research across X, Facebook and LinkedIn, review timely campaign ideas, and schedule on your terms—you stay the boss.",
   icons: {
     icon: "/b2plogo-icon.png",
     shortcut: "/b2plogo-icon.png",

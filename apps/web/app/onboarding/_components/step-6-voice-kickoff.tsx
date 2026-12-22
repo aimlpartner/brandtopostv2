@@ -247,10 +247,10 @@ export function Step6VoiceKickoff({
       onStateChange: (state) => {
         if (state === "agent_ready") {
           setOrbLabel("Listening · tap to stop");
-          setOrbHelper("Speak naturally — your interviewer is listening.");
+          setOrbHelper("Speak naturally — your marketing companion is listening.");
         } else if (state === "connected") {
           setOrbLabel("Connecting…");
-          setOrbHelper("Mic live — starting your interview…");
+          setOrbHelper("Mic live — starting your quick check-in…");
         }
       },
       onAudioPlaybackBlocked: (blocked) => {

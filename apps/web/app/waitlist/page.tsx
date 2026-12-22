@@ -4,17 +4,17 @@ import { WaitlistHeroShowcase } from "./_components/hero-showcase";
 import { WaitlistForm } from "./_components/waitlist-form";
 
 const EVERYDAY_MOMENTS: ReadonlyArray<string> = [
-  "You share an insight with a customer.",
-  "You explain something to your team.",
-  "You learn a lesson from a project.",
-  "You have an opinion about your industry.",
+  "Trends, algorithms and formats shift across X, Facebook and LinkedIn every week.",
+  "Festivals and relevant industry news pass before a campaign is ready.",
+  "Generic AI tools forget your ICP, competitors and voice every time you open a new chat.",
+  "Rigid daily “interviews” and forced routines break the moment client work gets busy.",
 ];
 
 const PROBLEM_BULLETS: ReadonlyArray<string> = [
-  "You know what to say, but don’t have time to write it.",
-  "AI creates posts, but they don’t sound like you.",
-  "You want to be consistent, but running your business comes first.",
-  "You have valuable expertise, but your audience rarely sees it.",
+  "You know your market, but don’t have hours to track every platform’s algorithm and trends.",
+  "AI generates posts, but without your Brand Brain they sound generic and off-positioning.",
+  "Forced daily content routines feel like homework—so consistency collapses.",
+  "You want a smart companion bringing timely campaigns, while you keep final approval.",
 ];
 
 const WHAT_WE_ARE_BUILDING: ReadonlyArray<{
@@ -24,23 +24,23 @@ const WHAT_WE_ARE_BUILDING: ReadonlyArray<{
 }> = [
   {
     num: "01",
-    title: "Capture ideas naturally",
-    body: "Voice notes, rough thoughts, links, images and everyday experiences become the starting point.",
+    title: "Build your Brand Brain",
+    body: "Capture your ICP, competitors, voice, target market and industry once—usable inside BrandToPost and directly in Claude via MCP.",
   },
   {
     num: "02",
-    title: "Build your Brand DNA",
-    body: "Your audience, expertise, positioning, personality and writing style guide your content.",
+    title: "Daily channel research",
+    body: "Agents monitor X, Facebook, LinkedIn and your industry every day for emerging trends, algorithm shifts and winning formats.",
   },
   {
     num: "03",
-    title: "Create in your voice",
-    body: "Turn one idea into useful posts, captions, carousels and other formats.",
+    title: "Timely campaigns & flexible approval",
+    body: "Review proactive campaign suggestions around festivals and news, and schedule flexibly—every post waits for your approval.",
   },
   {
     num: "04",
-    title: "Stay consistent",
-    body: "Organize, review and plan content without turning marketing into another full-time job.",
+    title: "Calling assistant on your schedule",
+    body: "Set your own check-in cadence with an optional pre-call summary—a calm feedback and learning loop, never a forced daily interview.",
   },
 ];
 
@@ -49,28 +49,28 @@ const WHO_SHOULD_JOIN: ReadonlyArray<{
   body: string;
 }> = [
   {
-    role: "Founders",
-    body: "Build your founder voice and share what you’re learning.",
-  },
-  {
     role: "Consultants",
-    body: "Make your expertise easier to discover.",
+    body: "Stay visible to ideal clients with daily channel research, timely campaigns and a companion that learns your voice without eating billable hours.",
   },
   {
-    role: "Business owners",
-    body: "Keep your business visible while running it.",
+    role: "Founders",
+    body: "Run the exact same companion journey while building your company—with your Brand Brain usable in Claude via MCP and full approval on every post.",
   },
   {
-    role: "Marketing teams",
-    body: "Bring brand voice, ideas and content workflows together.",
+    role: "Business owners & advisors",
+    body: "Keep your business showing up around real industry news and festivals without turning marketing into a rigid chore.",
+  },
+  {
+    role: "Lean marketing teams",
+    body: "Align brand context, channel research, flexible scheduling and approvals in one calm workspace.",
   },
 ];
 
 const WHY_JOIN_EARLY: ReadonlyArray<string> = [
   "Get early access as features become available.",
-  "Help shape the product through feedback.",
-  "Share the content challenges you want solved.",
-  "Explore new workflows before wider release.",
+  "Help shape your marketing companion through direct feedback.",
+  "Connect your Brand Brain to Claude via MCP from day one.",
+  "Tell us which channels and workflows matter most to your business.",
   "Get access to early-user pricing, if offered.",
 ];
 
@@ -81,22 +81,22 @@ const FAQ_ITEMS: ReadonlyArray<{
   {
     question: "What is BrandToPost?",
     answer:
-      "BrandToPost is an AI-assisted content platform being built to help founders and businesses turn their ideas, expertise and brand voice into consistent content.",
+      "BrandToPost is an AI marketing companion built for consultants and founders. You build a Brand Brain (usable in Claude via MCP), agents research X, Facebook and LinkedIn daily for trends and formats, you review campaign suggestions around festivals and news, and a user-scheduled calling assistant acts as your feedback and learning loop.",
   },
   {
     question: "Who is BrandToPost for?",
     answer:
-      "BrandToPost is designed for founders, consultants, small business owners, creators and lean marketing teams.",
+      "BrandToPost is built for consultants and founders—both follow the same calm companion journey—as well as business owners and lean teams who want consistent visibility without forced daily routines.",
   },
   {
-    question: "What makes BrandToPost different?",
+    question: "Does BrandToPost force a daily interview or auto-post without asking?",
     answer:
-      "BrandToPost focuses on capturing real ideas and applying persistent brand context, rather than relying only on one-off AI writing prompts.",
+      "Never. You stay the boss and nothing is forced. You set your own calling assistant schedule (with an optional summary before the call), and every post or campaign waits for your explicit approval before scheduling.",
   },
   {
-    question: "Is BrandToPost available?",
+    question: "Can I use my Brand Brain in Claude?",
     answer:
-      "Visitors can join the early-access waitlist to receive updates about availability and product access.",
+      "Yes. Your Brand Brain—covering your ICP, competitors, voice, target market and industry—connects directly to Claude via MCP.",
   },
 ];
 
@@ -157,19 +157,19 @@ export default function WaitlistPage() {
           <div className="max-w-6xl mx-auto px-6">
             <div className="max-w-4xl mx-auto text-center">
               <p className="font-mono text-xs uppercase tracking-[0.14em] font-semibold text-[#0562EF]">
-                FOR FOUNDERS · CREATORS · BUSINESS OWNERS
+                FOR CONSULTANTS &amp; FOUNDERS · YOU STAY THE BOSS
               </p>
 
               <h1 className="mt-5 font-display font-semibold text-4xl sm:text-6xl lg:text-[64px] leading-[1] text-[#0A0A0A] text-balance">
-                You have ideas worth sharing.{" "}
-                <span className="text-[#0562EF]">
-                  Let’s make sure they don’t stay in your head.
-                </span>
+                Your AI marketing companion.{" "}
+                <span className="text-[#0562EF]">Nothing forced.</span>
               </h1>
 
               <p className="mt-6 max-w-2xl mx-auto text-base sm:text-xl leading-relaxed text-[#0A0A0A]/65 text-balance">
-                Turn your everyday thoughts, voice notes and expertise into
-                content that sounds like you—and keeps your brand showing up.
+                Build a Brand Brain you can use in Claude via MCP, let agents
+                research your channels daily, approve timely festival and news
+                campaigns, and check in with your calling assistant only on your
+                schedule.
               </p>
 
               {/* Signup Block */}
@@ -177,7 +177,7 @@ export default function WaitlistPage() {
                 <WaitlistForm
                   variant="light"
                   leadInTitle="Get early access to BrandToPost"
-                  leadInBody="Be among the first to turn your ideas into content without starting from a blank page every time."
+                  leadInBody="Meet the marketing companion built for consultants and founders—where you always stay the boss."
                   buttonLabel="Join the waitlist →"
                   helperText="Free to join. No credit card. No spam."
                 />
@@ -185,15 +185,15 @@ export default function WaitlistPage() {
 
               {/* Three Pillars */}
               <div className="mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 font-mono text-xs uppercase tracking-wider text-[#0A0A0A]/60">
-                <span>Your voice</span>
+                <span>Your Brand Brain</span>
                 <span aria-hidden="true" className="text-[#0562EF]">
                   ·
                 </span>
-                <span>Your ideas</span>
+                <span>Daily channel research</span>
                 <span aria-hidden="true" className="text-[#0562EF]">
                   ·
                 </span>
-                <span>Your brand</span>
+                <span>You stay the boss</span>
               </div>
             </div>
 
@@ -209,8 +209,7 @@ export default function WaitlistPage() {
           <div className="max-w-6xl mx-auto px-6">
             <Reveal variant="up">
               <h2 className="font-display font-semibold text-4xl sm:text-6xl leading-[1] max-w-3xl text-balance text-[#FFFFFF]">
-                Your best content is already happening. You’re just not
-                capturing it.
+                Marketing shouldn’t feel like a second job—or a daily interview.
               </h2>
             </Reveal>
 
@@ -225,14 +224,17 @@ export default function WaitlistPage() {
                   </div>
 
                   <div className="space-y-3 text-base sm:text-lg leading-relaxed text-[#FFFFFF]/80">
-                    <p>These are the ideas that make your brand interesting.</p>
                     <p>
-                      But they stay in meetings, voice notes, conversations and
-                      your memory.
+                      You don’t need a tool forcing daily prompts or guessing
+                      without context.
+                    </p>
+                    <p>
+                      You need a marketing companion that knows your ICP and
+                      competitors, watches your channels daily, and brings
+                      ready-to-approve campaigns to you.
                     </p>
                     <p className="text-[#FFFFFF] font-semibold">
-                      Then you sit down to create content—and the blank page
-                      wins again.
+                      You stay the boss—nothing is ever forced.
                     </p>
                   </div>
                 </div>
@@ -274,8 +276,8 @@ export default function WaitlistPage() {
                   What we’re building
                 </p>
                 <h2 className="font-display font-semibold text-4xl sm:text-6xl leading-[1] text-balance text-[#0A0A0A]">
-                  Not another AI post generator. A better way to get your ideas
-                  out into the world.
+                  A marketing companion—not another daily interview or generic
+                  AI writer.
                 </h2>
               </div>
             </Reveal>
@@ -309,8 +311,8 @@ export default function WaitlistPage() {
                   Who should join?
                 </p>
                 <h2 className="font-display font-semibold text-4xl sm:text-6xl leading-[1] text-balance text-[#0A0A0A]">
-                  Built for people who have a business to grow—not a content
-                  team to manage.
+                  Built for consultants and founders who want leverage—and stay
+                  the boss.
                 </h2>
               </div>
             </Reveal>
@@ -425,13 +427,13 @@ export default function WaitlistPage() {
                 </p>
 
                 <h2 className="mt-5 font-display font-semibold text-4xl sm:text-6xl leading-[1] text-balance text-[#FFFFFF]">
-                  Stop letting good ideas go to waste.
+                  Meet the marketing companion that works on your terms.
                 </h2>
 
                 <p className="mt-5 max-w-xl mx-auto text-base sm:text-lg text-[#FFFFFF]/85 leading-relaxed">
-                  Your next great post might already be in your head, your voice
-                  notes or your last customer conversation. Let’s get it out
-                  there.
+                  Build your Brand Brain once, plug it into Claude via MCP, let
+                  agents watch your channels daily, and approve timely campaigns
+                  whenever you’re ready.
                 </p>
 
                 <div className="mt-10 max-w-lg mx-auto">
@@ -460,7 +462,7 @@ export default function WaitlistPage() {
               height={20}
               className="w-5 h-5 object-contain shrink-0 rounded"
             />
-            <span>BrandToPost · Your ideas. Your voice. Your brand.</span>
+            <span>BrandToPost · Your AI marketing companion. You stay the boss.</span>
           </div>
           <div className="flex flex-wrap items-center gap-6">
             <Link
