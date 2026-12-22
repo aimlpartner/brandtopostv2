@@ -497,31 +497,20 @@ export function WorkspaceSidebar({
 
       {/* Sidebar Footer: Clean Usage & Onboarding Link */}
       <div className="p-3 border-t border-rule/80 space-y-2.5">
-        <div
-          className={`rounded-lg p-2.5 text-[11px] border ${
-            plan === "free"
-              ? "bg-gradient-to-b from-surface/90 to-white border-cobalt/35 shadow-2xs"
-              : "bg-white border-rule"
-          }`}
-        >
+        <div className="bg-white border border-rule rounded-lg p-2.5 text-[11px]">
           <div className="flex items-center justify-between text-ink font-medium mb-1.5">
-            <span className="inline-flex items-center gap-1.5">
-              {plan === "free" ? (
-                <span className="w-1.5 h-1.5 rounded-full bg-cobalt animate-pulse shrink-0" />
-              ) : null}
-              <span>
-                {plan === "free"
-                  ? "Free Starter"
-                  : plan === "team"
-                    ? "Team Workspace"
-                    : "Pro Workspace"}
-              </span>
+            <span>
+              {plan === "free"
+                ? "Free Starter"
+                : plan === "team"
+                  ? "Team Workspace"
+                  : "Pro Workspace"}
             </span>
             <span className="font-mono text-[10px] text-muted">
               {visualsUsed}/{visualsLimit} visuals
             </span>
           </div>
-          <div className="w-full h-1.5 bg-surface rounded-full overflow-hidden">
+          <div className="w-full h-1 bg-surface rounded-full overflow-hidden">
             <div
               className={`h-full rounded-full transition-all ${
                 usagePct >= 100
@@ -536,7 +525,7 @@ export function WorkspaceSidebar({
               Calls: {callMinutesUsed}/{callMinutesLimit}m
             </span>
             {plan === "free" ? (
-              <span className="font-mono text-[10px] text-cobalt font-semibold">
+              <span className="font-mono text-[10px] text-muted">
                 {Math.max(0, visualsLimit - visualsUsed)} left
               </span>
             ) : (
@@ -567,7 +556,7 @@ export function WorkspaceSidebar({
                   window.location.assign(checkoutUrl);
                 });
               }}
-              className="mt-2.5 w-full py-1.5 px-2.5 rounded-md bg-cobalt hover:bg-cobalt-hover text-white text-[11px] font-semibold transition-colors shadow-2xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-70"
+              className="mt-2.5 w-full py-1.5 px-2.5 rounded-md bg-cobalt hover:bg-cobalt-hover text-white text-[11px] font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
             >
               {isBillingPending ? (
                 <>
@@ -575,7 +564,7 @@ export function WorkspaceSidebar({
                   <span>Opening checkout…</span>
                 </>
               ) : (
-                <span>Upgrade to Pro · $39/mo →</span>
+                <span>Upgrade to Pro · $39/mo</span>
               )}
             </button>
           ) : null}
