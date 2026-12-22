@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
+  PerformancePatternSynthesisDtoSchema,
   PostDraftJsonSchema,
   PostIdeaSuggestionsBatchSchema,
   VisualSpecSchema,
+  type BrainPerformanceMemory,
+  type PerformancePatternSynthesisDto,
   type PostDraftJson,
   type PostIdeaSuggestion,
   type VisualFormat,
@@ -56,6 +59,97 @@ export async function generateGroundedPostDraft(input: {
 
 export type GuidedPostType = "story" | "contrarian" | "howto" | "win" | "bts";
 
+export interface PerformancePromptContext {
+  summaryTakeaway: string;
+  bestVisualFormat: "pdf_deck" | "single" | "none" | null;
+  bestFormatMultiplier: number | null;
+  bestPostTypes: GuidedPostType[];
+  winningHookPatterns: string[];
+  underperformingPatterns: string[];
+  resonantTopics: string[];
+  topOutlierHooks: string[];
+}
+
+export function toPerformancePromptContext(
+  memory: BrainPerformanceMemory | null | undefined
+): PerformancePromptContext | null {
+  if (!memory || memory.enabled === false || memory.evaluatedPostsCount <= 0) {
+    return null;
+  }
+  return {
+    summaryTakeaway: memory.summaryTakeaway,
+    bestVisualFormat: memory.bestVisualFormat,
+    bestFormatMultiplier: memory.bestFormatMultiplier,
+    bestPostTypes: memory.bestPostTypes.slice(0, 3),
+    winningHookPatterns: memory.winningHookPatterns.slice(0, 4),
+    underperformingPatterns: memory.underperformingPatterns.slice(0, 3),
+    resonantTopics: memory.resonantTopics.slice(0, 4),
+    topOutlierHooks: memory.topOutliers
+      .slice(0, 3)
+      .map((item) => item.hook.slice(0, 140)),
+  };
+}
+
+export interface SynthesizePerformancePatternsInput {
+  gateway: LlmGatewayPort;
+  workspaceId: string;
+  authorDisplayName: string;
+  authorHeadline?: string;
+  activeGoals?: string[];
+  bestFormatLabel?: string | null;
+  bestFormatMultiplier?: number | null;
+  topPosts: Array<{
+    hook: string;
+    bodyExcerpt?: string;
+    format: string;
+    postType?: string;
+    impressions: number;
+    likes: number;
+    comments: number;
+    reposts: number;
+    outlier: number;
+  }>;
+  lowPosts: Array<{
+    hook: string;
+    format: string;
+    postType?: string;
+    impressions: number;
+    likes: number;
+    comments: number;
+    outlier: number;
+  }>;
+}
+
+export async function synthesizePerformancePatterns(
+  input: SynthesizePerformancePatternsInput
+): Promise<{
+  synthesis: PerformancePatternSynthesisDto;
+  modelUsed: string;
+  costMicros: number;
+}> {
+  const res = await input.gateway.generateStructured({
+    task: "performance_learner",
+    promptId: "performance-learner",
+    schema: PerformancePatternSynthesisDtoSchema,
+    variables: {
+      authorDisplayName: input.authorDisplayName,
+      authorHeadline: input.authorHeadline ?? "",
+      activeGoals: (input.activeGoals ?? []).slice(0, 4),
+      bestFormatLabel: input.bestFormatLabel ?? null,
+      bestFormatMultiplier: input.bestFormatMultiplier ?? null,
+      topPosts: input.topPosts.slice(0, 4),
+      lowPosts: input.lowPosts.slice(0, 3),
+    },
+    workspaceId: input.workspaceId,
+    correlationId: getCorrelationId(),
+  });
+  return {
+    synthesis: res.data,
+    modelUsed: res.modelUsed,
+    costMicros: res.costMicros,
+  };
+}
+
 export interface SixLayerAssemblyInput {
   gateway: LlmGatewayPort;
   workspaceId: string;
@@ -73,6 +167,7 @@ export interface SixLayerAssemblyInput {
   voiceStyleName: string;
   voiceHooks: string[];
   voiceRhythm: string[];
+  voiceExemplars?: string[];
   // Layer 4 · Optional Inspiration
   inspirationSkeleton?: string;
   // Layer 5 · Optional Company Brand DNA (Checkbox-gated)
@@ -85,6 +180,8 @@ export interface SixLayerAssemblyInput {
   brandFirstCommentCta?: string;
   // Layer 6 · Hard Guardrails
   bannedPhrases: string[];
+  // Layer 7 · Personal Performance Memory (Analytics Feedback Loop)
+  performanceMemory?: BrainPerformanceMemory | null;
 }
 
 export interface AssembledCaptionResult {
@@ -96,6 +193,12 @@ export interface AssembledCaptionResult {
 export async function assembleSixLayerCaption(
   input: SixLayerAssemblyInput
 ): Promise<AssembledCaptionResult> {
+  const cleanExemplars = (input.voiceExemplars ?? [])
+    .map((e) => e.trim().slice(0, 900))
+    .filter((e) => e.length >= 20)
+    .slice(0, 2);
+  const perfCtx = toPerformancePromptContext(input.performanceMemory);
+
   const variables: Record<string, unknown> = {
     postType: input.postType,
     topic: input.topic,
@@ -111,6 +214,7 @@ export async function assembleSixLayerCaption(
       voiceStyleName: input.voiceStyleName,
       voiceHooks: input.voiceHooks,
       voiceRhythm: input.voiceRhythm,
+      ...(cleanExemplars.length > 0 ? { voiceExemplars: cleanExemplars } : {}),
     },
     layer4Inspiration: input.inspirationSkeleton ?? null,
     brandBlend: input.brandBlend,
@@ -120,6 +224,7 @@ export async function assembleSixLayerCaption(
     brandElevatorPitch: input.brandBlend ? input.brandElevatorPitch : undefined,
     brandWebsiteUrl: input.brandBlend ? input.brandWebsiteUrl : undefined,
     bannedPhrases: input.bannedPhrases,
+    ...(perfCtx ? { performanceInsights: perfCtx } : {}),
   };
 
   const llmRes = await input.gateway.generateStructured({
@@ -217,12 +322,17 @@ export interface ArtDirectorPlanInput {
   }>;
   preferAiPlate?: boolean;
   entropyNonce?: string;
+  preferredVisualFormat?: "pdf_deck" | "single" | "none" | null;
+  preferredFormatMultiplier?: number | null;
+  performanceMemory?: BrainPerformanceMemory | null;
 }
 
 export function resolveVisualFormatChoice(input: {
   requestedFormat: "auto" | Exclude<VisualFormat, "custom_upload">;
   captionBody: string;
   customArtDirection?: string;
+  preferredVisualFormat?: "pdf_deck" | "single" | "none" | null;
+  preferredFormatMultiplier?: number | null;
 }): Exclude<VisualFormat, "custom_upload"> {
   if (input.requestedFormat !== "auto") {
     return input.requestedFormat;
@@ -231,7 +341,31 @@ export function resolveVisualFormatChoice(input: {
     /\b(1\.|3-step|5-step|playbook|breakdown|guide|lessons|how\s+to|how\s+we)\b/i.test(
       input.captionBody
     ) && !input.customArtDirection;
-  return hasListOrPlaybook ? "pdf_deck" : "single";
+  if (hasListOrPlaybook) {
+    if (
+      !input.customArtDirection &&
+      input.preferredVisualFormat === "single" &&
+      (input.preferredFormatMultiplier ?? 0) >= 1.8 &&
+      input.captionBody.length < 480
+    ) {
+      return "single";
+    }
+    return "pdf_deck";
+  }
+  if (
+    !input.customArtDirection &&
+    input.preferredVisualFormat === "pdf_deck" &&
+    (input.preferredFormatMultiplier ?? 0) >= 1.35
+  ) {
+    const blocks = input.captionBody
+      .split(/\n\s*\n/)
+      .map((b) => b.trim())
+      .filter(Boolean);
+    if (blocks.length >= 3) {
+      return "pdf_deck";
+    }
+  }
+  return "single";
 }
 
 function normalizeValidHex(raw: string | undefined, fallback: string): string {
@@ -249,10 +383,15 @@ export async function planAutonomousVisualSpec(
   spec: VisualSpec | null;
   costMicros: number;
 }> {
+  const perfCtx = toPerformancePromptContext(input.performanceMemory);
   const resolvedFormat = resolveVisualFormatChoice({
     requestedFormat: input.requestedFormat,
     captionBody: input.captionBody,
     customArtDirection: input.customArtDirection,
+    preferredVisualFormat:
+      input.preferredVisualFormat ?? perfCtx?.bestVisualFormat ?? null,
+    preferredFormatMultiplier:
+      input.preferredFormatMultiplier ?? perfCtx?.bestFormatMultiplier ?? null,
   });
 
   if (resolvedFormat === "none") {
@@ -309,6 +448,14 @@ export async function planAutonomousVisualSpec(
       avoidRecentVisuals: (input.avoidRecentVisuals ?? []).slice(0, 8),
       preferAiPlate: input.preferAiPlate ?? false,
       entropyNonce: input.entropyNonce ?? "",
+      ...(perfCtx
+        ? {
+            performanceInsights: {
+              bestVisualFormat: perfCtx.bestVisualFormat,
+              winningHookPatterns: perfCtx.winningHookPatterns,
+            },
+          }
+        : {}),
     },
     workspaceId: input.workspaceId,
     correlationId: getCorrelationId(),
@@ -380,6 +527,7 @@ export interface BrandVoiceIdeaSuggestionsInput {
   voiceHooks?: string[];
   voiceRhythm?: string[];
   excludeLabels?: string[];
+  performanceMemory?: BrainPerformanceMemory | null;
 }
 
 export async function generateBrandVoicePostIdeas(
@@ -389,6 +537,7 @@ export async function generateBrandVoicePostIdeas(
   modelUsed: string;
   costMicros: number;
 }> {
+  const perfCtx = toPerformancePromptContext(input.performanceMemory);
   const res = await input.gateway.generateStructured({
     task: "idea_suggestions",
     promptId: "idea-suggestions",
@@ -416,6 +565,7 @@ export async function generateBrandVoicePostIdeas(
       voiceHooks: (input.voiceHooks ?? []).slice(0, 4),
       voiceRhythm: (input.voiceRhythm ?? []).slice(0, 4),
       excludeLabels: (input.excludeLabels ?? []).slice(0, 16),
+      ...(perfCtx ? { performanceInsights: perfCtx } : {}),
     },
     workspaceId: input.workspaceId,
     correlationId: getCorrelationId(),

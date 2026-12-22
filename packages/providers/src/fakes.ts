@@ -308,6 +308,17 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
           );
         }
 
+        if (postType !== "howto") {
+          const perfRaw = variables.performanceInsights;
+          if (perfRaw && typeof perfRaw === "object") {
+            const bestFmt = (perfRaw as { bestVisualFormat?: unknown })
+              .bestVisualFormat;
+            if (bestFmt === "pdf_deck" || bestFmt === "single") {
+              suggestedVisualFormat = bestFmt;
+            }
+          }
+        }
+
         const hook = (blocks[0] ?? topic).slice(0, 180);
         const fullBodyText = blocks.join("\n\n");
         return {
@@ -698,6 +709,62 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
               proof: "",
             },
           ],
+        };
+      }
+      case "performance_learner": {
+        const topPosts = Array.isArray(variables.topPosts)
+          ? (variables.topPosts as Array<{
+              hook?: string;
+              format?: string;
+              outlier?: number;
+            }>)
+          : [];
+        const lowPosts = Array.isArray(variables.lowPosts)
+          ? (variables.lowPosts as Array<{ hook?: string; format?: string }>)
+          : [];
+        const bestFormatLabel =
+          typeof variables.bestFormatLabel === "string" &&
+          variables.bestFormatLabel.trim().length > 0
+            ? variables.bestFormatLabel.trim()
+            : topPosts[0]?.format || "Single Visual";
+        const bestMult =
+          typeof variables.bestFormatMultiplier === "number" &&
+          variables.bestFormatMultiplier > 1
+            ? `${variables.bestFormatMultiplier.toFixed(1)}x`
+            : "top";
+
+        const topHasDigits = topPosts.some(
+          (p) => typeof p.hook === "string" && /\d/.test(p.hook)
+        );
+        const winningHookPatterns = [
+          topHasDigits
+            ? "Lead line 1 with a concrete number or measurable before/after outcome under 60 chars"
+            : "Open directly inside a real work moment or sharp takeaway with zero warm-up",
+          `Pair concrete operator stories with ${bestFormatLabel} framing when explaining a system`,
+        ];
+        const underperformingPatterns =
+          lowPosts.length > 0
+            ? [
+                `Avoid broad or abstract ${lowPosts[0]?.format?.toLowerCase() ?? "text-only"} hooks without a specific outcome`,
+              ]
+            : [];
+        const resonantTopics = topPosts
+          .slice(0, 3)
+          .map((p) =>
+            (p.hook ?? "")
+              .replace(/[^\w\s-]/g, "")
+              .trim()
+              .slice(0, 72)
+          )
+          .filter((t) => t.length >= 4);
+        return {
+          winningHookPatterns,
+          underperformingPatterns,
+          resonantTopics:
+            resonantTopics.length > 0
+              ? resonantTopics
+              : ["Concrete operator lessons & real outcomes"],
+          summaryTakeaway: `${bestFormatLabel} posts with specific opening proof drive ${bestMult} performance across your recent LinkedIn history.`,
         };
       }
     }

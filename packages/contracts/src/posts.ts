@@ -79,6 +79,71 @@ export type PostIdeaSuggestionsBatch = z.infer<
   typeof PostIdeaSuggestionsBatchSchema
 >;
 
+export const AnalyticsDisplayFormatSchema = z.enum([
+  "Multi-Slide PDF",
+  "Single Visual",
+  "Text only",
+]);
+export type AnalyticsDisplayFormat = z.infer<
+  typeof AnalyticsDisplayFormatSchema
+>;
+
+export const PerformancePatternSynthesisDtoSchema = z.object({
+  winningHookPatterns: z.array(z.string().trim().min(4).max(160)).min(1).max(4),
+  underperformingPatterns: z
+    .array(z.string().trim().min(4).max(160))
+    .max(3)
+    .default([]),
+  resonantTopics: z.array(z.string().trim().min(3).max(120)).min(1).max(4),
+  summaryTakeaway: z.string().trim().min(8).max(240),
+});
+export type PerformancePatternSynthesisDto = z.infer<
+  typeof PerformancePatternSynthesisDtoSchema
+>;
+
+export const PerformanceOutlierPostSchema = z.object({
+  postId: z.string().nullable(),
+  externalPostId: z.string().min(1),
+  hook: z.string().min(1).max(220),
+  format: AnalyticsDisplayFormatSchema,
+  postType: PostComposerTypeSchema.optional(),
+  voice: z.string().min(1).max(100),
+  impressions: z.number().int().nonnegative(),
+  likes: z.number().int().nonnegative(),
+  comments: z.number().int().nonnegative(),
+  reposts: z.number().int().nonnegative(),
+  profileVisits: z.number().int().nonnegative().default(0),
+  outlier: z.number().nonnegative(),
+  bodyExcerpt: z.string().max(900).optional(),
+});
+export type PerformanceOutlierPost = z.infer<
+  typeof PerformanceOutlierPostSchema
+>;
+
+export const BrainPerformanceMemorySchema = z.object({
+  enabled: z.boolean().default(true),
+  lastLearnedAtIso: z.string(),
+  learningFingerprint: z.string(),
+  evaluatedPostsCount: z.number().int().nonnegative(),
+  appMatchedPostsCount: z.number().int().nonnegative(),
+  baselineScore: z.number().nonnegative(),
+  bestVisualFormat: z.enum(["pdf_deck", "single", "none"]).nullable(),
+  bestFormatMultiplier: z.number().nonnegative().nullable(),
+  bestPostTypes: z.array(PostComposerTypeSchema).max(3),
+  bestVoiceName: z.string().nullable(),
+  topOutliers: z.array(PerformanceOutlierPostSchema).max(3),
+  lowPerformers: z.array(PerformanceOutlierPostSchema).max(2),
+  winningHookPatterns: z.array(z.string()).max(5),
+  underperformingPatterns: z.array(z.string()).max(4),
+  resonantTopics: z.array(z.string()).max(5),
+  dismissedPatterns: z.array(z.string()).default([]),
+  summaryTakeaway: z.string(),
+  autoPromotedExemplarPostId: z.string().nullable().default(null),
+});
+export type BrainPerformanceMemory = z.infer<
+  typeof BrainPerformanceMemorySchema
+>;
+
 export const ConnectedLinkedInAccountSchema = z.object({
   externalTeamId: z.string().min(1),
   externalAccountId: z.string().min(1),

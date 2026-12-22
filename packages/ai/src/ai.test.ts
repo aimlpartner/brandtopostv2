@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import type { BrainPerformanceMemory } from "@brandtopost/contracts";
 import { createProviderRegistry } from "@brandtopost/providers";
 import { describe, expect, it } from "vitest";
 import {
@@ -6,6 +7,9 @@ import {
   generateGroundedPostDraft,
   loadVersionedPrompt,
   planAutonomousVisualSpec,
+  resolveVisualFormatChoice,
+  synthesizePerformancePatterns,
+  toPerformancePromptContext,
 } from "./index";
 
 describe("@brandtopost/ai", () => {
@@ -142,5 +146,131 @@ describe("@brandtopost/ai", () => {
     expect(personalPlan.spec?.fonts.displayFont).toBe("Fraunces");
     expect(personalPlan.spec?.fonts.bodyFont).toBe("DM Sans");
     expect(personalPlan.spec?.palette.accentHex).not.toBe("#D94E28");
+  });
+
+  it("synthesizes performance patterns and feeds enabled performanceMemory into writer & auto visual format", async () => {
+    const providers = createProviderRegistry("fake");
+
+    const synth = await synthesizePerformancePatterns({
+      gateway: providers.llmGateway,
+      workspaceId: "00000000-0000-4000-a000-000000000001",
+      authorDisplayName: "Arjun Mehta",
+      bestFormatLabel: "Multi-Slide PDF",
+      bestFormatMultiplier: 2.6,
+      topPosts: [
+        {
+          hook: "A 2-minute voice rant booked 6 inbound demos in 7 days.",
+          format: "Multi-Slide PDF",
+          postType: "story",
+          impressions: 24810,
+          likes: 312,
+          comments: 64,
+          reposts: 19,
+          outlier: 2.8,
+        },
+      ],
+      lowPosts: [
+        {
+          hook: "Thoughts on AI drafts",
+          format: "Text only",
+          postType: "story",
+          impressions: 2100,
+          likes: 18,
+          comments: 2,
+          outlier: 0.4,
+        },
+      ],
+    });
+    expect(synth.synthesis.winningHookPatterns.length).toBeGreaterThanOrEqual(1);
+    expect(synth.synthesis.summaryTakeaway.length).toBeGreaterThanOrEqual(8);
+
+    const enabledMemory: BrainPerformanceMemory = {
+      enabled: true,
+      lastLearnedAtIso: new Date().toISOString(),
+      learningFingerprint: "fp_test_1",
+      evaluatedPostsCount: 6,
+      appMatchedPostsCount: 4,
+      baselineScore: 12000,
+      bestVisualFormat: "pdf_deck",
+      bestFormatMultiplier: 2.4,
+      bestPostTypes: ["story", "howto"],
+      bestVoiceName: "My own voice",
+      topOutliers: [],
+      lowPerformers: [],
+      winningHookPatterns: synth.synthesis.winningHookPatterns,
+      underperformingPatterns: synth.synthesis.underperformingPatterns,
+      resonantTopics: synth.synthesis.resonantTopics,
+      dismissedPatterns: [],
+      summaryTakeaway: synth.synthesis.summaryTakeaway,
+      autoPromotedExemplarPostId: null,
+    };
+
+    expect(toPerformancePromptContext(enabledMemory)?.bestVisualFormat).toBe(
+      "pdf_deck"
+    );
+    expect(
+      toPerformancePromptContext({ ...enabledMemory, enabled: false })
+    ).toBeNull();
+
+    const adaptedCaption = await assembleSixLayerCaption({
+      gateway: providers.llmGateway,
+      workspaceId: "00000000-0000-4000-a000-000000000001",
+      postType: "story",
+      topic: "What happened after cutting onboarding steps",
+      proof: "Activation rose 44% in 10 days",
+      authorDisplayName: "Arjun Mehta",
+      authorBio: "Founder",
+      activeGoals: ["Inbound buyer DMs"],
+      voiceStyleName: "My own voice",
+      voiceHooks: ["Open cold"],
+      voiceRhythm: ["1-2 lines"],
+      voiceExemplars: [
+        "We cut 5 pricing tiers down to 2.\n\nDemo-to-paid jumped 31%.",
+      ],
+      brandBlend: false,
+      bannedPhrases: ["Delve"],
+      performanceMemory: enabledMemory,
+    });
+    expect(adaptedCaption.draft.suggestedVisualFormat).toBe("pdf_deck");
+
+    const pausedCaption = await assembleSixLayerCaption({
+      gateway: providers.llmGateway,
+      workspaceId: "00000000-0000-4000-a000-000000000001",
+      postType: "story",
+      topic: "What happened after cutting onboarding steps",
+      proof: "Activation rose 44% in 10 days",
+      authorDisplayName: "Arjun Mehta",
+      authorBio: "Founder",
+      activeGoals: ["Inbound buyer DMs"],
+      voiceStyleName: "My own voice",
+      voiceHooks: ["Open cold"],
+      voiceRhythm: ["1-2 lines"],
+      brandBlend: false,
+      bannedPhrases: ["Delve"],
+      performanceMemory: { ...enabledMemory, enabled: false },
+    });
+    expect(pausedCaption.draft.suggestedVisualFormat).toBe("single");
+
+    // Auto visual format upgrades 3+ paragraph narrative captions when pdf_deck clearly wins
+    expect(
+      resolveVisualFormatChoice({
+        requestedFormat: "auto",
+        captionBody:
+          "First paragraph insight.\n\nSecond paragraph evidence.\n\nThird paragraph takeaway.",
+        preferredVisualFormat: "pdf_deck",
+        preferredFormatMultiplier: 2.1,
+      })
+    ).toBe("pdf_deck");
+
+    // Explicit user override is always honored
+    expect(
+      resolveVisualFormatChoice({
+        requestedFormat: "single",
+        captionBody:
+          "First paragraph insight.\n\nSecond paragraph evidence.\n\nThird paragraph takeaway.",
+        preferredVisualFormat: "pdf_deck",
+        preferredFormatMultiplier: 2.1,
+      })
+    ).toBe("single");
   });
 });

@@ -408,7 +408,7 @@ export const MCP_TOOLS_CATALOG: ReadonlyArray<McpToolDescriptor> = [
   {
     name: "get_my_brain",
     description:
-      "Read the founder's 7 My Brain chapters (Identity, Voice v6 rules, Contrarian Beliefs, Story Vault, Pillars, Hard Guardrails, and Markdown notes).",
+      "Read the founder's 8 My Brain chapters (Identity, Voice v6 rules, Contrarian Beliefs, Story Vault, Pillars, Hard Guardrails, Markdown notes, and Performance Learning Loop).",
     annotations: {
       title: "Read My Brain",
       readOnlyHint: true,
@@ -430,6 +430,7 @@ export const MCP_TOOLS_CATALOG: ReadonlyArray<McpToolDescriptor> = [
             "pillars",
             "guardrails",
             "notes",
+            "performance",
           ],
           default: "all",
         },
@@ -719,6 +720,7 @@ async function executeMcpToolCall(input: {
             bannedPhrases: b.bannedPhrases,
           },
           notes: b.memoryFiles,
+          performance: b.performanceMemory ?? null,
         };
         return jsonToolContent({
           workspaceId,
@@ -737,6 +739,7 @@ async function executeMcpToolCall(input: {
         contrarianTakes: b.contrarianTakes,
         pillars: b.pillars,
         bannedPhrases: b.bannedPhrases,
+        performanceMemory: b.performanceMemory ?? null,
       });
     }
 
@@ -803,6 +806,7 @@ async function executeMcpToolCall(input: {
         formatBreakdown: analytics.formatBreakdown,
         topPatternInsight: analytics.topPatternInsight,
         topPosts: analytics.posts.slice(0, 8),
+        performanceMemory: ws.brain.performanceMemory ?? null,
       });
     }
 

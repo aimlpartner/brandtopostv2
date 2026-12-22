@@ -498,6 +498,11 @@ export async function runVisualGenerateWorkflow(input: {
     const effectiveBrandBlend =
       existing.brandBlendUsed && core.brand.companyBrandEnabled;
 
+    const activePerfMem =
+      core.brain.performanceMemory?.enabled !== false
+        ? core.brain.performanceMemory ?? null
+        : null;
+
     const planned = await planAutonomousVisualSpec({
       gateway: providers.llmGateway,
       workspaceId: input.workspaceId,
@@ -523,6 +528,9 @@ export async function runVisualGenerateWorkflow(input: {
       avoidRecentVisuals,
       preferAiPlate: recentTopTwoHadNoPlate,
       entropyNonce,
+      preferredVisualFormat: activePerfMem?.bestVisualFormat ?? null,
+      preferredFormatMultiplier: activePerfMem?.bestFormatMultiplier ?? null,
+      performanceMemory: activePerfMem,
     });
 
     if (planned.resolvedFormat === "none" || !planned.spec) {
@@ -1273,6 +1281,9 @@ export async function runPostGenerateWorkflow(input: {
     voiceStyleName: activeStyle?.name ?? "My own voice",
     voiceHooks: activeStyle?.hooks ?? [],
     voiceRhythm: activeStyle?.rhythm ?? [],
+    voiceExemplars: [core.brain.exemplar1, core.brain.exemplar2].filter(
+      (ex) => Boolean(ex && ex.trim().length > 0)
+    ),
     brandBlend: effectiveBrandBlend,
     brandName: core.brand.brandName,
     brandOneLiner: core.brand.categoryOneLiner,
@@ -1281,6 +1292,7 @@ export async function runPostGenerateWorkflow(input: {
     brandWebsiteUrl: core.brand.websiteUrl,
     brandFirstCommentCta: core.brand.firstCommentCtas,
     bannedPhrases: core.brain.bannedPhrases,
+    performanceMemory: core.brain.performanceMemory,
   });
 
   const postId = randomUUID();
@@ -1374,7 +1386,12 @@ export function buildIdeaContextKey(input: {
     ? `${input.ws.brand.brandName}|${input.ws.brand.websiteUrl}|${input.ws.brand.categoryOneLiner.slice(0, 60)}`
     : "personal-only";
   const brainSig = `${input.ws.brain.headline.slice(0, 40)}|${input.ws.brain.stories.length}`;
-  return `${input.voiceStyleId}::${brandSig}::${brainSig}`;
+  const perfSig =
+    input.ws.brain.performanceMemory?.enabled !== false &&
+    input.ws.brain.performanceMemory?.learningFingerprint
+      ? input.ws.brain.performanceMemory.learningFingerprint.slice(0, 12)
+      : "no-perf";
+  return `${input.voiceStyleId}::${brandSig}::${brainSig}::${perfSig}`;
 }
 
 export function buildGroundedFallbackIdeas(input: {
@@ -1553,7 +1570,21 @@ export function buildGroundedFallbackIdeas(input: {
   const unseen = pool.filter(
     (item) => item.label && !excluded.has(item.label.trim().toLowerCase())
   );
-  const picked = [...unseen];
+  const topLearnedType =
+    core.brain.performanceMemory?.enabled !== false
+      ? core.brain.performanceMemory?.bestPostTypes[0]
+      : undefined;
+  const orderedUnseen = topLearnedType
+    ? [
+        ...unseen.filter((item) => item.type === topLearnedType).slice(0, 1),
+        ...unseen.filter(
+          (item) =>
+            item !==
+            unseen.find((candidate) => candidate.type === topLearnedType)
+        ),
+      ]
+    : unseen;
+  const picked = [...orderedUnseen];
   for (const item of pool) {
     if (picked.length >= 4) break;
     if (!picked.some((x) => x.label.toLowerCase() === item.label.toLowerCase())) {
@@ -1637,6 +1668,7 @@ export async function runSuggestPostIdeasWorkflow(input: {
       voiceHooks: activeStyle?.hooks ?? [],
       voiceRhythm: activeStyle?.rhythm ?? [],
       excludeLabels: input.excludeLabels ?? [],
+      performanceMemory: core.brain.performanceMemory,
     });
     ideas = res.ideas;
     if (ideas.length === 0) {

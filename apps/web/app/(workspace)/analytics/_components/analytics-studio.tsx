@@ -1,6 +1,7 @@
 "use client";
 
 import type { AnalyticsRangeKey, AnalyticsSortKey } from "@brandtopost/db";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import {
@@ -372,7 +373,7 @@ export function AnalyticsStudio({
                   </div>
                 </div>
 
-                <div className="pt-4 border-t border-rule/80 space-y-2">
+                <div className="pt-4 border-t border-rule/80 space-y-3">
                   <p className="text-xs text-ink-soft leading-relaxed">
                     <strong className="text-ink">
                       {analytics.topPatternInsight.leadBold}
@@ -383,6 +384,41 @@ export function AnalyticsStudio({
                     </strong>
                     {analytics.topPatternInsight.tailText}
                   </p>
+
+                  <div className="p-3 rounded-lg bg-surface/70 border border-rule/80 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10.5px] font-semibold uppercase tracking-wider text-muted">
+                        Personal Brain Loop
+                      </span>
+                      {ws.brain.performanceMemory?.enabled === false ? (
+                        <span className="font-mono text-[10px] font-medium text-amber-700">
+                          Paused
+                        </span>
+                      ) : (ws.brain.performanceMemory?.evaluatedPostsCount ?? 0) >
+                        0 ? (
+                        <span className="font-mono text-[10px] font-medium text-emerald-700">
+                          Improving My Brain ✓
+                        </span>
+                      ) : (
+                        <span className="font-mono text-[10px] text-muted">
+                          Ready on first sync
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11.5px] text-ink-soft leading-relaxed">
+                      {ws.brain.performanceMemory &&
+                      ws.brain.performanceMemory.evaluatedPostsCount > 0
+                        ? `${ws.brain.performanceMemory.summaryTakeaway} (${ws.brain.performanceMemory.winningHookPatterns.length} learned ${ws.brain.performanceMemory.winningHookPatterns.length === 1 ? "rule" : "rules"} feeding your Co-Writer & Ideas)`
+                        : "Sync LinkedIn metrics to automatically distill winning hooks, topics, and formats into My Brain."}
+                    </p>
+                    <Link
+                      href="/brain?tab=performance"
+                      className="inline-block text-[11.5px] font-medium text-cobalt hover:underline"
+                    >
+                      Inspect learned rules in My Brain →
+                    </Link>
+                  </div>
+
                   <button
                     type="button"
                     disabled={isPending}
@@ -394,7 +430,13 @@ export function AnalyticsStudio({
                     }}
                     className="text-xs font-semibold text-cobalt hover:underline"
                   >
-                    Draft another PDF carousel →
+                    {ws.brain.performanceMemory?.enabled !== false &&
+                    ws.brain.performanceMemory?.bestVisualFormat === "single"
+                      ? "Draft another single-visual post →"
+                      : ws.brain.performanceMemory?.enabled !== false &&
+                          ws.brain.performanceMemory?.bestVisualFormat === "none"
+                        ? "Draft another text-only post →"
+                        : "Draft another PDF carousel →"}
                   </button>
                 </div>
               </div>

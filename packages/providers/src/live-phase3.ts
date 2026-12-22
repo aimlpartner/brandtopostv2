@@ -128,6 +128,37 @@ function sanitizeUrlList(raw: unknown): string[] {
 }
 
 function sanitizeTaskPayload(task: LlmTaskKind, raw: unknown): unknown {
+  if (task === "performance_learner") {
+    if (!raw || typeof raw !== "object") return raw;
+    const obj = raw as Record<string, unknown>;
+    const cleanStrArray = (val: unknown, maxItems: number, maxLen: number): string[] =>
+      Array.isArray(val)
+        ? val
+            .filter((x): x is string => typeof x === "string" && x.trim().length >= 3)
+            .map((x) => x.trim().slice(0, maxLen))
+            .slice(0, maxItems)
+        : [];
+    const winningHookPatterns = cleanStrArray(obj.winningHookPatterns, 4, 160);
+    const underperformingPatterns = cleanStrArray(obj.underperformingPatterns, 3, 160);
+    const resonantTopics = cleanStrArray(obj.resonantTopics, 4, 120);
+    const summaryRaw =
+      typeof obj.summaryTakeaway === "string" && obj.summaryTakeaway.trim().length >= 8
+        ? obj.summaryTakeaway.trim().slice(0, 240)
+        : winningHookPatterns[0] ?? "Specific lived stories with concrete numbers outperform generic updates.";
+    return {
+      winningHookPatterns:
+        winningHookPatterns.length > 0
+          ? winningHookPatterns
+          : ["Open with a specific result or concrete observation under 55 characters"],
+      underperformingPatterns,
+      resonantTopics:
+        resonantTopics.length > 0
+          ? resonantTopics
+          : ["Grounded operator lessons"],
+      summaryTakeaway: summaryRaw,
+    };
+  }
+
   if (task === "idea_suggestions") {
     const rawItems = Array.isArray(raw)
       ? raw
@@ -570,7 +601,7 @@ async function callGeminiGenerateJson<T>(input: {
 }
 
 const TASK_JSON_CONTRACT_SPECS: Record<LlmTaskKind, string> = {
-  writer: `Return JSON matching: {"hook": string (5..210 chars), "bodyBlocks": string[] (2..12 short paragraphs, no URLs, no em-dashes), "fullBodyText": string (paragraphs joined by "\\n\\n", 40..2800 chars), "extractedUrls": string[], "suggestedFirstComment": string | null, "suggestedVisualFormat": "none" | "single" | "pdf_deck", "antiSlopClean": true}.`,
+  writer: `Return JSON matching: {"hook": string (5..210 chars), "bodyBlocks": string[] (2..12 short paragraphs, no URLs, no em-dashes), "fullBodyText": string (paragraphs joined by "\\n\\n", 40..2800 chars), "extractedUrls": string[], "suggestedFirstComment": string | null, "suggestedVisualFormat": "none" | "single" | "pdf_deck", "antiSlopClean": true}. If performanceInsights is present in input JSON, apply performanceInsights.winningHookPatterns, avoid performanceInsights.underperformingPatterns, match voice cadence to layer3Voice.voiceExemplars if provided, and weight suggestedVisualFormat toward performanceInsights.bestVisualFormat when natural — NEVER copy unrelated facts from past posts into the new topic.`,
   team_rewriter: `Return JSON matching: {"hook": string (5..210 chars), "bodyBlocks": string[] (2..10 short paragraphs adapted to the teammate's roleTitle and voiceNotes), "fullBodyText": string (paragraphs joined by "\\n\\n"), "extractedUrls": string[], "suggestedFirstComment": string | null, "suggestedVisualFormat": "single", "antiSlopClean": true}.`,
   style_cloner: `Return JSON matching: {"version": 6, "vibeLabel": string, "mobileFormatting": {"targetCharsPerLine": number (30..70), "maxLinesPerParagraph": number (1..4), "hookMaxChars": number (60..210), "usesNumberedLists": boolean}, "signatureMoves": string[] (2..6 items), "hardRules": string[] (2..8 items), "antiSlopClean": true}.`,
   art_director: `You are the BrandToPost Autonomous Art Director. There are ZERO templates and ZERO fixed presets — invent an original visual direction from scratch for this post.
@@ -615,7 +646,8 @@ Return strictly valid JSON matching:
     "coverPlatePrompt": string (completely distinct 3rd art medium & physical metaphor for slide 1 cover -- zero coffee/notebook/desk cliches, STRICTLY NO text/words/letters/logos/screens)
   }
 }.`,
-  idea_suggestions: `Generate 4 original, highly specific LinkedIn post ideas strictly grounded in the user's real brand (brandName, brandOneLiner, brandWhyNow, brandElevatorPitch, brandDocsExcerpt, verifiedStats), personal context (authorDisplayName, authorHeadline, authorBio, activeGoals, stories, contrarianTakes, pillars), and currently selected voice style (voiceStyleName, voiceTag, voiceHooks, voiceRhythm). NEVER output generic BrandToPost or unrelated SaaS filler ("Customer call lesson", "Pricing simplification win", "3-step writing system", "2-minute voice rant", "daily AI templates", "blank AI prompt boxes") unless the user's brand literally builds that. Avoid repeating any label in excludeLabels. Mix post types across "story", "contrarian", "howto", "win", "bts". For "proof", ONLY include a verified stat/detail present in the input or leave "" (empty string) — NEVER fabricate fake numbers. Return strictly valid JSON matching: {"ideas": Array<{"label": string (crisp 2..5 word chip label, <=40 chars), "type": "story" | "contrarian" | "howto" | "win" | "bts", "topic": string (1 sharp sentence tailored to their brand/domain & voice, 12..220 chars), "proof": string (real detail from input or "")}>} with 4 items.`,
+  idea_suggestions: `Generate 4 original, highly specific LinkedIn post ideas strictly grounded in the user's real brand (brandName, brandOneLiner, brandWhyNow, brandElevatorPitch, brandDocsExcerpt, verifiedStats), personal context (authorDisplayName, authorHeadline, authorBio, activeGoals, stories, contrarianTakes, pillars), and currently selected voice style (voiceStyleName, voiceTag, voiceHooks, voiceRhythm). If performanceInsights is provided, bias your ideas toward performanceInsights.resonantTopics, performanceInsights.bestPostTypes, and performanceInsights.winningHookPatterns while avoiding performanceInsights.underperformingPatterns. NEVER output generic BrandToPost or unrelated SaaS filler ("Customer call lesson", "Pricing simplification win", "3-step writing system", "2-minute voice rant", "daily AI templates", "blank AI prompt boxes") unless the user's brand literally builds that. Avoid repeating any label in excludeLabels. Mix post types across "story", "contrarian", "howto", "win", "bts". For "proof", ONLY include a verified stat/detail present in the input or leave "" (empty string) — NEVER fabricate fake numbers. Return strictly valid JSON matching: {"ideas": Array<{"label": string (crisp 2..5 word chip label, <=40 chars), "type": "story" | "contrarian" | "howto" | "win" | "bts", "topic": string (1 sharp sentence tailored to their brand/domain & voice, 12..220 chars), "proof": string (real detail from input or "")}>} with 4 items.`,
+  performance_learner: `Analyze this specific user's topPosts vs lowPosts and format metrics (bestFormatLabel, bestFormatMultiplier) to distill concrete personal LinkedIn writing rules. Never invent numbers or generic advice; ground every rule in the supplied hooks, excerpts, formats, and metrics. Return strictly valid JSON matching: {"winningHookPatterns": string[] (1..4 concise actionable hook/structure patterns <=140 chars), "underperformingPatterns": string[] (0..3 patterns to avoid based on lowPosts <=140 chars), "resonantTopics": string[] (1..4 specific themes/angles that earned highest reach/comments <=110 chars), "summaryTakeaway": string (1 crisp sentence <=220 chars summarizing what works best for this person)}.`,
 };
 
 export class GeminiLlmGatewayAdapter implements LlmGatewayPort {
@@ -638,7 +670,8 @@ export class GeminiLlmGatewayAdapter implements LlmGatewayPort {
       req.task === "idea_suggestions" ||
       req.task === "art_director" ||
       req.task === "style_cloner" ||
-      req.task === "brain_synthesizer";
+      req.task === "brain_synthesizer" ||
+      req.task === "performance_learner";
 
     const failoverChain =
       req.task === "starter_posts"

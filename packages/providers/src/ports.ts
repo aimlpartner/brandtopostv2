@@ -23,7 +23,8 @@ export type LlmTaskKind =
   | "team_rewriter"
   | "brain_synthesizer"
   | "starter_posts"
-  | "idea_suggestions";
+  | "idea_suggestions"
+  | "performance_learner";
 
 export interface SocialPublisherPort {
   createAuthUrl(input: {

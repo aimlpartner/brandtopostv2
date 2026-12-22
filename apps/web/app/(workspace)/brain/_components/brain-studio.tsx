@@ -21,11 +21,15 @@ import {
   addBannedPhraseAction,
   addBrainStoryAction,
   addContrarianTakeAction,
+  dismissBrainPerformancePatternAction,
   draftPostFromStoryAction,
   getWorkspaceCoreStateAction,
+  promoteOutlierToExemplarAction,
+  refreshBrainPerformanceMemoryAction,
   removeBannedPhraseAction,
   removeContrarianTakeAction,
   syncLinkedInBrainAction,
+  toggleBrainPerformanceLearningAction,
   toggleHardRuleAction,
   updateBrainExemplarsAction,
   updateBrainIdentityAction,
@@ -40,7 +44,8 @@ type BrainChapterKey =
   | "stories"
   | "pillars"
   | "guardrails"
-  | "notes";
+  | "notes"
+  | "performance";
 
 const BRAIN_CHAPTERS: Array<{ key: BrainChapterKey; label: string }> = [
   { key: "identity", label: "01 · Identity & Story Arc" },
@@ -50,6 +55,7 @@ const BRAIN_CHAPTERS: Array<{ key: BrainChapterKey; label: string }> = [
   { key: "pillars", label: "05 · Pillars & My Readers" },
   { key: "guardrails", label: "06 · Hard Guardrails" },
   { key: "notes", label: "07 · Notes & Sources (.md)" },
+  { key: "performance", label: "08 · Performance Loop" },
 ];
 
 const GOAL_OPTIONS = [
@@ -130,6 +136,23 @@ export function BrainStudio({
     const t = window.setTimeout(() => setToastMsg(null), 3000);
     return () => window.clearTimeout(t);
   }, [toastMsg]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const tab = new URLSearchParams(window.location.search).get("tab");
+    if (
+      tab === "identity" ||
+      tab === "voice" ||
+      tab === "beliefs" ||
+      tab === "stories" ||
+      tab === "pillars" ||
+      tab === "guardrails" ||
+      tab === "notes" ||
+      tab === "performance"
+    ) {
+      setActivePage(tab);
+    }
+  }, []);
 
   // Realtime SSE listener (Zero polling)
   useEffect(() => {
@@ -362,6 +385,69 @@ export function BrainStudio({
     });
   };
 
+  const perfLearnProgress = useTimedStageProgress([
+    { upToPercent: 35, label: "Syncing LinkedIn post metrics…" },
+    { upToPercent: 75, label: "Comparing top vs. low performers…" },
+    { upToPercent: 95, label: "Updating My Brain rules…" },
+  ]);
+
+  const handleRefreshPerformanceMemory = () => {
+    void perfLearnProgress.runWithProgress(async () => {
+      try {
+        const updated = await refreshBrainPerformanceMemoryAction();
+        setWs(updated);
+        const count = updated.brain.performanceMemory?.evaluatedPostsCount ?? 0;
+        showToast(
+          count > 0
+            ? `Analyzed ${count} LinkedIn ${count === 1 ? "post" : "posts"} & updated My Brain`
+            : "No synced LinkedIn metrics yet — publish or sync posts first"
+        );
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : "Could not analyze performance right now — try again."
+        );
+      }
+    });
+  };
+
+  const handleTogglePerformanceLearning = () => {
+    const nextEnabled = !(ws.brain.performanceMemory?.enabled ?? true);
+    startTransition(async () => {
+      const updated = await toggleBrainPerformanceLearningAction({
+        enabled: nextEnabled,
+      });
+      setWs(updated);
+      showToast(
+        nextEnabled
+          ? "Performance learning loop enabled for future posts & ideas"
+          : "Performance learning loop paused"
+      );
+    });
+  };
+
+  const handleDismissPerformancePattern = (pattern: string) => {
+    startTransition(async () => {
+      const updated = await dismissBrainPerformancePatternAction({ pattern });
+      setWs(updated);
+      showToast("Dismissed learned rule — won't be suggested again");
+    });
+  };
+
+  const handlePromoteOutlierExemplar = (externalPostId: string) => {
+    startTransition(async () => {
+      const updated = await promoteOutlierToExemplarAction({
+        externalPostId,
+        slot: ws.brain.exemplar1.trim() ? 2 : 1,
+      });
+      setWs(updated);
+      setExemplar1(updated.brain.exemplar1);
+      setExemplar2(updated.brain.exemplar2);
+      showToast("Pinned top performer into your Voice Exemplars");
+    });
+  };
+
   const activeRulesCount = ws.brain.hardRules.filter((r) => r.active).length;
   const safeAvatarUrl =
     ws.brain.avatarUrl && !ws.brain.avatarUrl.includes("pravatar.cc")
@@ -400,7 +486,7 @@ export function BrainStudio({
             {linkedinConnected
               ? `${ws.brain.analyzedPostsCount} LinkedIn posts analyzed`
               : "LinkedIn not connected"}{" "}
-            · 7 chapters
+            · 8 chapters
           </span>
         </div>
         <div className="flex items-center gap-2.5 shrink-0">
@@ -542,7 +628,7 @@ export function BrainStudio({
                 <div className="pb-5 border-b border-rule flex flex-wrap items-end justify-between gap-4">
                   <div>
                     <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
-                      Page 01 / 07
+                      Page 01 / 08
                     </div>
                     <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                       Personal Identity &amp; Story Arc
@@ -837,7 +923,7 @@ export function BrainStudio({
                 <div className="pb-5 border-b border-rule flex flex-wrap items-end justify-between gap-4">
                   <div>
                     <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
-                      Page 02 / 07
+                      Page 02 / 08
                     </div>
                     <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                       Voice Fingerprint (Compiled Spec v6)
@@ -1024,7 +1110,7 @@ export function BrainStudio({
               <div className="space-y-8">
                 <div className="pb-5 border-b border-rule">
                   <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
-                    Page 03 / 07
+                    Page 03 / 08
                   </div>
                   <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                     Beliefs &amp; Contrarian Point of View
@@ -1155,7 +1241,7 @@ export function BrainStudio({
                 <div className="pb-5 border-b border-rule flex flex-wrap items-end justify-between gap-4">
                   <div>
                     <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
-                      Page 04 / 07
+                      Page 04 / 08
                     </div>
                     <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                       Personal Story &amp; Lived Proof Vault
@@ -1294,7 +1380,7 @@ export function BrainStudio({
               <div className="space-y-8">
                 <div className="pb-5 border-b border-rule">
                   <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
-                    Page 05 / 07
+                    Page 05 / 08
                   </div>
                   <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                     Content Pillars &amp; My Readers
@@ -1390,7 +1476,7 @@ export function BrainStudio({
               <div className="space-y-8">
                 <div className="pb-5 border-b border-rule">
                   <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
-                    Page 06 / 07
+                    Page 06 / 08
                   </div>
                   <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                     Hard Guardrails (&ldquo;Not For Me&rdquo;)
@@ -1518,7 +1604,7 @@ export function BrainStudio({
                 <div className="pb-5 border-b border-rule flex flex-wrap items-end justify-between gap-4">
                   <div>
                     <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
-                      Page 07 / 07
+                      Page 07 / 08
                     </div>
                     <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
                       Personal Notes &amp; Memory Files (.md)
@@ -1625,6 +1711,18 @@ export function BrainStudio({
                     </div>
                     <div className="py-2.5 flex items-center justify-between">
                       <span className="font-medium text-ink">
+                        Performance Learning Loop (analytics/what-works.md)
+                      </span>
+                      <span className="font-mono text-muted">
+                        {ws.brain.performanceMemory?.enabled === false
+                          ? "Paused"
+                          : (ws.brain.performanceMemory?.evaluatedPostsCount ?? 0) > 0
+                            ? `Active · ${ws.brain.performanceMemory?.evaluatedPostsCount} posts learned`
+                            : "Awaiting synced posts"}
+                      </span>
+                    </div>
+                    <div className="py-2.5 flex items-center justify-between">
+                      <span className="font-medium text-ink">
                         MCP External Read/Write Access (Claude / ChatGPT)
                       </span>
                       <span className="font-mono text-emerald-700">
@@ -1634,13 +1732,382 @@ export function BrainStudio({
                   </div>
                 </div>
 
-                <div className="pt-4 flex justify-start">
+                <div className="pt-4 flex justify-between">
                   <button
                     type="button"
                     onClick={() => switchChapter("guardrails")}
                     className="text-xs font-medium text-muted hover:text-ink"
                   >
                     ← 06 · Hard Guardrails
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchChapter("performance")}
+                    className="text-xs font-medium text-ink hover:text-cobalt"
+                  >
+                    Next: 08 · Performance Loop →
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* PAGE 08: PERFORMANCE LEARNING LOOP (ANALYTICS -> PERSONAL BRAIN) */}
+            {activePage === "performance" && (
+              <div className="space-y-8">
+                <div className="pb-5 border-b border-rule flex flex-wrap items-end justify-between gap-4">
+                  <div>
+                    <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-cobalt">
+                      Page 08 / 08
+                    </div>
+                    <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink mt-1">
+                      Performance Learning Loop
+                    </h2>
+                    <p className="text-xs text-muted mt-1">
+                      Automatically compares your synced LinkedIn post analytics
+                      against your published drafts and feeds what works back
+                      into your Co-Writer, Idea Engine, and Visual Format
+                      selector.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={isPending || perfLearnProgress.isRunning}
+                      onClick={handleRefreshPerformanceMemory}
+                      className="px-3 py-1.5 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors disabled:opacity-75 inline-flex items-center gap-1.5"
+                    >
+                      {perfLearnProgress.isRunning ? (
+                        <>
+                          <CircularProgressSpinner
+                            percent={perfLearnProgress.progress.percent}
+                            size="xs"
+                            tone="light"
+                          />
+                          <span>Analyzing…</span>
+                        </>
+                      ) : (
+                        "Analyze performance now"
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live Master Switch */}
+                <div className="py-4 px-5 rounded-xl bg-white border border-rule flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-[13px] font-semibold text-ink">
+                      Auto-tune posts, ideas &amp; visual format from LinkedIn
+                      analytics
+                    </div>
+                    <div className="text-xs text-muted mt-0.5">
+                      When on, winning hook patterns, resonant topics, and
+                      format lift automatically guide new drafts and
+                      analytics/what-works.md.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={ws.brain.performanceMemory?.enabled ?? true}
+                    disabled={isPending}
+                    onClick={handleTogglePerformanceLearning}
+                    className={`toggle-track shrink-0 ${
+                      (ws.brain.performanceMemory?.enabled ?? true) ? "on" : ""
+                    }`}
+                  >
+                    <span className="toggle-thumb" />
+                  </button>
+                </div>
+
+                {!ws.brain.performanceMemory ||
+                ws.brain.performanceMemory.evaluatedPostsCount === 0 ? (
+                  <div className="rounded-xl border border-rule bg-white p-7 space-y-3">
+                    <div className="text-sm font-semibold text-ink">
+                      No post performance learned yet
+                    </div>
+                    <p className="text-xs text-muted leading-relaxed max-w-2xl">
+                      Once your LinkedIn posts have synced metrics (impressions,
+                      likes, comments, or reposts), BrandToPost evaluates your
+                      top outliers against your personal baseline, identifies
+                      which visual formats and post types resonate most, and
+                      surfaces every learned rule right here for your review.
+                    </p>
+                    <div className="flex items-center gap-3 pt-1">
+                      <button
+                        type="button"
+                        disabled={isPending || perfLearnProgress.isRunning}
+                        onClick={handleRefreshPerformanceMemory}
+                        className="px-3.5 py-2 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors"
+                      >
+                        Run first performance analysis
+                      </button>
+                      <Link
+                        href="/analytics"
+                        className="text-xs font-medium text-ink-soft hover:text-ink"
+                      >
+                        Open LinkedIn Analytics →
+                      </Link>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {/* KPI Strip */}
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 lg:gap-0 lg:divide-x divide-rule pb-6 border-b border-rule">
+                      <div className="lg:pr-6">
+                        <div className="text-[11px] font-medium text-muted uppercase tracking-wider">
+                          Posts Evaluated
+                        </div>
+                        <div className="font-mono text-2xl font-semibold text-ink mt-1">
+                          {ws.brain.performanceMemory.evaluatedPostsCount}
+                        </div>
+                        <div className="text-xs text-muted mt-0.5">
+                          {ws.brain.performanceMemory.appMatchedPostsCount}{" "}
+                          matched to app drafts
+                        </div>
+                      </div>
+                      <div className="lg:px-6">
+                        <div className="text-[11px] font-medium text-muted uppercase tracking-wider">
+                          Winning Visual Format
+                        </div>
+                        <div className="font-mono text-xl font-semibold text-ink mt-1">
+                          {ws.brain.performanceMemory.bestVisualFormat ===
+                          "pdf_deck"
+                            ? "Multi-Slide PDF"
+                            : ws.brain.performanceMemory.bestVisualFormat ===
+                                "single"
+                              ? "Single Visual"
+                              : ws.brain.performanceMemory.bestVisualFormat ===
+                                  "none"
+                                ? "Text-Only"
+                                : "Balanced"}
+                        </div>
+                        <div className="text-xs text-emerald-700 font-medium mt-0.5">
+                          {ws.brain.performanceMemory.bestFormatMultiplier &&
+                          ws.brain.performanceMemory.bestFormatMultiplier > 1
+                            ? `${ws.brain.performanceMemory.bestFormatMultiplier.toFixed(1)}× format lift`
+                            : "Guiding Auto format"}
+                        </div>
+                      </div>
+                      <div className="lg:px-6">
+                        <div className="text-[11px] font-medium text-muted uppercase tracking-wider">
+                          Top Post Types
+                        </div>
+                        <div className="font-mono text-xl font-semibold text-ink mt-1 capitalize">
+                          {ws.brain.performanceMemory.bestPostTypes.length > 0
+                            ? ws.brain.performanceMemory.bestPostTypes.join(
+                                ", "
+                              )
+                            : "Balanced"}
+                        </div>
+                        <div className="text-xs text-muted mt-0.5">
+                          Weighted in Idea Engine
+                        </div>
+                      </div>
+                      <div className="lg:pl-6">
+                        <div className="text-[11px] font-medium text-muted uppercase tracking-wider">
+                          Personal Baseline
+                        </div>
+                        <div className="font-mono text-2xl font-semibold text-ink mt-1">
+                          {ws.brain.performanceMemory.baselineScore.toLocaleString()}
+                        </div>
+                        <div className="text-xs text-muted mt-0.5">
+                          Composite reach + engagement
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Summary Takeaway */}
+                    <div className="p-4 rounded-xl bg-surface/70 border border-rule flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <div className="text-[10.5px] font-semibold uppercase tracking-wider text-cobalt">
+                          Distilled System Takeaway
+                        </div>
+                        <p className="text-[13.5px] font-medium text-ink leading-relaxed">
+                          {ws.brain.performanceMemory.summaryTakeaway}
+                        </p>
+                      </div>
+                      {ws.brain.performanceMemory.lastLearnedAtIso && (
+                        <span className="font-mono text-[10.5px] text-muted shrink-0">
+                          Updated{" "}
+                          {new Date(
+                            ws.brain.performanceMemory.lastLearnedAtIso
+                          ).toLocaleDateString("en-US", {
+                            month: "short",
+                            day: "2-digit",
+                          })}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* 2-Column Learned Rules */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                      <div className="space-y-3">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-800">
+                          Winning Hook &amp; Writing Patterns (Active)
+                        </div>
+                        {ws.brain.performanceMemory.winningHookPatterns
+                          .length === 0 ? (
+                          <p className="text-xs text-muted">
+                            All learned winning patterns were dismissed. Click
+                            &ldquo;Analyze performance now&rdquo; after more
+                            posts sync.
+                          </p>
+                        ) : (
+                          <div className="divide-y divide-rule/70 border-y border-rule">
+                            {ws.brain.performanceMemory.winningHookPatterns.map(
+                              (pattern) => (
+                                <div
+                                  key={pattern}
+                                  className="py-2.5 flex items-start justify-between gap-3 text-[13px]"
+                                >
+                                  <span className="text-ink leading-relaxed">
+                                    {pattern}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={isPending}
+                                    onClick={() =>
+                                      handleDismissPerformancePattern(pattern)
+                                    }
+                                    className="text-xs text-muted hover:text-red-700 shrink-0"
+                                    title="Dismiss learned rule"
+                                  >
+                                    ✕
+                                  </button>
+                                </div>
+                              )
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="space-y-5">
+                        <div className="space-y-3">
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-red-800">
+                            Patterns That Underperformed (Avoided)
+                          </div>
+                          {ws.brain.performanceMemory.underperformingPatterns
+                            .length === 0 ? (
+                            <p className="text-xs text-muted">
+                              Needs at least 3 mature posts (&ge;24h old) with
+                              clear variance before flagging underperforming
+                              patterns.
+                            </p>
+                          ) : (
+                            <div className="divide-y divide-rule/70 border-y border-rule">
+                              {ws.brain.performanceMemory.underperformingPatterns.map(
+                                (pattern) => (
+                                  <div
+                                    key={pattern}
+                                    className="py-2.5 flex items-start justify-between gap-3 text-[13px]"
+                                  >
+                                    <span className="text-ink-soft leading-relaxed">
+                                      {pattern}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      disabled={isPending}
+                                      onClick={() =>
+                                        handleDismissPerformancePattern(pattern)
+                                      }
+                                      className="text-xs text-muted hover:text-red-700 shrink-0"
+                                      title="Dismiss learned rule"
+                                    >
+                                      ✕
+                                    </button>
+                                  </div>
+                                )
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {ws.brain.performanceMemory.resonantTopics.length >
+                          0 && (
+                          <div className="space-y-2.5">
+                            <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                              Resonant Topics &amp; Angles
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {ws.brain.performanceMemory.resonantTopics.map(
+                                (topic) => (
+                                  <span
+                                    key={topic}
+                                    className="px-2.5 py-1 rounded-full bg-surface border border-rule text-xs text-ink"
+                                  >
+                                    {topic}
+                                  </span>
+                                )
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Top Outliers Feeding Your System */}
+                    {ws.brain.performanceMemory.topOutliers.length > 0 && (
+                      <div className="pt-4 border-t border-rule space-y-3">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                          Top Outlier Posts Feeding Your System
+                        </div>
+                        <div className="divide-y divide-rule/70 border-y border-rule">
+                          {ws.brain.performanceMemory.topOutliers.map((row) => (
+                            <div
+                              key={row.externalPostId}
+                              className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                            >
+                              <div className="space-y-1 min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-mono text-[11px] font-semibold text-emerald-700">
+                                    {row.outlier.toFixed(1)}× outlier
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded bg-surface text-[10.5px] font-medium text-ink">
+                                    {row.format}
+                                  </span>
+                                  {row.postType && (
+                                    <span className="font-mono text-[10.5px] text-muted uppercase">
+                                      {row.postType}
+                                    </span>
+                                  )}
+                                  <span className="font-mono text-[11px] text-muted">
+                                    {row.impressions > 0
+                                      ? `${row.impressions.toLocaleString()} views · `
+                                      : ""}
+                                    {row.likes} likes · {row.comments} comments
+                                  </span>
+                                </div>
+                                <div className="text-[13.5px] font-medium text-ink">
+                                  {row.hook}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={isPending}
+                                onClick={() =>
+                                  handlePromoteOutlierExemplar(
+                                    row.externalPostId
+                                  )
+                                }
+                                className="px-3 py-1.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-medium text-ink shrink-0 transition-colors"
+                              >
+                                Pin as Voice Exemplar
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                <div className="pt-4 flex justify-start">
+                  <button
+                    type="button"
+                    onClick={() => switchChapter("notes")}
+                    className="text-xs font-medium text-muted hover:text-ink"
+                  >
+                    ← 07 · Notes &amp; Sources (.md)
                   </button>
                 </div>
               </div>

@@ -1,14 +1,23 @@
 import { randomUUID } from "node:crypto";
 import {
   getOrCreateWorkspaceAnalyticsState,
+  getOrCreateWorkspaceCoreState,
   getOrCreateWorkspacePosts,
+  updateWorkspaceCoreState,
   updateWorkspacePostById,
 } from "@brandtopost/db";
 import { describe, expect, it } from "vitest";
 import {
+  dismissBrainPerformancePatternWorkflow,
   runDailyAnalyticsSyncCronWorkflow,
+  runLearnFromWorkspaceAnalyticsWorkflow,
   runSyncWorkspaceAnalyticsWorkflow,
+  toggleBrainPerformanceLearningWorkflow,
 } from "../analytics/workflows";
+import {
+  runPostGenerateWorkflow,
+  runSuggestPostIdeasWorkflow,
+} from "../posts/workflows";
 import {
   buildScheduledUtcIso,
   parseTimePillTo24h,
@@ -194,5 +203,96 @@ describe("Phase 4 Publishing, Sweeper, Webhooks & Analytics", () => {
 
     const cronRes = await runDailyAnalyticsSyncCronWorkflow();
     expect(cronRes.workspacesSynced).toBeGreaterThanOrEqual(1);
+  });
+
+  it("closes the analytics-to-Brain learning loop, respects dismissals & toggles, and feeds generation", async () => {
+    const workspaceId = randomUUID();
+    const initialCore = getOrCreateWorkspaceCoreState({
+      workspaceId,
+      ownerUserId: "user_loop",
+      fullName: "Arjun Mehta",
+    });
+    const manualExemplar1 = initialCore.brain.exemplar1;
+
+    // 1. Sync analytics -> automatically learns performance memory & updates analytics/what-works.md
+    await runSyncWorkspaceAnalyticsWorkflow({ workspaceId, days: 30 });
+
+    const learnedCore = getOrCreateWorkspaceCoreState({
+      workspaceId,
+      ownerUserId: "user_loop",
+      fullName: "Arjun Mehta",
+    });
+    const mem = learnedCore.brain.performanceMemory;
+    expect(mem).toBeTruthy();
+    expect(mem!.enabled).toBe(true);
+    expect(mem!.evaluatedPostsCount).toBeGreaterThan(0);
+    expect(mem!.topOutliers.length).toBeGreaterThan(0);
+    expect(mem!.winningHookPatterns.length).toBeGreaterThan(0);
+    expect(mem!.bestVisualFormat).toBe("pdf_deck");
+    expect(learnedCore.brain.memoryFiles["analytics/what-works.md"]).toContain(
+      "LinkedIn Performance Memory"
+    );
+    // Must not overwrite existing manual exemplar1
+    expect(learnedCore.brain.exemplar1).toBe(manualExemplar1);
+
+    // 2. Dismissing a learned pattern removes it and prevents re-adding on re-learn
+    const patternToDismiss = mem!.winningHookPatterns[0]!;
+    const afterDismiss = dismissBrainPerformancePatternWorkflow({
+      workspaceId,
+      pattern: patternToDismiss,
+    });
+    expect(afterDismiss.brain.performanceMemory?.winningHookPatterns).not.toContain(
+      patternToDismiss
+    );
+    expect(afterDismiss.brain.performanceMemory?.dismissedPatterns).toContain(
+      patternToDismiss
+    );
+
+    const relearned = await runLearnFromWorkspaceAnalyticsWorkflow({
+      workspaceId,
+      forceRefresh: true,
+    });
+    expect(relearned?.winningHookPatterns).not.toContain(patternToDismiss);
+
+    // 3. Auto visual format & idea suggestions consume learned performance memory
+    const generated = await runPostGenerateWorkflow({
+      workspaceId,
+      postType: "story",
+      topic: "What happened when we cut onboarding fields from 12 to 3",
+      proof: "Activation lifted 44% in 10 days",
+      brandBlend: false,
+      requestedVisualFormat: "auto",
+    });
+    expect(generated.visualFormat).toBe("pdf_deck");
+
+    const ideasRes = await runSuggestPostIdeasWorkflow({
+      workspaceId,
+      brandBlend: false,
+      forceRefresh: true,
+    });
+    expect(ideasRes.ideas.length).toBeGreaterThan(0);
+
+    // 4. Toggling learning off disables performance injection cleanly
+    const paused = toggleBrainPerformanceLearningWorkflow({
+      workspaceId,
+      enabled: false,
+    });
+    expect(paused.brain.performanceMemory?.enabled).toBe(false);
+
+    // Clear exemplar2 so we can verify empty slot promotion when re-enabled
+    updateWorkspaceCoreState(workspaceId, (draft) => {
+      draft.brain.exemplar2 = "";
+    });
+    toggleBrainPerformanceLearningWorkflow({ workspaceId, enabled: true });
+    await runLearnFromWorkspaceAnalyticsWorkflow({
+      workspaceId,
+      forceRefresh: true,
+    });
+    const afterPromote = getOrCreateWorkspaceCoreState({
+      workspaceId,
+      ownerUserId: "user_loop",
+      fullName: "Arjun Mehta",
+    });
+    expect(afterPromote.brain.exemplar2.length).toBeGreaterThan(40);
   });
 });

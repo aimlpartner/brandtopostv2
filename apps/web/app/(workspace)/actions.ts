@@ -5,11 +5,16 @@ import { R2_KEYS } from "@brandtopost/config";
 import { HexColorSchema, TASK_IDS } from "@brandtopost/contracts";
 import {
   cleanDomainFromUrl,
+  dismissBrainPerformancePatternWorkflow,
   ensureFakeOnboardingJobRunnerRegistered,
   extractCanonicalLinkedInSlug,
   getAllIcpLibraryCreators,
   parseCreatorFromLinkedInInput,
+  promoteOutlierToBrainExemplarWorkflow,
   refreshBrandMediaAssetsWorkflow,
+  runLearnFromWorkspaceAnalyticsWorkflow,
+  runSyncWorkspaceAnalyticsWorkflow,
+  toggleBrainPerformanceLearningWorkflow,
 } from "@brandtopost/core";
 import {
   buildCompiledVoiceFromSpec,
@@ -528,6 +533,125 @@ export async function syncLinkedInBrainAction(): Promise<WorkspaceCoreState> {
         ownerUserId: user.userId,
         fullName: user.fullName,
       });
+    }
+  );
+}
+
+export async function refreshBrainPerformanceMemoryAction(): Promise<WorkspaceCoreState> {
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const providers = getProviders();
+      const ob = getExistingOnboardingState(user.workspaceId);
+      const hasLiveLinkedIn = Boolean(
+        ob?.linkedinAccount?.externalAccountId &&
+          !ob.linkedinAccount.externalAccountId.startsWith("bs_acc_")
+      );
+
+      if (providers.mode === "fake" || hasLiveLinkedIn) {
+        try {
+          await runSyncWorkspaceAnalyticsWorkflow({
+            workspaceId: user.workspaceId,
+            days: 30,
+          });
+        } catch {
+          // Fall through to direct learning pass on existing stored analytics
+        }
+      }
+
+      await runLearnFromWorkspaceAnalyticsWorkflow({
+        workspaceId: user.workspaceId,
+        forceRefresh: true,
+      });
+      await flushPendingPostgresWrites();
+      revalidatePath("/brain");
+      revalidatePath("/analytics");
+      revalidatePath("/posts");
+      return getOrCreateWorkspaceCoreState({
+        workspaceId: user.workspaceId,
+        ownerUserId: user.userId,
+        fullName: user.fullName,
+      });
+    }
+  );
+}
+
+const TogglePerformanceLearningSchema = z.object({
+  enabled: z.boolean(),
+});
+
+export async function toggleBrainPerformanceLearningAction(
+  rawInput: z.input<typeof TogglePerformanceLearningSchema>
+): Promise<WorkspaceCoreState> {
+  const input = TogglePerformanceLearningSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const next = toggleBrainPerformanceLearningWorkflow({
+        workspaceId: user.workspaceId,
+        enabled: input.enabled,
+      });
+      await flushPendingPostgresWrites();
+      revalidatePath("/brain");
+      revalidatePath("/analytics");
+      revalidatePath("/posts");
+      return next;
+    }
+  );
+}
+
+const DismissPerformancePatternSchema = z.object({
+  pattern: z.string().trim().min(2).max(200),
+});
+
+export async function dismissBrainPerformancePatternAction(
+  rawInput: z.input<typeof DismissPerformancePatternSchema>
+): Promise<WorkspaceCoreState> {
+  const input = DismissPerformancePatternSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const next = dismissBrainPerformancePatternWorkflow({
+        workspaceId: user.workspaceId,
+        pattern: input.pattern,
+      });
+      await flushPendingPostgresWrites();
+      revalidatePath("/brain");
+      revalidatePath("/posts");
+      return next;
+    }
+  );
+}
+
+const PromoteOutlierExemplarSchema = z.object({
+  externalPostId: z.string().trim().min(1).max(160),
+  slot: z.union([z.literal(1), z.literal(2)]).optional(),
+});
+
+export async function promoteOutlierToExemplarAction(
+  rawInput: z.input<typeof PromoteOutlierExemplarSchema>
+): Promise<WorkspaceCoreState> {
+  const input = PromoteOutlierExemplarSchema.parse(rawInput);
+  const user = await requireAuthenticatedUser();
+
+  return withCorrelationContext(
+    { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
+    async () => {
+      const next = promoteOutlierToBrainExemplarWorkflow({
+        workspaceId: user.workspaceId,
+        externalPostId: input.externalPostId,
+        slot: input.slot,
+      });
+      await flushPendingPostgresWrites();
+      revalidatePath("/brain");
+      revalidatePath("/posts");
+      return next;
     }
   );
 }

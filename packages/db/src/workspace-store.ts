@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
+import type { BrainPerformanceMemory } from "@brandtopost/contracts";
 import { getExistingOnboardingState } from "./onboarding-store";
 import {
   isLivePostgresMode,
   scheduleWorkspacePostgresSync,
 } from "./postgres-sync";
+
+export type { BrainPerformanceMemory };
 
 export type BrainStoryCategory =
   | "Call Story"
@@ -64,6 +67,7 @@ export interface BrainStateData {
   naturalIdioms: string[];
   memoryFiles: Record<string, string>;
   stories: BrainStoryItem[];
+  performanceMemory?: BrainPerformanceMemory | null;
 }
 
 export interface CrawledBrandPageItem {
@@ -896,6 +900,7 @@ export function getOrCreateWorkspaceCoreState(input: {
         naturalIdioms: [],
         memoryFiles: {},
         stories: initialStories,
+        performanceMemory: null,
       },
       brand: {
         companyBrandEnabled: ob ? ob.hasCompanyBrand : false,
@@ -1218,6 +1223,7 @@ export function getOrCreateWorkspaceCoreState(input: {
             "Build distribution and talk to buyers from week 1 — never in silence.",
         },
       ],
+      performanceMemory: null,
     },
     brand: {
       companyBrandEnabled: ob ? ob.hasCompanyBrand : true,

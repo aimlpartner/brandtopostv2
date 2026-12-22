@@ -164,6 +164,14 @@ export function sanitizeLegacyDummySnapshot(
     if (b.memoryFiles["identity/founder.md"]?.startsWith("# Arjun Mehta")) {
       b.memoryFiles = {};
     }
+    if (
+      b.performanceMemory?.topOutliers?.some((p) =>
+        p.externalPostId.startsWith("li_post_demo_")
+      )
+    ) {
+      b.performanceMemory = null;
+      delete b.memoryFiles["analytics/what-works.md"];
+    }
 
     const br = next.core.brand;
     const isRealBrandToPost = br.websiteUrl.includes("brandtopost.com");

@@ -17,10 +17,13 @@ import {
   getExistingOnboardingState,
   getExistingWorkspaceCoreState,
   getOrCreateOnboardingState,
+  getOrCreateWorkspaceAnalyticsState,
   hydrateWorkspaceFromPostgres,
   saveGlobalCachedCreatorVoice,
   updateOnboardingState,
+  updateWorkspaceAnalyticsState,
   updateWorkspaceCoreState,
+  type AnalyticsPostRow,
   type BrandDnaStateData,
   type BrandMediaAssetItem,
   type GlobalCachedCreatorVoice,
@@ -55,6 +58,10 @@ import {
   transformStarterPostLinesForVoice,
   type CreatorStyleMode,
 } from "./catalog";
+import {
+  recomputeAnalyticsOutlierScores,
+  runLearnFromWorkspaceAnalyticsWorkflow,
+} from "../analytics/workflows";
 import { runVisualGenerateWorkflow } from "../posts/workflows";
 import {
   runPublishFirstCommentWorkflow,
@@ -286,6 +293,64 @@ export async function runOnboardingLinkedInScanWorkflow(input: {
           }
         }
       });
+
+      // Seed scraped LinkedIn history into analytics state if empty and run personal performance learning
+      try {
+        const currentAnalytics = getOrCreateWorkspaceAnalyticsState(
+          input.workspaceId
+        );
+        if (currentAnalytics.posts.length === 0 && scraped.posts.length > 0) {
+          updateWorkspaceAnalyticsState(input.workspaceId, (draft) => {
+            for (const sp of scraped.posts.slice(0, 15)) {
+              const snapshotDateIso = sp.postedAtIso.slice(0, 10);
+              const dt = new Date(`${snapshotDateIso}T00:00:00Z`);
+              const dateLabel = Number.isNaN(dt.getTime())
+                ? snapshotDateIso.slice(5, 10)
+                : dt.toLocaleDateString("en-US", {
+                    month: "short",
+                    day: "2-digit",
+                    timeZone: "UTC",
+                  });
+              const hook =
+                (sp.bodyText.split("\n").find((l) => l.trim().length > 0) ??
+                  sp.bodyText)
+                  .trim()
+                  .slice(0, 88) || "LinkedIn post";
+              const format: AnalyticsPostRow["format"] =
+                sp.mediaKind === "pdf"
+                  ? "Multi-Slide PDF"
+                  : sp.mediaKind === "image"
+                    ? "Single Visual"
+                    : "Text only";
+              draft.posts.push({
+                id: randomUUID(),
+                postId: null,
+                externalPostId: sp.externalPostUrn,
+                hook,
+                dateLabel,
+                snapshotDateIso,
+                format,
+                voice: "My own voice",
+                impressions: 0,
+                likes: sp.likesCount,
+                comments: sp.commentsCount,
+                reposts: sp.repostsCount,
+                profileVisits: 0,
+                outlier: 1.0,
+              });
+            }
+            recomputeAnalyticsOutlierScores(draft.posts);
+          });
+        }
+        await runLearnFromWorkspaceAnalyticsWorkflow({
+          workspaceId: input.workspaceId,
+        });
+      } catch (learnErr) {
+        logger.warn(
+          { learnErr, workspaceId: input.workspaceId },
+          "Onboarding LinkedIn performance learning pass skipped"
+        );
+      }
     }
 
     broadcastWorkspaceRealtimeEvent({

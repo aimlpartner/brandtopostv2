@@ -84,6 +84,7 @@ export const McpGetMyBrainArgsSchema = z.object({
       "pillars",
       "guardrails",
       "notes",
+      "performance",
     ])
     .default("all"),
 });

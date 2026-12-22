@@ -168,13 +168,23 @@ export async function preparePdfCarouselDraftAction(): Promise<{ ok: boolean }> 
     const brandName = draft.brand.companyBrandEnabled
       ? draft.brand.brandName.trim()
       : "";
+    const learnedFormat =
+      draft.brain.performanceMemory?.enabled !== false &&
+      draft.brain.performanceMemory?.bestVisualFormat
+        ? draft.brain.performanceMemory.bestVisualFormat
+        : "pdf_deck";
+    const learnedPostType =
+      draft.brain.performanceMemory?.enabled !== false &&
+      draft.brain.performanceMemory?.bestPostTypes[0]
+        ? draft.brain.performanceMemory.bestPostTypes[0]
+        : "howto";
     draft.draftPrefill = {
-      postType: "howto",
+      postType: learnedPostType,
       topic: brandName
         ? `Step-by-step breakdown from our recent work at ${brandName}`
         : "Step-by-step breakdown of a real lesson from this week",
       proof: "",
-      requestedVisualFormat: "pdf_deck",
+      requestedVisualFormat: learnedFormat,
     };
   });
 

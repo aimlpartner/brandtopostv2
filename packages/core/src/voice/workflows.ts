@@ -640,12 +640,16 @@ export async function prepareDailyCallPostContextWorkflow(input: {
           voiceStyleName: activeStyle?.name ?? "My own voice",
           voiceHooks: activeStyle?.hooks ?? [],
           voiceRhythm: activeStyle?.rhythm ?? [],
+          voiceExemplars: [core.brain.exemplar1, core.brain.exemplar2].filter(
+            (ex) => Boolean(ex && ex.trim().length > 0)
+          ),
           brandBlend: core.brand.companyBrandEnabled,
           brandName: core.brand.brandName,
           brandOneLiner: core.brand.categoryOneLiner,
           brandWebsiteUrl: core.brand.websiteUrl,
           brandFirstCommentCta: core.brand.firstCommentCtas,
           bannedPhrases: core.brain.bannedPhrases,
+          performanceMemory: core.brain.performanceMemory,
         }),
         new Promise<null>((resolveTimeout) =>
           setTimeout(() => resolveTimeout(null), 4000)
@@ -1222,12 +1226,16 @@ export async function runVoiceFanOutPostsWorkflow(input: {
         voiceStyleName: activeStyle?.name ?? "My own voice",
         voiceHooks: activeStyle?.hooks ?? [],
         voiceRhythm: activeStyle?.rhythm ?? [],
+        voiceExemplars: [core.brain.exemplar1, core.brain.exemplar2].filter(
+          (ex) => Boolean(ex && ex.trim().length > 0)
+        ),
         brandBlend: core.brand.companyBrandEnabled,
         brandName: core.brand.brandName,
         brandOneLiner: core.brand.categoryOneLiner,
         brandWebsiteUrl: core.brand.websiteUrl,
         brandFirstCommentCta: core.brand.firstCommentCtas,
         bannedPhrases: core.brain.bannedPhrases,
+        performanceMemory: core.brain.performanceMemory,
       });
 
       return {
@@ -1411,12 +1419,16 @@ export async function completeDailyCallAndAutopostWorkflow(input: {
       voiceStyleName: activeStyle?.name ?? "My own voice",
       voiceHooks: activeStyle?.hooks ?? [],
       voiceRhythm: activeStyle?.rhythm ?? [],
+      voiceExemplars: [core.brain.exemplar1, core.brain.exemplar2].filter(
+        (ex) => Boolean(ex && ex.trim().length > 0)
+      ),
       brandBlend: core.brand.companyBrandEnabled,
       brandName: core.brand.brandName,
       brandOneLiner: core.brand.categoryOneLiner,
       brandWebsiteUrl: core.brand.websiteUrl,
       brandFirstCommentCta: core.brand.firstCommentCtas,
       bannedPhrases: core.brain.bannedPhrases,
+      performanceMemory: core.brain.performanceMemory,
     });
 
   // Step 1: Persist any captured customer problems into My Brain and draft "later" posts
