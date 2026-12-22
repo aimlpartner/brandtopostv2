@@ -101,7 +101,7 @@ async function AuthenticatedWorkspaceShell({
         callMinutesLimit={usage.callMinutesLimit}
         isPlatformAdmin={adminAccess.isAdmin}
       />
-      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+      <div className="relative flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         <SubscriptionBanner
           plan={usage.plan}
           subscriptionStatus={usage.subscriptionStatus}
@@ -128,16 +128,30 @@ async function AuthenticatedWorkspaceShell({
 
 export default function WorkspaceLayout({ children }: { children: ReactNode }) {
   return (
-    <div
-      className="h-screen w-screen overflow-hidden flex bg-paper text-ink"
-      style={{
-        backgroundImage:
-          "radial-gradient(circle at 14% 0%, rgba(5,98,239,0.06), transparent 38%), radial-gradient(circle at 92% 4%, rgba(5,98,239,0.04), transparent 34%), radial-gradient(circle at 88% 96%, rgba(5,98,239,0.05), transparent 40%)",
-      }}
-    >
+    <div className="relative h-screen w-screen overflow-hidden flex bg-[#F4F8FF] text-ink">
+      {/* Full-bleed serene light-blue nature backdrop spanning the entire dashboard */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none"
+      >
+        <img
+          src="/workspace-bg-nature.jpg"
+          alt=""
+          className="w-full h-full object-cover object-center scale-[1.01]"
+        />
+        {/* Soft brand-toned atmospheric wash so UI remains crisp, calm, and legible */}
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              "linear-gradient(180deg, rgba(248, 251, 255, 0.34) 0%, rgba(244, 249, 255, 0.24) 52%, rgba(238, 244, 255, 0.22) 100%)",
+          }}
+        />
+      </div>
+
       <Suspense
         fallback={
-          <div className="flex-1 flex items-center justify-center text-xs font-mono text-muted">
+          <div className="relative z-10 flex-1 flex items-center justify-center text-xs font-mono text-muted">
             Loading workspace…
           </div>
         }

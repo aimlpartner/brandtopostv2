@@ -109,12 +109,12 @@ export function WorkspaceSidebar({
     pathname === href || pathname.startsWith(`${href}/`);
 
   return (
-    <aside className="w-[236px] shrink-0 h-full bg-sidebar border-r border-rule flex flex-col justify-between select-none relative">
+    <aside className="relative w-[236px] shrink-0 h-full bg-white/52 backdrop-blur-xl border-r border-[#0562EF]/10 flex flex-col justify-between select-none">
       <div className="flex flex-col min-h-0 flex-1">
         {/* Connected Personal LinkedIn Profile (People Only — No Company Pages) */}
         <div
           ref={dropdownRef}
-          className="relative h-14 px-3.5 border-b border-rule/80 flex items-center justify-between gap-2"
+          className="relative h-14 px-3.5 border-b border-[#0562EF]/10 flex items-center justify-between gap-2"
         >
           <button
             type="button"
@@ -496,16 +496,20 @@ export function WorkspaceSidebar({
       </div>
 
       {/* Sidebar Footer: Clean Usage & Onboarding Link */}
-      <div className="p-3 border-t border-rule/80 space-y-2.5">
-        <div className="bg-white border border-rule rounded-lg p-2.5 text-[11px]">
+      <div className="p-3 border-t border-[#0562EF]/10 space-y-2.5">
+        <div className="bg-white/76 backdrop-blur-md border border-white/85 shadow-[0_2px_10px_-4px_rgba(5,98,239,0.08)] rounded-xl p-2.5 text-[11px]">
           <div className="flex items-center justify-between text-ink font-medium mb-1.5">
-            <span>
+            <Link
+              href="/plans"
+              prefetch={false}
+              className="hover:text-cobalt transition-colors"
+            >
               {plan === "free"
                 ? "Free Starter"
                 : plan === "team"
                   ? "Team Workspace"
                   : "Pro Workspace"}
-            </span>
+            </Link>
             <span className="font-mono text-[10px] text-muted">
               {visualsUsed}/{visualsLimit} visuals
             </span>

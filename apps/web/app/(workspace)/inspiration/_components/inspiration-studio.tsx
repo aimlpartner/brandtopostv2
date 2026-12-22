@@ -357,10 +357,10 @@ export function InspirationStudio({
   return (
     <section
       ref={shellRef}
-      className="flex flex-col h-full overflow-hidden bg-paper"
+      className="flex flex-col h-full overflow-hidden bg-transparent"
     >
       {/* Top Row: Title + Rounded Pill Search + Custom Popovers (Zero <select>) */}
-      <header className="px-7 py-3.5 border-b border-rule bg-paper flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <header className="px-7 py-3.5 border-b border-[#0562EF]/10 bg-white/56 backdrop-blur-md flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-4 flex-1 min-w-[260px]">
           <h1 className="font-display text-[18px] font-semibold text-ink tracking-tight shrink-0">
             Inspiration
@@ -653,7 +653,7 @@ export function InspirationStudio({
       </div>
 
       {/* 3-Lane Responsive Left-to-Right Masonry LinkedIn Feed */}
-      <div className="flex-1 overflow-y-auto px-7 py-5 bg-paper">
+      <div className="flex-1 overflow-y-auto px-7 py-5 bg-white/24">
         {filteredPosts.length === 0 ? (
           <div className="max-w-xl mx-auto bg-white border border-rule rounded-2xl p-12 text-center space-y-3">
             <div className="text-sm font-semibold text-ink">

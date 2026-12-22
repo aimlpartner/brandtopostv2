@@ -706,8 +706,8 @@ export function CompanyBrandStudio({
   const dnaCompletenessPct = Math.round((dnaFieldsPopulated / 6) * 100);
 
   return (
-    <section className="flex flex-col h-full overflow-hidden relative">
-      <header className="h-14 px-7 border-b border-rule bg-paper flex items-center justify-between gap-4 shrink-0">
+    <section className="flex flex-col h-full overflow-hidden relative bg-transparent">
+      <header className="h-14 px-7 border-b border-[#0562EF]/10 bg-white/56 backdrop-blur-md flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <h1 className="font-display text-[15px] font-semibold text-ink shrink-0">
             Company Brand DNA
@@ -776,7 +776,7 @@ export function CompanyBrandStudio({
             aria-hidden={showScanOverlay || undefined}
           >
           {/* Inner Brand Book Chapter Rail (232px) */}
-          <aside className="w-[232px] shrink-0 border-r border-rule bg-paper p-4 overflow-y-auto flex flex-col justify-between">
+          <aside className="w-[232px] shrink-0 border-r border-[#0562EF]/10 bg-white/44 backdrop-blur-md p-4 overflow-y-auto flex flex-col justify-between">
             <div className="space-y-4">
               <div className="flex items-center gap-2.5 pb-3.5 border-b border-rule">
                 <div
@@ -864,7 +864,7 @@ export function CompanyBrandStudio({
           {/* Right Full-Width Editorial Brand DNA Canvas */}
           <div
             ref={scrollRef}
-            className="flex-1 overflow-y-auto px-8 py-7 bg-paper"
+            className="flex-1 overflow-y-auto px-8 py-7 bg-white/28"
           >
             <div className="max-w-5xl space-y-8">
               {/* PAGE 01: OVERVIEW, POSITIONING & CRAWLED PAGES */}

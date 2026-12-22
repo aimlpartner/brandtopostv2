@@ -1396,9 +1396,9 @@ export function PostsStudio({
   }
 
   return (
-    <section className="flex flex-col h-full overflow-hidden relative">
+    <section className="flex flex-col h-full overflow-hidden relative bg-transparent">
       {/* Header */}
-      <header className="h-14 px-7 border-b border-rule bg-paper flex items-center justify-between shrink-0">
+      <header className="h-14 px-7 border-b border-[#0562EF]/10 bg-white/56 backdrop-blur-md flex items-center justify-between shrink-0">
         <div className="flex items-center gap-5">
           <h1 className="font-display text-[15px] font-semibold text-ink">
             Posts
@@ -1449,7 +1449,7 @@ export function PostsStudio({
       />
 
       {/* Scrollable Composer + 3-Column LinkedIn Mobile Grid */}
-      <div className="flex-1 overflow-y-auto px-7 py-6">
+      <div className="flex-1 overflow-y-auto px-7 py-6 bg-white/24">
         <div className="w-full max-w-[1440px] mx-auto space-y-7">
           {/* TOP: OPEN FULL-WIDTH COMPOSER */}
           <div className="pb-6 border-b border-rule">

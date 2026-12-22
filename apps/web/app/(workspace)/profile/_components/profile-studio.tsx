@@ -216,9 +216,9 @@ export function ProfileStudio({
   }
 
   return (
-    <div className="flex flex-col h-full bg-paper text-ink">
+    <div className="flex flex-col h-full bg-transparent text-ink">
       {/* Top Bar */}
-      <header className="h-14 shrink-0 border-b border-rule/80 bg-paper/95 px-6 sm:px-8 flex items-center justify-between gap-4">
+      <header className="h-14 shrink-0 border-b border-[#0562EF]/10 bg-white/56 backdrop-blur-md px-6 sm:px-8 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <h1 className="font-display text-[15px] font-semibold text-ink tracking-tight">
             Profile &amp; Account
@@ -281,7 +281,7 @@ export function ProfileStudio({
       </header>
 
       {/* Open, Un-Boxed Editorial Canvas */}
-      <main className="flex-1 overflow-y-auto px-6 sm:px-8 py-7 bg-paper">
+      <main className="flex-1 overflow-y-auto px-6 sm:px-8 py-7 bg-white/36">
         <div className="max-w-[1440px] mx-auto pb-12">
           {/* Full-Width Editorial Identity Strip */}
           <section className="pb-7 border-b border-rule flex flex-col lg:flex-row lg:items-center justify-between gap-6">
@@ -836,7 +836,7 @@ export function ProfileStudio({
                   </div>
                 </div>
 
-                <div className="pt-1">
+                <div className="pt-1 space-y-2">
                   {usage.plan === "free" ? (
                     <button
                       type="button"
@@ -856,7 +856,7 @@ export function ProfileStudio({
                           }
                         });
                       }}
-                      className="w-full py-2.5 bg-ink hover:bg-cobalt disabled:opacity-60 text-paper text-xs font-medium rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
+                      className="w-full py-2.5 bg-cobalt hover:bg-cobalt-hover disabled:opacity-60 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
                     >
                       {isBillingPending ? (
                         <CircularProgressSpinner
@@ -884,7 +884,7 @@ export function ProfileStudio({
                           }
                         });
                       }}
-                      className="w-full py-2.5 border border-rule hover:border-ink disabled:opacity-60 text-xs font-medium text-ink rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
+                      className="w-full py-2.5 border border-rule bg-white/80 hover:border-ink disabled:opacity-60 text-xs font-medium text-ink rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
                     >
                       {isBillingPending ? (
                         <CircularProgressSpinner
@@ -896,6 +896,14 @@ export function ProfileStudio({
                       <span>Manage Billing →</span>
                     </button>
                   )}
+
+                  <Link
+                    href="/plans"
+                    prefetch={false}
+                    className="block w-full text-center py-1.5 text-[11.5px] font-medium text-ink-soft hover:text-cobalt transition-colors"
+                  >
+                    Compare all plans →
+                  </Link>
                 </div>
               </section>
 

@@ -16,6 +16,7 @@ import {
   openStripeBillingPortalAction,
   startStripeUpgradeCheckoutAction,
 } from "../analytics/actions";
+import { PlansUpgradeModal } from "./plans-pricing-view";
 
 export interface SubscriptionBannerProps {
   plan: PlanTier;
@@ -147,17 +148,6 @@ export function SubscriptionBanner({
   const [isPending, startTransition] = useTransition();
 
   useEffect(() => {
-    if (!modalOpen) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        setModalOpen(false);
-      }
-    }
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [modalOpen]);
-
-  useEffect(() => {
     if (!errorMsg) return;
     const t = window.setTimeout(() => setErrorMsg(null), 4500);
     return () => window.clearTimeout(t);
@@ -167,6 +157,10 @@ export function SubscriptionBanner({
   const proAtLimit =
     plan === "pro" &&
     (visualsUsed >= visualsLimit || callMinutesUsed >= callMinutesLimit);
+
+  if (!hasPaymentIssue && pathname === "/plans") {
+    return null;
+  }
 
   if (!hasPaymentIssue && plan !== "free" && !proAtLimit) {
     return null;
@@ -210,7 +204,7 @@ export function SubscriptionBanner({
       <div
         role="region"
         aria-label="Billing payment notice"
-        className="shrink-0 w-full bg-red-50/90 border-b border-red-200/80 px-7 py-2 text-xs"
+        className="shrink-0 w-full bg-red-50/82 backdrop-blur-md border-b border-red-200/80 px-7 py-2 text-xs"
       >
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-2 min-w-0">
@@ -250,7 +244,7 @@ export function SubscriptionBanner({
         <div
           role="region"
           aria-label="Plan capacity notice"
-          className="shrink-0 w-full bg-surface border-b border-cobalt/15 px-7 py-2 text-xs"
+          className="shrink-0 w-full bg-white/58 backdrop-blur-md border-b border-[#0562EF]/12 px-7 py-2 text-xs"
         >
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-2 min-w-0">
@@ -293,8 +287,9 @@ export function SubscriptionBanner({
         </div>
 
         {modalOpen ? (
-          <UpgradePlansModal
+          <PlansUpgradeModal
             currentPlan={plan}
+            subscriptionStatus={subscriptionStatus}
             visualsUsed={visualsUsed}
             visualsLimit={visualsLimit}
             callMinutesUsed={callMinutesUsed}
@@ -304,13 +299,14 @@ export function SubscriptionBanner({
             errorMsg={errorMsg}
             onClose={() => setModalOpen(false)}
             onSelectPlan={handleCheckout}
+            onOpenBillingPortal={handleOpenBillingPortal}
           />
         ) : null}
       </>
     );
   }
 
-  // Case 3: Persistent Free Plan Strip (matches BrandToPost editorial UI)
+  // Case 3: Persistent Free Plan Strip (matches BrandToPost serene glass shell)
   const copy = resolveFreeStripCopy({
     pathname,
     visualsUsed,
@@ -324,10 +320,10 @@ export function SubscriptionBanner({
       <div
         role="region"
         aria-label="Subscription upgrade banner"
-        className={`shrink-0 w-full border-b px-7 py-2 text-xs ${
+        className={`shrink-0 w-full border-b px-7 py-2 text-xs backdrop-blur-md ${
           copy.atLimit
-            ? "bg-amber-50/90 border-amber-200/80"
-            : "bg-surface/85 border-cobalt/15"
+            ? "bg-amber-50/76 border-amber-200/75"
+            : "bg-white/56 border-[#0562EF]/12"
         }`}
       >
         <div className="flex items-center justify-between gap-4">
@@ -373,8 +369,9 @@ export function SubscriptionBanner({
       </div>
 
       {modalOpen ? (
-        <UpgradePlansModal
+        <PlansUpgradeModal
           currentPlan={plan}
+          subscriptionStatus={subscriptionStatus}
           visualsUsed={visualsUsed}
           visualsLimit={visualsLimit}
           callMinutesUsed={callMinutesUsed}
@@ -384,245 +381,9 @@ export function SubscriptionBanner({
           errorMsg={errorMsg}
           onClose={() => setModalOpen(false)}
           onSelectPlan={handleCheckout}
+          onOpenBillingPortal={handleOpenBillingPortal}
         />
       ) : null}
     </>
-  );
-}
-
-interface UpgradePlansModalProps {
-  currentPlan: PlanTier;
-  visualsUsed: number;
-  visualsLimit: number;
-  callMinutesUsed: number;
-  callMinutesLimit: number;
-  isPending: boolean;
-  pendingTarget: PaidPlanTier | "portal" | null;
-  errorMsg: string | null;
-  onClose: () => void;
-  onSelectPlan: (plan: PaidPlanTier) => void;
-}
-
-function UpgradePlansModal({
-  currentPlan,
-  visualsUsed,
-  visualsLimit,
-  callMinutesUsed,
-  callMinutesLimit,
-  isPending,
-  pendingTarget,
-  errorMsg,
-  onClose,
-  onSelectPlan,
-}: UpgradePlansModalProps) {
-  return (
-    <div
-      className="fixed inset-0 z-50 bg-ink/35 flex items-center justify-center p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Compare BrandToPost plans"
-        className="bg-paper border border-rule rounded-xl max-w-3xl w-full shadow-xl overflow-hidden text-ink"
-      >
-        {/* Header */}
-        <div className="px-6 py-4 border-b border-rule bg-paper flex items-start justify-between gap-4">
-          <div>
-            <h2 className="font-display text-[15px] font-semibold text-ink tracking-tight">
-              Choose your plan
-            </h2>
-            <p className="text-xs text-muted mt-0.5">
-              This month:{" "}
-              <span className="font-mono text-ink-soft">
-                {visualsUsed}/{visualsLimit} visuals
-              </span>{" "}
-              ·{" "}
-              <span className="font-mono text-ink-soft">
-                {callMinutesUsed}/{callMinutesLimit}m calls
-              </span>
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close plans dialog"
-            className="text-muted hover:text-ink text-sm px-1 transition-colors cursor-pointer"
-          >
-            ✕
-          </button>
-        </div>
-
-        {/* 3-Column Tier Grid */}
-        <div className="p-6 grid grid-cols-1 md:grid-cols-3 gap-4 bg-sidebar/60">
-          {/* Free Tier */}
-          <div className="rounded-xl border border-rule bg-paper p-4 flex flex-col justify-between space-y-5">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-semibold text-ink">Free Starter</div>
-                {currentPlan === "free" ? (
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-muted">
-                    Current
-                  </span>
-                ) : null}
-              </div>
-              <div className="flex items-baseline gap-1">
-                <span className="font-display text-2xl font-semibold text-ink tabular-nums">
-                  ${PLAN_PRICING_USD_MONTHLY.free}
-                </span>
-                <span className="text-xs text-muted">/mo</span>
-              </div>
-              <p className="text-[11.5px] text-muted leading-relaxed">
-                For trying your voice clone and drafting your first posts.
-              </p>
-              <ul className="space-y-2 text-xs text-ink-soft pt-3 border-t border-rule">
-                <li>{PLAN_QUOTAS.free.monthlyVisualsLimit} AI visuals / month</li>
-                <li>{PLAN_QUOTAS.free.monthlyCallMinutesLimit}m AI voice calls / month</li>
-                <li>1 personal LinkedIn profile</li>
-                <li>Writing styles &amp; MCP access</li>
-              </ul>
-            </div>
-
-            <button
-              type="button"
-              disabled
-              className="w-full py-2 px-3 rounded-lg border border-rule bg-sidebar text-muted text-xs font-medium cursor-not-allowed"
-            >
-              {currentPlan === "free" ? "Current plan" : "Starter tier"}
-            </button>
-          </div>
-
-          {/* Pro Tier */}
-          <div className="rounded-xl border border-cobalt bg-paper p-4 flex flex-col justify-between space-y-5 ring-1 ring-cobalt/15">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-semibold text-ink">Pro</div>
-                <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-cobalt">
-                  Recommended
-                </span>
-              </div>
-              <div className="flex items-baseline gap-1">
-                <span className="font-display text-2xl font-semibold text-ink tabular-nums">
-                  ${PLAN_PRICING_USD_MONTHLY.pro}
-                </span>
-                <span className="text-xs text-muted">/mo</span>
-              </div>
-              <p className="text-[11.5px] text-ink-soft leading-relaxed">
-                For founders and operators publishing consistently every week.
-              </p>
-              <ul className="space-y-2 text-xs text-ink pt-3 border-t border-rule">
-                <li>
-                  <span className="font-medium">
-                    {PLAN_QUOTAS.pro.monthlyVisualsLimit} AI visuals / mo
-                  </span>{" "}
-                  <span className="font-mono text-[10.5px] text-cobalt">4×</span>
-                </li>
-                <li>
-                  <span className="font-medium">
-                    {PLAN_QUOTAS.pro.monthlyCallMinutesLimit}m AI voice calls / mo
-                  </span>{" "}
-                  <span className="font-mono text-[10.5px] text-cobalt">6×</span>
-                </li>
-                <li>Daily outbound AI interview calls</li>
-                <li>Priority visual &amp; PDF carousel studio</li>
-              </ul>
-            </div>
-
-            {currentPlan === "pro" ? (
-              <button
-                type="button"
-                disabled
-                className="w-full py-2 px-3 rounded-lg bg-surface text-cobalt text-xs font-semibold cursor-not-allowed"
-              >
-                Current plan
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={isPending}
-                data-track="subscription_modal_checkout_pro"
-                onClick={() => onSelectPlan("pro")}
-                className="w-full py-2 px-3 rounded-lg bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-              >
-                {isPending && pendingTarget === "pro" ? (
-                  <>
-                    <CircularProgressSpinner percent={78} size="xs" tone="light" />
-                    <span>Opening checkout…</span>
-                  </>
-                ) : (
-                  <span>Upgrade to Pro · ${PLAN_PRICING_USD_MONTHLY.pro}/mo</span>
-                )}
-              </button>
-            )}
-          </div>
-
-          {/* Team Tier */}
-          <div className="rounded-xl border border-rule bg-paper p-4 flex flex-col justify-between space-y-5">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-semibold text-ink">Team</div>
-                <span className="text-[10px] font-mono uppercase tracking-wider text-muted">
-                  Multi-exec
-                </span>
-              </div>
-              <div className="flex items-baseline gap-1">
-                <span className="font-display text-2xl font-semibold text-ink tabular-nums">
-                  ${PLAN_PRICING_USD_MONTHLY.team}
-                </span>
-                <span className="text-xs text-muted">/mo</span>
-              </div>
-              <p className="text-[11.5px] text-muted leading-relaxed">
-                For leadership teams, ghostwriters, and agencies.
-              </p>
-              <ul className="space-y-2 text-xs text-ink-soft pt-3 border-t border-rule">
-                <li className="text-ink">
-                  <span className="font-medium">
-                    {PLAN_QUOTAS.team.monthlyVisualsLimit} AI visuals / mo
-                  </span>{" "}
-                  <span className="font-mono text-[10.5px] text-cobalt">20×</span>
-                </li>
-                <li className="text-ink">
-                  <span className="font-medium">
-                    {PLAN_QUOTAS.team.monthlyCallMinutesLimit}m AI voice calls / mo
-                  </span>{" "}
-                  <span className="font-mono text-[10.5px] text-cobalt">24×</span>
-                </li>
-                <li>Multi-executive Team Posts &amp; approvals</li>
-                <li>Shared Company Brand kit &amp; priority support</li>
-              </ul>
-            </div>
-
-            <button
-              type="button"
-              disabled={isPending}
-              data-track="subscription_modal_checkout_team"
-              onClick={() => onSelectPlan("team")}
-              className="w-full py-2 px-3 rounded-lg bg-ink hover:bg-cobalt text-white text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-            >
-              {isPending && pendingTarget === "team" ? (
-                <>
-                  <CircularProgressSpinner percent={78} size="xs" tone="light" />
-                  <span>Opening checkout…</span>
-                </>
-              ) : (
-                <span>Upgrade to Team · ${PLAN_PRICING_USD_MONTHLY.team}/mo</span>
-              )}
-            </button>
-          </div>
-        </div>
-
-        {/* Footer */}
-        <div className="px-6 py-3 bg-paper border-t border-rule flex items-center justify-between gap-3 text-[11px] text-muted">
-          <span>
-            Instant activation via Stripe · Cancel or switch plans anytime · Drafts &amp; voice profile stay intact.
-          </span>
-          {errorMsg ? (
-            <span className="text-red-600 font-medium shrink-0">{errorMsg}</span>
-          ) : null}
-        </div>
-      </div>
-    </div>
   );
 }

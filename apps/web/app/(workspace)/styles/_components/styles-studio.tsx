@@ -307,8 +307,8 @@ export function StylesStudio({
   };
 
   return (
-    <section className="flex flex-col h-full overflow-hidden relative">
-      <header className="h-14 px-7 border-b border-rule bg-paper flex items-center justify-between gap-4 shrink-0">
+    <section className="flex flex-col h-full overflow-hidden relative bg-transparent">
+      <header className="h-14 px-7 border-b border-[#0562EF]/10 bg-white/56 backdrop-blur-md flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <h1 className="font-display text-[15px] font-semibold text-ink shrink-0">
             Writing Styles
@@ -325,7 +325,7 @@ export function StylesStudio({
       </header>
 
       {/* Full-Width Un-Boxed Clone Strip */}
-      <div className="px-7 py-5 border-b border-rule bg-surface/45 shrink-0">
+      <div className="px-7 py-5 border-b border-[#0562EF]/10 bg-white/40 backdrop-blur-sm shrink-0">
         <div className="max-w-4xl space-y-3">
           <div>
             <div className="text-[14px] font-semibold text-ink">
@@ -504,7 +504,7 @@ export function StylesStudio({
       {/* Full-Bleed Un-Boxed 2-Pane Split */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Left Styles Directory Rail (276px) */}
-        <aside className="w-[276px] shrink-0 border-r border-rule bg-paper overflow-y-auto flex flex-col justify-between p-4">
+        <aside className="w-[276px] shrink-0 border-r border-[#0562EF]/10 bg-white/44 backdrop-blur-md overflow-y-auto flex flex-col justify-between p-4">
           <div className="space-y-5">
             {renderRailGroup("My Personal Voice", ownStyles)}
             {renderRailGroup("Editorial Archetypes", vaultStyles)}
@@ -524,7 +524,7 @@ export function StylesStudio({
         </aside>
 
         {/* Right Full-Width Editorial Voice Spec Canvas */}
-        <div className="flex-1 overflow-y-auto px-9 py-8 bg-paper">
+        <div className="flex-1 overflow-y-auto px-9 py-8 bg-white/28">
           <div className="max-w-4xl space-y-8">
             {/* Hero Identity Header */}
             <div className="pb-6 border-b border-rule flex flex-wrap items-center justify-between gap-4">

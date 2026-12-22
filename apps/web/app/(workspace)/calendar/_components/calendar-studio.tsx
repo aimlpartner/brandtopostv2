@@ -539,14 +539,14 @@ export function CalendarStudio({
         <div
           key={iso}
           onClick={() => openPlanModal({ prefillDate: iso })}
-          className={`group relative p-2 flex flex-col gap-1 border-b border-rule/80 ${
+          className={`group relative p-2 flex flex-col gap-1 border-b border-[#0562EF]/10 ${
             isLastCol ? "" : "border-r"
           } cursor-pointer transition-colors overflow-hidden ${
             isToday
-              ? "bg-surface/55"
+              ? "bg-[#EEF5FF]/78"
               : isCurrentMonth
-                ? "bg-white hover:bg-paper/80"
-                : "bg-paper/60 hover:bg-surface/40"
+                ? "bg-white/52 hover:bg-white/82"
+                : "bg-[#EEF4FF]/22 hover:bg-white/48"
           }`}
         >
           <div className="flex items-center justify-between">
@@ -576,8 +576,8 @@ export function CalendarStudio({
     });
 
     return (
-      <div className="relative flex-1 min-h-0 bg-white border border-rule rounded-xl overflow-hidden flex flex-col">
-        <div className="grid grid-cols-7 border-b border-rule bg-paper/90 shrink-0">
+      <div className="relative flex-1 min-h-0 bg-white/58 backdrop-blur-md border border-white/85 shadow-[0_8px_32px_-16px_rgba(5,98,239,0.14)] rounded-2xl overflow-hidden flex flex-col">
+        <div className="grid grid-cols-7 border-b border-[#0562EF]/10 bg-white/55 shrink-0">
           {DAY_SHORT.map((d) => (
             <div
               key={d}
@@ -630,7 +630,7 @@ export function CalendarStudio({
     );
 
     return (
-      <div className="flex-1 min-h-0 bg-white border border-rule rounded-xl overflow-hidden grid grid-cols-1 md:grid-cols-7">
+      <div className="flex-1 min-h-0 bg-white/62 backdrop-blur-md border border-white/85 shadow-[0_8px_32px_-16px_rgba(5,98,239,0.14)] rounded-2xl overflow-hidden grid grid-cols-1 md:grid-cols-7">
         {Array.from({ length: 7 }, (_, i) => {
           const dt = new Date(
             start.getFullYear(),
@@ -649,8 +649,8 @@ export function CalendarStudio({
             <div
               key={iso}
               className={`flex flex-col min-h-0 ${
-                i < 6 ? "border-r border-rule/80" : ""
-              } ${isToday ? "bg-surface/40" : "bg-white"}`}
+                i < 6 ? "border-r border-[#0562EF]/10" : ""
+              } ${isToday ? "bg-[#EEF5FF]/62" : "bg-white/46"}`}
             >
               <div className="p-3 border-b border-rule flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-2">
@@ -769,8 +769,8 @@ export function CalendarStudio({
     const hours = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
 
     return (
-      <div className="flex-1 min-h-0 bg-white border border-rule rounded-xl overflow-hidden flex flex-col">
-        <div className="px-5 py-3.5 border-b border-rule bg-paper/80 flex items-center justify-between shrink-0">
+      <div className="flex-1 min-h-0 bg-white/66 backdrop-blur-md border border-white/85 shadow-[0_8px_32px_-16px_rgba(5,98,239,0.14)] rounded-2xl overflow-hidden flex flex-col">
+        <div className="px-5 py-3.5 border-b border-[#0562EF]/10 bg-white/55 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
             <span className="text-sm font-semibold text-ink">
               {DAY_FULL[dt.getDay()]}, {MONTH_NAMES[dt.getMonth()]}{" "}
@@ -872,7 +872,7 @@ export function CalendarStudio({
 
     if (dates.length === 0) {
       return (
-        <div className="flex-1 bg-white border border-rule rounded-xl flex items-center justify-center p-10 text-center">
+        <div className="flex-1 bg-white/66 backdrop-blur-md border border-white/85 shadow-[0_8px_32px_-16px_rgba(5,98,239,0.14)] rounded-2xl flex items-center justify-center p-10 text-center">
           <div className="space-y-3">
             <div className="text-sm font-semibold text-ink">
               No posts in your agenda.
@@ -893,7 +893,7 @@ export function CalendarStudio({
     }
 
     return (
-      <div className="flex-1 min-h-0 bg-white border border-rule rounded-xl overflow-y-auto">
+      <div className="flex-1 min-h-0 bg-white/68 backdrop-blur-md border border-white/85 shadow-[0_8px_32px_-16px_rgba(5,98,239,0.14)] rounded-2xl overflow-y-auto">
         {dates.map((iso) => {
           const dt = parseIsoDate(iso);
           const isToday = iso === todayIso;
@@ -1032,9 +1032,9 @@ export function CalendarStudio({
           return (
             <div
               key={col.key}
-              className="bg-white border border-rule rounded-xl flex flex-col min-h-[360px] overflow-hidden"
+              className="bg-white/68 backdrop-blur-md border border-white/85 shadow-[0_6px_24px_-12px_rgba(5,98,239,0.12)] rounded-2xl flex flex-col min-h-[360px] overflow-hidden"
             >
-              <div className="px-4 py-3 border-b border-rule bg-paper/70 flex items-center justify-between shrink-0">
+              <div className="px-4 py-3 border-b border-[#0562EF]/10 bg-white/55 flex items-center justify-between shrink-0">
                 <div>
                   <div className="flex items-center gap-2">
                     <span className={`w-2 h-2 rounded-full ${col.dot}`} />
@@ -1114,9 +1114,9 @@ export function CalendarStudio({
 
   function renderListView() {
     return (
-      <div className="flex-1 min-h-0 bg-white border border-rule rounded-xl overflow-auto">
+      <div className="flex-1 min-h-0 bg-white/68 backdrop-blur-md border border-white/85 shadow-[0_8px_32px_-16px_rgba(5,98,239,0.14)] rounded-2xl overflow-auto">
         <table className="w-full text-left text-xs border-collapse">
-          <thead className="sticky top-0 bg-paper border-b border-rule text-muted">
+          <thead className="sticky top-0 bg-white/85 backdrop-blur-sm border-b border-[#0562EF]/10 text-muted">
             <tr>
               <th className="py-3 px-5 font-medium">Date &amp; Time</th>
               <th className="py-3 px-4 font-medium">Post Hook / Title</th>
@@ -1198,11 +1198,11 @@ export function CalendarStudio({
   }
 
   return (
-    <section className="flex flex-col h-full overflow-hidden bg-paper">
+    <section className="flex flex-col h-full overflow-hidden bg-transparent">
       {/* Top & Second Control Rows */}
       <div
         ref={headerRef}
-        className="px-6 pt-3.5 pb-3 border-b border-rule bg-paper shrink-0 space-y-3"
+        className="px-6 pt-3.5 pb-3 border-b border-[#0562EF]/10 bg-white/56 backdrop-blur-md shrink-0 space-y-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -1568,7 +1568,7 @@ export function CalendarStudio({
       </div>
 
       {/* Dynamic Calendar Canvas */}
-      <div className="flex-1 min-h-0 px-6 py-4 bg-paper flex flex-col overflow-hidden">
+      <div className="flex-1 min-h-0 px-6 py-4 bg-transparent flex flex-col overflow-hidden">
         {view === "month" && renderMonthView()}
         {view === "week" && renderWeekView()}
         {view === "day" && renderDayView()}

@@ -146,14 +146,14 @@ body {
   text-decoration: none;
 }
 .nav-item:hover {
-  background-color: #EEF4FF;
+  background-color: rgba(255, 255, 255, 0.72);
   color: #0A0A0A;
 }
 .nav-item.active {
-  background-color: #FFFFFF;
+  background-color: rgba(255, 255, 255, 0.94);
   color: #0562EF;
   font-weight: 600;
-  box-shadow: 0 1px 3px rgba(5, 98, 239, 0.08);
+  box-shadow: 0 2px 8px -2px rgba(5, 98, 239, 0.12), 0 1px 2px rgba(5, 98, 239, 0.06);
   border: 1px solid rgba(5, 98, 239, 0.22);
   padding: 6px 9px;
 }

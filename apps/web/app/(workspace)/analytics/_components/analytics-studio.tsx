@@ -123,8 +123,8 @@ export function AnalyticsStudio({
   }, [mcpEndpointUrl, mintedBearerToken]);
 
   return (
-    <section className="flex flex-col h-full overflow-hidden bg-paper">
-      <header className="h-14 px-7 border-b border-rule bg-paper flex items-center justify-between gap-4 shrink-0">
+    <section className="flex flex-col h-full overflow-hidden bg-transparent">
+      <header className="h-14 px-7 border-b border-[#0562EF]/10 bg-white/56 backdrop-blur-md flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-4 min-w-0">
           <h1 className="font-display text-[15px] font-semibold text-ink shrink-0">
             Analytics &amp; MCP
@@ -231,7 +231,7 @@ export function AnalyticsStudio({
         )}
       </header>
 
-      <div className="flex-1 overflow-y-auto px-8 py-7 bg-paper">
+      <div className="flex-1 overflow-y-auto px-8 py-7 bg-white/28">
         {tab === "analytics" ? (
           /* ============================================================= */
           /* TAB 1: LINKEDIN ANALYTICS (Full-Width, Un-Boxed Editorial)    */
@@ -867,39 +867,48 @@ export function AnalyticsStudio({
                         {usageSummary.callMinutesLimit}m calls
                       </span>
                     </div>
-                    {usageSummary.plan === "free" ? (
-                      <button
-                        type="button"
-                        disabled={isPending}
-                        onClick={() => {
-                          startTransition(async () => {
-                            const { checkoutUrl } =
-                              await startStripeUpgradeCheckoutAction({
-                                plan: "pro",
-                              });
-                            window.location.assign(checkoutUrl);
-                          });
-                        }}
-                        className="px-2.5 py-1 rounded-md bg-cobalt hover:bg-cobalt-hover text-white text-[11px] font-semibold transition-colors"
+                    <div className="flex items-center gap-3">
+                      <Link
+                        href="/plans"
+                        prefetch={false}
+                        className="text-[11px] font-medium text-ink-soft hover:text-cobalt transition-colors"
                       >
-                        Upgrade to Pro ($39/mo)
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={isPending}
-                        onClick={() => {
-                          startTransition(async () => {
-                            const { portalUrl } =
-                              await openStripeBillingPortalAction();
-                            window.location.assign(portalUrl);
-                          });
-                        }}
-                        className="text-[11px] font-medium text-cobalt hover:underline"
-                      >
-                        Manage Stripe billing →
-                      </button>
-                    )}
+                        Compare plans
+                      </Link>
+                      {usageSummary.plan === "free" ? (
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => {
+                            startTransition(async () => {
+                              const { checkoutUrl } =
+                                await startStripeUpgradeCheckoutAction({
+                                  plan: "pro",
+                                });
+                              window.location.assign(checkoutUrl);
+                            });
+                          }}
+                          className="px-2.5 py-1 rounded-md bg-cobalt hover:bg-cobalt-hover text-white text-[11px] font-semibold transition-colors"
+                        >
+                          Upgrade to Pro ($39/mo)
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => {
+                            startTransition(async () => {
+                              const { portalUrl } =
+                                await openStripeBillingPortalAction();
+                              window.location.assign(portalUrl);
+                            });
+                          }}
+                          className="text-[11px] font-medium text-cobalt hover:underline"
+                        >
+                          Manage Stripe billing →
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {mcpConnections.length > 0 && (

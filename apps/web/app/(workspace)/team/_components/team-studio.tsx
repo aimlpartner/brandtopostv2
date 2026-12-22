@@ -211,9 +211,9 @@ export function TeamStudio({
   const campaignPackUrl = `${appUrl}/r/${voiceTeam.activeCampaign.campaignShareToken}`;
 
   return (
-    <section className="flex flex-col h-full overflow-hidden bg-paper">
+    <section className="flex flex-col h-full overflow-hidden bg-transparent">
       {/* Header */}
-      <header className="h-14 px-7 border-b border-rule bg-paper flex items-center justify-between gap-4 shrink-0">
+      <header className="h-14 px-7 border-b border-[#0562EF]/10 bg-white/56 backdrop-blur-md flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <h1 className="font-display text-[15px] font-semibold text-ink shrink-0">
             Team Posts
@@ -276,7 +276,7 @@ export function TeamStudio({
         </div>
       </header>
 
-      <div className="flex-1 overflow-y-auto px-7 py-6 bg-paper">
+      <div className="flex-1 overflow-y-auto px-7 py-6 bg-white/26">
         <div className="max-w-[1440px] mx-auto space-y-8">
           {/* STEP 1: WRITE 1 UPDATE & PICK TEAMMATES */}
           <div className="pb-7 border-b border-rule space-y-3.5">

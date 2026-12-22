@@ -1294,9 +1294,9 @@ export function VoiceStudio({
   const publishGapLabel = formatPublishGapHint(callTime, publishTime);
 
   return (
-    <section className="flex flex-col h-full overflow-hidden bg-paper">
+    <section className="flex flex-col h-full overflow-hidden bg-transparent">
       {/* Top Header + 3-Mode Switcher */}
-      <header className="h-14 px-7 border-b border-rule bg-paper flex items-center justify-between gap-4 shrink-0">
+      <header className="h-14 px-7 border-b border-[#0562EF]/10 bg-white/56 backdrop-blur-md flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-4 min-w-0 flex-wrap">
           <h1 className="font-display text-[15px] font-semibold text-ink shrink-0">
             Calling Assistant
@@ -1386,7 +1386,7 @@ export function VoiceStudio({
       {/* Full-Bleed Un-Boxed 2-Pane Split */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Left Rail */}
-        <aside className="w-[276px] shrink-0 border-r border-rule bg-paper p-4 overflow-y-auto flex flex-col justify-between">
+        <aside className="w-[276px] shrink-0 border-r border-[#0562EF]/10 bg-white/44 backdrop-blur-md p-4 overflow-y-auto flex flex-col justify-between">
           <div className="space-y-4">
             <button
               type="button"
@@ -1488,7 +1488,7 @@ export function VoiceStudio({
         </aside>
 
         {/* Right Editorial Canvas */}
-        <div className="flex-1 overflow-y-auto px-8 sm:px-10 py-8 bg-paper">
+        <div className="flex-1 overflow-y-auto px-8 sm:px-10 py-8 bg-white/28">
           <div className={subState === "result" && mode === "self" ? "max-w-[1180px]" : "max-w-4xl"}>
             {/* ========================================================= */}
             {/* MODE 1: RECORD YOURSELF (Ready / Live / Result)           */}
