@@ -1408,6 +1408,7 @@ export async function cloneWritingStyleFromUrlAction(
 
 const ActivateIcpLibraryCreatorSchema = z.object({
   creatorId: z.string().min(2).max(120),
+  setAsDefault: z.boolean().optional().default(true),
 });
 
 export async function activateIcpLibraryCreatorAction(
@@ -1415,6 +1416,7 @@ export async function activateIcpLibraryCreatorAction(
 ): Promise<{
   state: WorkspaceCoreState;
   styleId: string;
+  alreadyExisted: boolean;
 }> {
   const input = ActivateIcpLibraryCreatorSchema.parse(rawInput);
   const user = await requireAuthenticatedUser();
@@ -1438,8 +1440,10 @@ export async function activateIcpLibraryCreatorAction(
         topPostSample: creator.samplePost,
       });
 
+      let alreadyExisted = false;
       const next = updateWorkspaceCoreState(user.workspaceId, (draft) => {
-        if (!draft.styles.some((s) => s.id === creator.id)) {
+        alreadyExisted = draft.styles.some((s) => s.id === creator.id);
+        if (!alreadyExisted) {
           draft.styles.push({
             id: creator.id,
             name: creator.name,
@@ -1458,7 +1462,9 @@ export async function activateIcpLibraryCreatorAction(
             samplePost: compiled.samplePost,
           });
         }
-        draft.activeStyleId = creator.id;
+        if (input.setAsDefault) {
+          draft.activeStyleId = creator.id;
+        }
       });
 
       revalidatePath("/styles");
@@ -1466,6 +1472,7 @@ export async function activateIcpLibraryCreatorAction(
       return {
         state: next,
         styleId: creator.id,
+        alreadyExisted,
       };
     }
   );

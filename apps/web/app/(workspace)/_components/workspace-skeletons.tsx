@@ -390,27 +390,31 @@ export function StylesPageSkeleton() {
         rightSlot={<SkeletonBone tone="soft" className="h-3.5 w-36" />}
       />
 
-      {/* Clone input strip */}
+      {/* Balanced clone strip + 180 creator library launcher */}
       <div
         aria-hidden="true"
-        className="px-7 py-5 border-b border-[#0562EF]/10 bg-white/40 backdrop-blur-sm shrink-0"
+        className="px-7 py-4 border-b border-[#0562EF]/10 bg-white/44 backdrop-blur-sm shrink-0"
       >
-        <div className="max-w-4xl space-y-3">
-          <div className="space-y-1.5">
-            <SkeletonBone tone="strong" className="h-4 w-64" />
-            <SkeletonBone tone="soft" className="h-3 w-96 max-w-full" />
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-center">
+          <div className="xl:col-span-8 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <SkeletonBone tone="strong" className="h-3.5 w-60" />
+              <SkeletonBone tone="soft" className="hidden sm:block h-3 w-48" />
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <SkeletonBone className="h-10 flex-1 rounded-xl bg-white/80 border border-rule/80" />
+              <SkeletonBone
+                tone="cobalt"
+                delayMs={70}
+                className="h-10 w-44 rounded-xl shrink-0"
+              />
+            </div>
           </div>
-          <div className="flex flex-col sm:flex-row gap-2.5">
-            <SkeletonBone className="h-10 flex-1 rounded-lg bg-white/80 border border-rule/80" />
-            <SkeletonBone
-              tone="cobalt"
-              delayMs={70}
-              className="h-10 w-44 rounded-lg shrink-0"
-            />
+          <div className="xl:col-span-4 xl:pl-4 xl:border-l xl:border-[#0562EF]/12">
             <SkeletonBone
               tone="soft"
               delayMs={120}
-              className="h-10 w-44 rounded-lg shrink-0"
+              className="h-[62px] w-full rounded-xl bg-white/80 border border-rule/80"
             />
           </div>
         </div>

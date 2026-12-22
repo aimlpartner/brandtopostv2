@@ -1,16 +1,20 @@
 "use client";
 
-import type { IcpRole } from "@brandtopost/contracts";
-import {
-  getAllIcpLibraryCreators,
-  getIcpCreatorsForRole,
-} from "@brandtopost/core/catalog";
 import type {
   WorkspaceCoreState,
   WritingStyleEntry,
 } from "@brandtopost/db";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, useTransition, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+  type FormEvent,
+} from "react";
 import {
   CircularProgressSpinner,
   useTimedStageProgress,
@@ -24,6 +28,33 @@ import {
   updateWritingStyleRulesAction,
   useWritingStyleInPostsAction,
 } from "../../actions";
+import { CreatorAvatar } from "./creator-avatar";
+
+const CreatorLibraryModal = dynamic(
+  () =>
+    import("./creator-library-modal").then((mod) => mod.CreatorLibraryModal),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="fixed inset-0 z-50 bg-ink/45 backdrop-blur-[3px] flex items-center justify-center p-2.5 sm:p-5 lg:p-7">
+        <div className="bg-paper border border-rule/90 rounded-2xl w-full max-w-[1240px] h-[90vh] max-h-[840px] flex items-center justify-center shadow-[0_28px_90px_-20px_rgba(10,10,10,0.34)]">
+          <div className="text-xs font-medium text-muted">
+            Loading 180 Creator Voice Library…
+          </div>
+        </div>
+      </div>
+    ),
+  }
+);
+
+const LIBRARY_PREVIEW_AVATARS: ReadonlyArray<{
+  initials: string;
+  bg: string;
+}> = [
+  { initials: "JW", bg: "#134E8E" },
+  { initials: "DS", bg: "#1B4332" },
+  { initials: "RF", bg: "#7C2D12" },
+];
 
 export function StylesStudio({
   initialState,
@@ -36,24 +67,11 @@ export function StylesStudio({
     initialState.activeStyleId
   );
   const [cloneUrl, setCloneUrl] = useState("");
-  const [showLibrary, setShowLibrary] = useState(false);
-  const [libIcp, setLibIcp] = useState<Exclude<IcpRole, "custom"> | "all">("founder");
-  const [libSearch, setLibSearch] = useState("");
+  const [libraryModalOpen, setLibraryModalOpen] = useState(false);
   const [editingRules, setEditingRules] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
-
-  const visibleLibraryCreators = useMemo(() => {
-    const base =
-      libIcp === "all"
-        ? getAllIcpLibraryCreators()
-        : getIcpCreatorsForRole(libIcp);
-    const q = libSearch.trim().toLowerCase();
-    if (!q) return base;
-    return base.filter((c) =>
-      `${c.name} ${c.shortTag} ${c.headline}`.toLowerCase().includes(q)
-    );
-  }, [libIcp, libSearch]);
+  const cloneInputRef = useRef<HTMLInputElement | null>(null);
 
   const inspectedStyle: WritingStyleEntry =
     ws.styles.find((s) => s.id === inspectedId) ??
@@ -62,6 +80,11 @@ export function StylesStudio({
 
   const defaultStyle: WritingStyleEntry =
     ws.styles.find((s) => s.id === ws.activeStyleId) ?? ws.styles[0]!;
+
+  const addedStyleIds = useMemo(
+    () => new Set(ws.styles.map((s) => s.id)),
+    [ws.styles]
+  );
 
   // Editable drafts when editingRules === true
   const [hooksDraft, setHooksDraft] = useState(inspectedStyle.hooks.join("\n"));
@@ -73,11 +96,15 @@ export function StylesStudio({
   );
   const [sampleDraft, setSampleDraft] = useState(inspectedStyle.samplePost);
 
-  const showToast = (msg: string) => setToastMsg(msg);
+  const showToast = useCallback((msg: string) => setToastMsg(msg), []);
+
+  const preloadLibraryModal = useCallback(() => {
+    void import("./creator-library-modal");
+  }, []);
 
   useEffect(() => {
     if (!toastMsg) return;
-    const t = window.setTimeout(() => setToastMsg(null), 3000);
+    const t = window.setTimeout(() => setToastMsg(null), 3200);
     return () => window.clearTimeout(t);
   }, [toastMsg]);
 
@@ -102,18 +129,21 @@ export function StylesStudio({
     return () => es.close();
   }, []);
 
-  const syncRuleDrafts = (style: WritingStyleEntry) => {
+  const syncRuleDrafts = useCallback((style: WritingStyleEntry) => {
     setHooksDraft(style.hooks.join("\n"));
     setRhythmDraft(style.rhythm.join("\n"));
     setBannedDraft(style.banned.join("\n"));
     setSampleDraft(style.samplePost);
-  };
+  }, []);
 
-  const handleInspectStyle = (style: WritingStyleEntry) => {
-    setInspectedId(style.id);
-    setEditingRules(false);
-    syncRuleDrafts(style);
-  };
+  const handleInspectStyle = useCallback(
+    (style: WritingStyleEntry) => {
+      setInspectedId(style.id);
+      setEditingRules(false);
+      syncRuleDrafts(style);
+    },
+    [syncRuleDrafts]
+  );
 
   const cloneProgress = useTimedStageProgress([
     { upToPercent: 45, label: "Fetching LinkedIn creator posts…" },
@@ -154,17 +184,56 @@ export function StylesStudio({
     });
   };
 
-  const handleSelectLibraryCreator = (creatorId: string, creatorName: string) => {
+  const handleActivateLibraryCreator = ({
+    creatorId,
+    creatorName,
+    setAsDefault,
+    closeAfter,
+  }: {
+    creatorId: string;
+    creatorName: string;
+    setAsDefault: boolean;
+    closeAfter?: boolean;
+  }) => {
     startTransition(async () => {
-      const res = await activateIcpLibraryCreatorAction({ creatorId });
-      setWs(res.state);
-      setInspectedId(res.styleId);
-      const target = res.state.styles.find((s) => s.id === res.styleId);
-      if (target) {
-        syncRuleDrafts(target);
+      try {
+        const res = await activateIcpLibraryCreatorAction({
+          creatorId,
+          setAsDefault,
+        });
+        setWs(res.state);
+        if (setAsDefault) {
+          router.refresh();
+        }
+        if (closeAfter) {
+          setInspectedId(res.styleId);
+          setEditingRules(false);
+          const target = res.state.styles.find((s) => s.id === res.styleId);
+          if (target) {
+            syncRuleDrafts(target);
+          }
+          setLibraryModalOpen(false);
+        }
+        showToast(
+          setAsDefault
+            ? `"${creatorName}" added & set as your default voice!`
+            : `Added "${creatorName}" to your voices`
+        );
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : "Could not add creator voice — please try again."
+        );
       }
-      showToast(`Activated "${creatorName}" from ICP Creator Library!`);
     });
+  };
+
+  const handleInspectExistingById = (styleId: string) => {
+    const found = ws.styles.find((s) => s.id === styleId);
+    if (found) {
+      handleInspectStyle(found);
+    }
   };
 
   const handleCloneSubmit = (e: FormEvent) => {
@@ -247,67 +316,86 @@ export function StylesStudio({
   const customStyles = ws.styles.filter((s) => s.type === "Custom");
   const isDefault = ws.activeStyleId === inspectedStyle.id;
 
-  const renderRailGroup = (title: string, items: WritingStyleEntry[]) => {
-    if (items.length === 0) return null;
+  const renderRailGroup = (
+    title: string,
+    items: WritingStyleEntry[],
+    action?: React.ReactNode
+  ) => {
+    if (items.length === 0 && !action) return null;
     return (
       <div className="space-y-1">
-        <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-          {title}
+        <div className="px-2 pb-1 flex items-center justify-between gap-2">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+            {title}
+          </span>
+          {action}
         </div>
-        {items.map((item) => {
-          const active = item.id === inspectedStyle.id;
-          const isDef = item.id === ws.activeStyleId;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleInspectStyle(item)}
-              className={`w-full text-left px-2.5 py-2 rounded-lg flex items-center justify-between gap-2.5 transition-colors ${
-                active
-                  ? "bg-surface text-ink"
-                  : "hover:bg-surface/60 text-ink-soft hover:text-ink"
-              }`}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                {item.avatarUrl ? (
-                  <img
-                    src={item.avatarUrl}
-                    alt={item.name}
-                    className="w-8 h-8 rounded-full object-cover border border-rule shrink-0 bg-surface"
+        {items.length === 0 ? (
+          <button
+            type="button"
+            onMouseEnter={preloadLibraryModal}
+            onFocus={preloadLibraryModal}
+            onClick={() => setLibraryModalOpen(true)}
+            className="w-full text-left px-3 py-2.5 rounded-xl border border-dashed border-rule hover:border-cobalt/50 bg-white/60 hover:bg-white transition-colors"
+          >
+            <div className="text-xs font-semibold text-ink">
+              Add a creator voice
+            </div>
+            <div className="text-[11px] text-muted mt-0.5">
+              Browse 180 pre-compiled creators →
+            </div>
+          </button>
+        ) : (
+          items.map((item) => {
+            const active = item.id === inspectedStyle.id;
+            const isDef = item.id === ws.activeStyleId;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleInspectStyle(item)}
+                className={`w-full text-left px-2.5 py-2 rounded-xl flex items-center justify-between gap-2.5 border transition-all ${
+                  active
+                    ? "bg-white/95 border-[#0562EF]/22 shadow-[0_2px_8px_-2px_rgba(5,98,239,0.12)] text-ink"
+                    : "border-transparent hover:bg-white/60 text-ink-soft hover:text-ink"
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <CreatorAvatar
+                    name={item.name}
+                    initials={item.initials}
+                    avatarBg={item.avatarBg}
+                    avatarUrl={item.avatarUrl}
+                    sizeClass="w-8 h-8"
+                    textClass="text-[11px]"
                   />
-                ) : (
-                  <span
-                    className="w-8 h-8 rounded-full text-white text-[11px] font-semibold flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: item.avatarBg }}
-                  >
-                    {item.initials}
-                  </span>
-                )}
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-ink truncate">
-                    {item.name}
-                  </div>
-                  <div className="text-[10.5px] text-muted truncate">
-                    {item.status === "analyzing"
-                      ? "Analyzing via Apify…"
-                      : item.tag}
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-ink truncate">
+                      {item.name}
+                    </div>
+                    <div className="text-[10.5px] text-muted truncate">
+                      {item.status === "analyzing"
+                        ? "Analyzing posts…"
+                        : item.tag}
+                    </div>
                   </div>
                 </div>
-              </div>
-              {isDef && (
-                <span className="text-[9.5px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded shrink-0">
-                  Default
-                </span>
-              )}
-            </button>
-          );
-        })}
+                {isDef ? (
+                  <span className="text-[9.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-full shrink-0">
+                    Default
+                  </span>
+                ) : null}
+              </button>
+            );
+          })
+        )}
       </div>
     );
   };
 
   return (
     <section className="flex flex-col h-full overflow-hidden relative bg-transparent">
+      {/* Page Header */}
       <header className="h-14 px-7 border-b border-[#0562EF]/10 bg-white/56 backdrop-blur-md flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <h1 className="font-display text-[15px] font-semibold text-ink shrink-0">
@@ -318,185 +406,134 @@ export function StylesStudio({
             writing style
           </span>
         </div>
-        <div className="text-xs text-muted shrink-0">
-          Active default:{" "}
-          <span className="font-semibold text-ink">{defaultStyle.name}</span>
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/80 border border-rule text-xs text-muted">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <span>Active default:</span>
+            <span className="font-semibold text-ink">{defaultStyle.name}</span>
+          </div>
         </div>
       </header>
 
-      {/* Full-Width Un-Boxed Clone Strip */}
-      <div className="px-7 py-5 border-b border-[#0562EF]/10 bg-white/40 backdrop-blur-sm shrink-0">
-        <div className="max-w-4xl space-y-3">
-          <div>
-            <div className="text-[14px] font-semibold text-ink">
-              Clone any LinkedIn creator&apos;s writing style
+      {/* Balanced Full-Width Clone + Creator Library Strip */}
+      <div className="px-7 py-4 border-b border-[#0562EF]/10 bg-white/44 backdrop-blur-sm shrink-0">
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-center">
+          {/* Left: Clone by LinkedIn URL */}
+          <div className="xl:col-span-8 space-y-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div className="text-[13.5px] font-semibold text-ink">
+                Clone any LinkedIn creator&apos;s writing style
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
+                <span>Try:</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    runCloneUrl("https://www.linkedin.com/in/sahilbloom")
+                  }
+                  className="text-ink-soft hover:text-cobalt underline underline-offset-2"
+                >
+                  Sahil Bloom
+                </button>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    runCloneUrl("https://www.linkedin.com/in/alexhormozi")
+                  }
+                  className="text-ink-soft hover:text-cobalt underline underline-offset-2"
+                >
+                  Alex Hormozi
+                </button>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    runCloneUrl("https://www.linkedin.com/in/katebour")
+                  }
+                  className="text-ink-soft hover:text-cobalt underline underline-offset-2"
+                >
+                  Katelyn Bourgoin
+                </button>
+              </div>
             </div>
-            <p className="text-xs text-ink-soft mt-0.5">
-              Pick from 180 pre-compiled ICP creators (30 per path) or paste any
-              LinkedIn profile URL to analyze their latest original posts.
-            </p>
-          </div>
 
-          <form
-            onSubmit={handleCloneSubmit}
-            className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
-          >
-            <div className="relative flex-1">
-              <svg
-                className="w-4 h-4 text-linkedin absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                viewBox="0 0 24 24"
-                fill="currentColor"
-              >
-                <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z" />
-              </svg>
-              <input
-                type="text"
-                value={cloneUrl}
-                onChange={(e) => setCloneUrl(e.target.value)}
-                placeholder="https://www.linkedin.com/in/sahilbloom"
-                className="clean-input w-full rounded-lg pl-10 pr-4 py-2.5 text-[13px] text-ink bg-white"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={isPending || cloneProgress.isRunning}
-              className="px-5 py-2.5 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors shrink-0 disabled:opacity-75 inline-flex items-center gap-2"
+            <form
+              onSubmit={handleCloneSubmit}
+              className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
             >
-              {cloneProgress.isRunning ? (
-                <>
-                  <CircularProgressSpinner
-                    percent={cloneProgress.progress.percent}
-                    size="xs"
-                    tone="light"
-                  />
-                  <span>Cloning Voice…</span>
-                </>
-              ) : (
-                "Analyze & Clone Voice →"
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowLibrary((prev) => !prev)}
-              className="px-4 py-2.5 border border-rule bg-paper hover:bg-surface text-ink text-xs font-semibold rounded-lg transition-colors shrink-0 cursor-pointer"
-            >
-              {showLibrary ? "Hide 180 Creators ▲" : "Browse 180 ICP Creators ▼"}
-            </button>
-          </form>
-
-          {showLibrary ? (
-            <div className="p-3.5 rounded-xl border border-rule bg-paper space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(
-                    [
-                      ["founder", "Founders (30)"],
-                      ["freelancer", "Freelancers (30)"],
-                      ["ghostwriter", "Ghostwriters (30)"],
-                      ["job_aspirant", "Career / Job (30)"],
-                      ["influencer", "Influencers (30)"],
-                      ["executive", "Executives (30)"],
-                      ["all", "All 180"],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setLibIcp(key)}
-                      className={`tap-pill px-2.5 py-1 text-[11px] font-medium rounded-full border border-rule bg-white cursor-pointer ${
-                        libIcp === key ? "selected" : ""
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
+              <div className="relative flex-1">
+                <svg
+                  className="w-4 h-4 text-linkedin absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                >
+                  <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z" />
+                </svg>
                 <input
-                  type="search"
-                  value={libSearch}
-                  onChange={(e) => setLibSearch(e.target.value)}
-                  placeholder="Search 180 creators…"
-                  className="clean-input rounded-lg px-2.5 py-1 text-xs text-ink bg-white w-full sm:w-48"
+                  ref={cloneInputRef}
+                  type="text"
+                  value={cloneUrl}
+                  onChange={(e) => setCloneUrl(e.target.value)}
+                  placeholder="Paste any LinkedIn URL (e.g. https://www.linkedin.com/in/sahilbloom)"
+                  className="clean-input w-full rounded-xl pl-10 pr-4 py-2.5 text-[13px] text-ink bg-white"
                 />
               </div>
+              <button
+                type="submit"
+                disabled={isPending || cloneProgress.isRunning}
+                className="px-5 py-2.5 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-xl transition-colors shrink-0 disabled:opacity-75 inline-flex items-center justify-center gap-2"
+              >
+                {cloneProgress.isRunning ? (
+                  <>
+                    <CircularProgressSpinner
+                      percent={cloneProgress.progress.percent}
+                      size="xs"
+                      tone="light"
+                    />
+                    <span>Cloning Voice…</span>
+                  </>
+                ) : (
+                  "Analyze & Clone Voice →"
+                )}
+              </button>
+            </form>
+          </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-[220px] overflow-y-auto pr-1">
-                {visibleLibraryCreators.map((c) => {
-                  const alreadyAdded = ws.styles.some((s) => s.id === c.id);
-                  return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      disabled={isPending}
-                      onClick={() => handleSelectLibraryCreator(c.id, c.name)}
-                      className={`tap-card text-left px-2.5 py-2 rounded-lg border border-rule bg-white flex items-center gap-2 cursor-pointer ${
-                        alreadyAdded ? "selected" : ""
-                      }`}
+          {/* Right: Dedicated Creator Library Modal Launcher Card */}
+          <div className="xl:col-span-4 xl:pl-4 xl:border-l xl:border-[#0562EF]/12">
+            <button
+              type="button"
+              onMouseEnter={preloadLibraryModal}
+              onFocus={preloadLibraryModal}
+              onClick={() => setLibraryModalOpen(true)}
+              className="w-full text-left px-4 py-3 rounded-xl border border-[#0562EF]/22 bg-white/85 hover:bg-white hover:border-cobalt shadow-[0_4px_16px_-10px_rgba(5,98,239,0.24)] transition-all flex items-center justify-between gap-3 group"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex -space-x-2 shrink-0" aria-hidden="true">
+                  {LIBRARY_PREVIEW_AVATARS.map((av) => (
+                    <span
+                      key={av.initials}
+                      className="w-7 h-7 rounded-full text-white text-[9.5px] font-semibold inline-flex items-center justify-center ring-2 ring-white"
+                      style={{ backgroundColor: av.bg }}
                     >
-                      {c.avatarUrl ? (
-                        <img
-                          src={c.avatarUrl}
-                          alt={c.name}
-                          className="w-8 h-8 rounded-full object-cover border border-rule shrink-0"
-                        />
-                      ) : (
-                        <span
-                          className="w-8 h-8 rounded-full text-white text-[10px] font-semibold inline-flex items-center justify-center shrink-0"
-                          style={{ backgroundColor: c.avatarBg }}
-                        >
-                          {c.initials}
-                        </span>
-                      )}
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-ink truncate">
-                          {c.name}
-                        </div>
-                        <div className="text-[10px] text-muted truncate">
-                          {c.shortTag}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
+                      {av.initials}
+                    </span>
+                  ))}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold text-ink group-hover:text-cobalt transition-colors truncate">
+                    Browse 180 Creators
+                  </div>
+                  <div className="text-[11px] text-muted truncate">
+                    6 ICP paths · Preview &amp; add
+                  </div>
+                </div>
               </div>
-            </div>
-          ) : null}
-
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
-            <span>Try an example:</span>
-            <button
-              type="button"
-              onClick={() =>
-                runCloneUrl("https://www.linkedin.com/in/sahilbloom")
-              }
-              className="text-ink-soft hover:text-ink underline underline-offset-2"
-            >
-              Sahil Bloom
+              <span className="px-2.5 py-1 rounded-lg bg-[#EEF4FF] text-cobalt text-[11px] font-semibold group-hover:bg-cobalt group-hover:text-white transition-colors shrink-0">
+                Explore →
+              </span>
             </button>
-            <span>·</span>
-            <button
-              type="button"
-              onClick={() =>
-                runCloneUrl("https://www.linkedin.com/in/alexhormozi")
-              }
-              className="text-ink-soft hover:text-ink underline underline-offset-2"
-            >
-              Alex Hormozi
-            </button>
-            <span>·</span>
-            <button
-              type="button"
-              onClick={() =>
-                runCloneUrl("https://www.linkedin.com/in/katebour")
-              }
-              className="text-ink-soft hover:text-ink underline underline-offset-2"
-            >
-              Katelyn Bourgoin
-            </button>
-            <span className="hidden sm:inline text-rule mx-1">|</span>
-            <span className="hidden sm:inline">
-              180 creators pre-cached ($0 instant load) · reposts auto-stripped
-            </span>
           </div>
         </div>
       </div>
@@ -508,17 +545,29 @@ export function StylesStudio({
           <div className="space-y-5">
             {renderRailGroup("My Personal Voice", ownStyles)}
             {renderRailGroup("Editorial Archetypes", vaultStyles)}
-            {renderRailGroup("Cloned & ICP Creators", customStyles)}
+            {renderRailGroup(
+              "Cloned & ICP Creators",
+              customStyles,
+              <button
+                type="button"
+                onMouseEnter={preloadLibraryModal}
+                onFocus={preloadLibraryModal}
+                onClick={() => setLibraryModalOpen(true)}
+                className="text-[10.5px] font-semibold text-cobalt hover:underline"
+              >
+                + Browse 180
+              </button>
+            )}
           </div>
 
           <div className="pt-4 mt-6 border-t border-rule text-[11px] text-muted space-y-1">
             <div className="flex justify-between">
-              <span>Apify import depth</span>
+              <span>Import depth</span>
               <span className="font-mono text-ink">10 original posts</span>
             </div>
             <div className="flex justify-between">
-              <span>Compiler spec</span>
-              <span className="font-mono text-ink">schema v6</span>
+              <span>Voice engine</span>
+              <span className="font-mono text-ink">VoiceSpec v6</span>
             </div>
           </div>
         </aside>
@@ -529,26 +578,20 @@ export function StylesStudio({
             {/* Hero Identity Header */}
             <div className="pb-6 border-b border-rule flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-4 min-w-0">
-                {inspectedStyle.avatarUrl ? (
-                  <img
-                    src={inspectedStyle.avatarUrl}
-                    alt={inspectedStyle.name}
-                    className="w-14 h-14 rounded-full object-cover bg-surface border border-rule shrink-0"
-                  />
-                ) : (
-                  <span
-                    className="w-14 h-14 rounded-full text-white text-base font-semibold flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: inspectedStyle.avatarBg }}
-                  >
-                    {inspectedStyle.initials}
-                  </span>
-                )}
+                <CreatorAvatar
+                  name={inspectedStyle.name}
+                  initials={inspectedStyle.initials}
+                  avatarBg={inspectedStyle.avatarBg}
+                  avatarUrl={inspectedStyle.avatarUrl}
+                  sizeClass="w-14 h-14"
+                  textClass="text-base"
+                />
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <h2 className="font-display font-semibold tracking-[-0.03em] text-3xl text-ink leading-tight">
                       {inspectedStyle.name}
                     </h2>
-                    {inspectedStyle.type !== "Vault" && (
+                    {inspectedStyle.type !== "Vault" ? (
                       <svg
                         className="w-4 h-4 text-linkedin shrink-0"
                         viewBox="0 0 24 24"
@@ -556,12 +599,12 @@ export function StylesStudio({
                       >
                         <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z" />
                       </svg>
-                    )}
-                    {isDefault && (
+                    ) : null}
+                    {isDefault ? (
                       <span className="text-[11px] font-medium text-emerald-700">
                         · Active default
                       </span>
-                    )}
+                    ) : null}
                   </div>
                   <div className="text-xs text-muted mt-1">
                     {inspectedStyle.tag} · {inspectedStyle.sourceMeta}
@@ -770,7 +813,7 @@ export function StylesStudio({
               </div>
             </div>
 
-            {inspectedStyle.type === "Custom" && (
+            {inspectedStyle.type === "Custom" ? (
               <div className="pt-4 border-t border-rule flex justify-end">
                 <button
                   type="button"
@@ -783,16 +826,40 @@ export function StylesStudio({
                   Remove cloned style
                 </button>
               </div>
-            )}
+            ) : null}
           </div>
         </div>
       </div>
 
-      {toastMsg && (
+      {/* Big Spacious 180-Creator Library Modal */}
+      {libraryModalOpen ? (
+        <CreatorLibraryModal
+          open={libraryModalOpen}
+          addedStyleIds={addedStyleIds}
+          activeDefaultStyleId={ws.activeStyleId}
+          initialInspectedId={inspectedStyle.id}
+          isPending={isPending}
+          onClose={() => setLibraryModalOpen(false)}
+          onActivateCreator={handleActivateLibraryCreator}
+          onInspectExisting={handleInspectExistingById}
+          onSetExistingDefault={handleSetDefault}
+          onCloneCustomUrl={(urlOrQuery) => {
+            if (urlOrQuery) {
+              runCloneUrl(urlOrQuery);
+            } else {
+              window.requestAnimationFrame(() => {
+                cloneInputRef.current?.focus();
+              });
+            }
+          }}
+        />
+      ) : null}
+
+      {toastMsg ? (
         <div className="fixed bottom-5 right-6 z-50 bg-ink text-paper text-xs px-4 py-2.5 rounded-lg shadow-lg">
           {toastMsg}
         </div>
-      )}
+      ) : null}
     </section>
   );
 }
