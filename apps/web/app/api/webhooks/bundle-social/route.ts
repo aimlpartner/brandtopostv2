@@ -4,8 +4,7 @@ import { BundleSocialWebhookPayloadSchema } from "@brandtopost/contracts";
 import { reconcileBundleSocialWebhookEvent } from "@brandtopost/core";
 import {
   flushPendingPostgresWrites,
-  hydrateAllWorkspacesFromPostgres,
-  hydrateWorkspaceFromPostgres,
+  hydrateWorkspaceForBundleWebhookFromPostgres,
 } from "@brandtopost/db";
 import {
   createCorrelationId,
@@ -101,11 +100,11 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      if (validated.data.workspaceId) {
-        await hydrateWorkspaceFromPostgres(validated.data.workspaceId);
-      } else {
-        await hydrateAllWorkspacesFromPostgres();
-      }
+      await hydrateWorkspaceForBundleWebhookFromPostgres({
+        workspaceId: validated.data.workspaceId,
+        postId: validated.data.postId,
+        externalPostId: validated.data.externalPostId,
+      });
 
       const reconciled = reconcileBundleSocialWebhookEvent(validated.data);
       await flushPendingPostgresWrites();

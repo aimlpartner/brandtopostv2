@@ -384,7 +384,10 @@ interface AdminMemoryStore {
   featureFlags: Map<string, FeatureFlagRecord>;
   adminAuditLogs: AdminAuditLogRecord[];
   governanceByWorkspace: Map<string, WorkspaceGovernanceRecord>;
+  governanceFetchedAtMs: Map<string, number>;
   userRolesByKey: Map<string, PlatformRole>;
+  roleFetchedAtMs: Map<string, number>;
+  flagFetchedAtMs: Map<string, number>;
   userLastSeenByUserId: Map<string, string>;
   lastSeenSqlWriteAtMs: Map<string, number>;
   pendingSqlPromises: Set<Promise<void>>;
@@ -434,7 +437,10 @@ function getAdminMemory(): AdminMemoryStore {
       featureFlags: flags,
       adminAuditLogs: [],
       governanceByWorkspace: new Map(),
+      governanceFetchedAtMs: new Map(),
       userRolesByKey: new Map(),
+      roleFetchedAtMs: new Map(),
+      flagFetchedAtMs: new Map(),
       userLastSeenByUserId: new Map(),
       lastSeenSqlWriteAtMs: new Map(),
       pendingSqlPromises: new Set(),
@@ -842,6 +848,8 @@ function normalizeSubscriptionStatus(
   return "none";
 }
 
+const ADMIN_LAYOUT_CACHE_TTL_MS = 30_000;
+
 export async function getUserPlatformRole(
   userId: string,
   email: string
@@ -850,6 +858,15 @@ export async function getUserPlatformRole(
   const mem = getAdminMemory();
 
   if (isLivePostgresMode()) {
+    const cacheKey = isUuid(userId) ? userId : cleanEmail;
+    const cachedAt = cacheKey ? mem.roleFetchedAtMs.get(cacheKey) ?? 0 : 0;
+    const cachedRole =
+      (cacheKey ? mem.userRolesByKey.get(cacheKey) : undefined) ??
+      (cleanEmail ? mem.userRolesByKey.get(cleanEmail) : undefined);
+    if (cachedRole && Date.now() - cachedAt < ADMIN_LAYOUT_CACHE_TTL_MS) {
+      return cachedRole;
+    }
+
     try {
       const db = getDb();
       if (isUuid(userId)) {
@@ -859,7 +876,14 @@ export async function getUserPlatformRole(
           .where(eq(users.id, userId))
           .limit(1);
         if (byId) {
-          return normalizePlatformRole(byId.platformRole);
+          const resolved = normalizePlatformRole(byId.platformRole);
+          mem.userRolesByKey.set(userId, resolved);
+          mem.roleFetchedAtMs.set(userId, Date.now());
+          if (cleanEmail) {
+            mem.userRolesByKey.set(cleanEmail, resolved);
+            mem.roleFetchedAtMs.set(cleanEmail, Date.now());
+          }
+          return resolved;
         }
       }
       if (cleanEmail) {
@@ -869,7 +893,10 @@ export async function getUserPlatformRole(
           .where(eq(users.email, cleanEmail))
           .limit(1);
         if (byEmail) {
-          return normalizePlatformRole(byEmail.platformRole);
+          const resolved = normalizePlatformRole(byEmail.platformRole);
+          mem.userRolesByKey.set(cleanEmail, resolved);
+          mem.roleFetchedAtMs.set(cleanEmail, Date.now());
+          return resolved;
         }
       }
     } catch (err) {
@@ -890,9 +917,13 @@ export async function setUserPlatformRole(input: {
   platformRole: PlatformRole;
 }): Promise<void> {
   const mem = getAdminMemory();
+  const nowMs = Date.now();
   mem.userRolesByKey.set(input.userId, input.platformRole);
+  mem.roleFetchedAtMs.set(input.userId, nowMs);
   if (input.email) {
-    mem.userRolesByKey.set(input.email.trim().toLowerCase(), input.platformRole);
+    const clean = input.email.trim().toLowerCase();
+    mem.userRolesByKey.set(clean, input.platformRole);
+    mem.roleFetchedAtMs.set(clean, nowMs);
   }
 
   if (isLivePostgresMode() && isUuid(input.userId)) {
@@ -948,6 +979,12 @@ export async function getWorkspaceGovernance(
   };
 
   if (isLivePostgresMode() && isUuid(workspaceId)) {
+    const cachedGov = mem.governanceByWorkspace.get(workspaceId);
+    const fetchedAt = mem.governanceFetchedAtMs.get(workspaceId) ?? 0;
+    if (cachedGov && Date.now() - fetchedAt < ADMIN_LAYOUT_CACHE_TTL_MS) {
+      return structuredClone(cachedGov);
+    }
+
     try {
       const db = getDb();
       const [row] = await db
@@ -976,6 +1013,7 @@ export async function getWorkspaceGovernance(
           lifecycleStage: normalizeLifecycleStage(row.lifecycleStage),
         };
         mem.governanceByWorkspace.set(workspaceId, resolved);
+        mem.governanceFetchedAtMs.set(workspaceId, Date.now());
         return structuredClone(resolved);
       }
     } catch (err) {
@@ -1008,6 +1046,7 @@ export async function updateWorkspaceGovernance(
     ...patch,
   };
   mem.governanceByWorkspace.set(workspaceId, next);
+  mem.governanceFetchedAtMs.set(workspaceId, Date.now());
 
   if (isLivePostgresMode() && isUuid(workspaceId)) {
     const db = getDb();
@@ -1075,6 +1114,12 @@ export async function getFeatureFlag(
   const mem = getAdminMemory();
 
   if (isLivePostgresMode()) {
+    const cachedFlag = mem.featureFlags.get(key);
+    const fetchedAt = mem.flagFetchedAtMs.get(key) ?? 0;
+    if (cachedFlag && Date.now() - fetchedAt < ADMIN_LAYOUT_CACHE_TTL_MS) {
+      return structuredClone(cachedFlag);
+    }
+
     try {
       const db = getDb();
       const [row] = await db
@@ -1096,8 +1141,10 @@ export async function getFeatureFlag(
           updatedAtIso: row.updatedAt.toISOString(),
         };
         mem.featureFlags.set(row.key, parsed);
+        mem.flagFetchedAtMs.set(row.key, Date.now());
         return structuredClone(parsed);
       }
+      mem.flagFetchedAtMs.set(key, Date.now());
     } catch (err) {
       logger.warn({ err, key }, "Failed to read feature_flag from Postgres");
     }
@@ -1117,6 +1164,7 @@ export async function upsertFeatureFlag(
     updatedAtIso: nowIso,
   };
   mem.featureFlags.set(record.key, record);
+  mem.flagFetchedAtMs.set(record.key, Date.now());
 
   if (isLivePostgresMode()) {
     const db = getDb();

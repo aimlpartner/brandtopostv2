@@ -506,7 +506,15 @@ export async function uploadCustomPostVisualAction(
         throw new Error("Uploaded visual must be 4MB or smaller");
       }
 
-      const r2Key = R2_KEYS.postFinalPng(user.workspaceId, input.postId, 1);
+      const existing = getOrCreateWorkspacePosts(user.workspaceId).find(
+        (p) => p.id === input.postId
+      );
+      const nextVersion = (existing?.version ?? 1) + 1;
+      const r2Key = R2_KEYS.postFinalPng(
+        user.workspaceId,
+        input.postId,
+        nextVersion
+      );
       await providers.storage.putObject({
         key: r2Key,
         body: bodyBuffer,
@@ -516,10 +524,12 @@ export async function uploadCustomPostVisualAction(
       updateWorkspacePostById(user.workspaceId, input.postId, (draft) => {
         draft.visualFormat = "custom_upload";
         draft.visualStatus = "ready";
-        draft.uploadedMediaDataUrl = input.dataUrl;
+        // In live mode, serve directly from R2 via /api/posts/[id]/asset instead of bloating Postgres JSONB with multi-MB base64
+        draft.uploadedMediaDataUrl =
+          providers.mode === "live" ? null : input.dataUrl;
         draft.finalAssetR2Key = r2Key;
         draft.visualConceptLabel = `Uploaded · ${input.fileName.slice(0, 28)}`;
-        draft.version += 1;
+        draft.version = nextVersion;
       });
 
       revalidatePath("/posts");

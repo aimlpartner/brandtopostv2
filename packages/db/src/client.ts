@@ -6,16 +6,28 @@ import * as schema from "./schema";
 
 export type BrandToPostDb = PostgresJsDatabase<typeof schema>;
 
-let cachedDb: BrandToPostDb | null = null;
+interface GlobalPgPoolState {
+  __btpPgSqlClient?: postgres.Sql;
+  __btpDrizzleDb?: BrandToPostDb;
+  __btpPgDatabaseUrl?: string;
+}
 
-export function getDb(): BrandToPostDb {
-  if (cachedDb) return cachedDb;
+const pgGlobal = globalThis as unknown as GlobalPgPoolState;
+
+export function getRawPostgresClient(): postgres.Sql {
   const env = getEnv();
   if (!env.DATABASE_URL) {
     throw new Error(
       "DATABASE_URL is not configured. Use in-memory workspace repository when PROVIDERS_MODE=fake without Postgres."
     );
   }
+  if (
+    pgGlobal.__btpPgSqlClient &&
+    pgGlobal.__btpPgDatabaseUrl === env.DATABASE_URL
+  ) {
+    return pgGlobal.__btpPgSqlClient;
+  }
+
   const pgOptions: postgres.Options<Record<string, never>> & {
     max_pipeline?: number;
   } = {
@@ -25,14 +37,29 @@ export function getDb(): BrandToPostDb {
     max_pipeline: 0,
     fetch_types: false,
     ssl: "require",
-    max: 5,
+    // Serverless-lean pool size shared across Drizzle + raw SQL callers
+    max: 3,
     idle_timeout: 20,
     connect_timeout: 10,
     max_lifetime: 300,
   };
   const client = postgres(env.DATABASE_URL, pgOptions);
-  cachedDb = drizzle(client, { schema });
-  return cachedDb;
+  pgGlobal.__btpPgSqlClient = client;
+  pgGlobal.__btpPgDatabaseUrl = env.DATABASE_URL;
+  pgGlobal.__btpDrizzleDb = drizzle(client, { schema });
+  return client;
+}
+
+export function getDb(): BrandToPostDb {
+  const env = getEnv();
+  if (
+    pgGlobal.__btpDrizzleDb &&
+    pgGlobal.__btpPgDatabaseUrl === env.DATABASE_URL
+  ) {
+    return pgGlobal.__btpDrizzleDb;
+  }
+  getRawPostgresClient();
+  return pgGlobal.__btpDrizzleDb!;
 }
 
 export interface WorkspaceBootstrapRecord {

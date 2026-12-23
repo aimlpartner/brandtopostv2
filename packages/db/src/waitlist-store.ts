@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { getEnv } from "@brandtopost/config";
-import postgres, { type Sql } from "postgres";
+import type { Sql } from "postgres";
+import { getRawPostgresClient } from "./client";
 
 export const WAITLIST_ROLES = [
   "founder",
@@ -44,8 +45,9 @@ const COHORT_CAP = 500;
 const COHORT_LABEL = "Cohort 01";
 
 const memorySignups = new Map<string, WaitlistSignupRecord>();
-let cachedSql: Sql | null = null;
-let tableInitialized = false;
+const waitlistGlobal = globalThis as unknown as {
+  __btpWaitlistTableInitialized?: boolean;
+};
 
 function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -89,29 +91,14 @@ function getSqlClient(): Sql | null {
     if (!env.DATABASE_URL) {
       return null;
     }
-    if (!cachedSql) {
-      const pgOptions: postgres.Options<Record<string, never>> & {
-        max_pipeline?: number;
-      } = {
-        prepare: false,
-        max_pipeline: 0,
-        fetch_types: false,
-        ssl: "require",
-        max: 3,
-        idle_timeout: 20,
-        connect_timeout: 10,
-        max_lifetime: 300,
-      };
-      cachedSql = postgres(env.DATABASE_URL, pgOptions);
-    }
-    return cachedSql;
+    return getRawPostgresClient();
   } catch {
     return null;
   }
 }
 
 async function ensureWaitlistTable(sql: Sql): Promise<void> {
-  if (tableInitialized) return;
+  if (waitlistGlobal.__btpWaitlistTableInitialized) return;
   await sql`
     CREATE TABLE IF NOT EXISTS public.waitlist_signups (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -129,7 +116,7 @@ async function ensureWaitlistTable(sql: Sql): Promise<void> {
     ALTER TABLE public.waitlist_signups
     ADD COLUMN IF NOT EXISTS challenge text
   `;
-  tableInitialized = true;
+  waitlistGlobal.__btpWaitlistTableInitialized = true;
 }
 
 function joinWaitlistInMemory(input: {

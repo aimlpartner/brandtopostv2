@@ -5,11 +5,11 @@ import {
   touchUserLastSeen,
 } from "@brandtopost/db";
 import type { NextRequest } from "next/server";
-import { getCurrentSessionUser } from "@/lib/session";
+import { getVerifiedSessionCookieUser } from "@/lib/session";
 
 export async function POST(request: NextRequest) {
   try {
-    const user = await getCurrentSessionUser();
+    const user = await getVerifiedSessionCookieUser();
     if (!user) {
       return new Response(null, { status: 204 });
     }

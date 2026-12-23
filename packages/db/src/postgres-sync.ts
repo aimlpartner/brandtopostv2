@@ -406,9 +406,139 @@ interface GlobalStorePointers {
     string,
     { userId: string; email: string; fullName: string; avatarUrl?: string }
   >;
+  __btpWorkspaceRowCache?: Map<
+    string,
+    {
+      ownerUserId: string;
+      onboardingCompleted: boolean;
+      onboardingStep: number;
+      remoteUpdatedAtMs: number;
+      checkedAtMs: number;
+    }
+  >;
+  __btpInFlightHydrations?: Map<
+    string,
+    Promise<LiveSessionUserHint | null>
+  >;
+  __btpSyncedRowSigs?: Map<string, Map<string, string>>;
 }
 
 const g = globalThis as unknown as GlobalStorePointers;
+
+const HYDRATION_BURST_TTL_MS = 2_500;
+
+function getWorkspaceRowCache() {
+  if (!g.__btpWorkspaceRowCache) {
+    g.__btpWorkspaceRowCache = new Map();
+  }
+  return g.__btpWorkspaceRowCache;
+}
+
+function getInFlightHydrationsMap() {
+  if (!g.__btpInFlightHydrations) {
+    g.__btpInFlightHydrations = new Map();
+  }
+  return g.__btpInFlightHydrations;
+}
+
+function getWorkspaceSyncedSigs(workspaceId: string): Map<string, string> {
+  if (!g.__btpSyncedRowSigs) {
+    g.__btpSyncedRowSigs = new Map();
+  }
+  let map = g.__btpSyncedRowSigs.get(workspaceId);
+  if (!map) {
+    map = new Map();
+    g.__btpSyncedRowSigs.set(workspaceId, map);
+  }
+  return map;
+}
+
+function computePostSyncSig(post: WorkspacePostRecord): string {
+  return `${post.version}|${post.status}|${post.visualStatus}|${post.visualFormat}|${post.scheduledForIso ?? ""}|${post.publishedAtIso ?? ""}|${post.calendarDateIso ?? ""}|${post.externalPostId ?? ""}|${post.publishedUrl ?? ""}|${post.bodyText.length}|${post.firstCommentText.length}`;
+}
+
+function recordSyncedRowSignaturesFromSnapshot(
+  workspaceId: string,
+  snap: LivePersistedWorkspaceSnapshot
+): void {
+  const sigs = getWorkspaceSyncedSigs(workspaceId);
+  for (const post of snap.posts ?? []) {
+    if (isUuid(post.id)) {
+      sigs.set(`post:${post.id}`, computePostSyncSig(post));
+    }
+  }
+  for (const link of snap.publicLinks ?? []) {
+    sigs.set(`link:${link.tokenHash}`, `${link.usedAtIso ?? ""}|${link.expiresAtIso}`);
+  }
+  for (const client of snap.mcpClients ?? []) {
+    sigs.set(`mcp_client:${client.clientId}`, "1");
+  }
+  for (const code of snap.mcpAuthCodes ?? []) {
+    sigs.set(`mcp_code:${code.codeHash}`, `${code.consumedAtIso ?? ""}`);
+  }
+  for (const tok of snap.mcpTokens ?? []) {
+    sigs.set(
+      `mcp_tok:${tok.accessTokenHash}`,
+      `${tok.lastUsedAtIso ?? ""}|${tok.revokedAtIso ?? ""}`
+    );
+  }
+}
+
+function scrubLiveBase64BlobsFromSnapshot(
+  snap: LivePersistedWorkspaceSnapshot
+): void {
+  if (!isLivePostgresMode()) return;
+  if (snap.posts) {
+    for (const post of snap.posts) {
+      if (post.finalAssetR2Key && post.uploadedMediaDataUrl) {
+        post.uploadedMediaDataUrl = null;
+      }
+    }
+  }
+  if (snap.core?.brand.mediaAssets) {
+    for (const asset of snap.core.brand.mediaAssets) {
+      if (asset.r2Key && asset.dataUrl) {
+        asset.dataUrl = null;
+      }
+    }
+  }
+  if (snap.onboarding?.mediaAssets) {
+    for (const asset of snap.onboarding.mediaAssets) {
+      if (asset.r2Key && asset.dataUrl) {
+        asset.dataUrl = null;
+      }
+    }
+  }
+}
+
+function buildResolvedUserHintFromMemory(
+  workspaceId: string,
+  rowMeta: {
+    ownerUserId: string;
+    onboardingCompleted: boolean;
+    onboardingStep: number;
+  },
+  userHint?: LiveSessionUserHint
+): LiveSessionUserHint {
+  const ob = g.__btpOnboardingStore?.get(workspaceId);
+  const core = g.__btpWorkspaceCoreStore?.get(workspaceId);
+  const meta = getUserMetaMap().get(workspaceId);
+  const resolvedName =
+    ob?.linkedinAccount?.displayName ??
+    core?.brain.displayName ??
+    meta?.fullName ??
+    userHint?.fullName ??
+    "Founder";
+  return {
+    userId: rowMeta.ownerUserId,
+    email: meta?.email ?? userHint?.email ?? "",
+    fullName: resolvedName,
+    avatarUrl: meta?.avatarUrl ?? userHint?.avatarUrl,
+    workspaceId,
+    onboardingCompleted: rowMeta.onboardingCompleted,
+    onboardingStep: rowMeta.onboardingStep,
+  };
+}
 
 function getHydratedAtMap(): Map<string, number> {
   if (!g.__btpHydratedAtMs) {
@@ -909,6 +1039,7 @@ function applySnapshotToMemory(
   }
 
   getHydratedAtMap().set(workspaceId, snap.savedAtMs);
+  recordSyncedRowSignaturesFromSnapshot(workspaceId, snap);
 }
 
 function buildSnapshotFromMemory(
@@ -973,27 +1104,55 @@ async function persistSingleWorkspaceToPostgres(
   }
 
   const db = getDb();
-  const [existingSettingsRow] = await db
-    .select()
-    .from(workspaceSettings)
-    .where(eq(workspaceSettings.workspaceId, workspaceId))
-    .limit(1);
+  const wasLocalHydrated = (getHydratedAtMap().get(workspaceId) ?? 0) > 0;
+  const cachedRow = getWorkspaceRowCache().get(workspaceId);
 
-  const existingRemoteSnap = (
-    existingSettingsRow?.visualPrefs as
-      | { __btpLiveSnapshot?: LivePersistedWorkspaceSnapshot }
-      | undefined
-  )?.__btpLiveSnapshot;
+  let needRemoteFetch = !wasLocalHydrated || !cachedRow;
+  if (!needRemoteFetch && cachedRow) {
+    const [wsStamp] = await db
+      .select({ updatedAt: workspaces.updatedAt })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .limit(1);
+    if (!wsStamp || wsStamp.updatedAt.getTime() > cachedRow.remoteUpdatedAtMs) {
+      needRemoteFetch = true;
+    }
+  }
+
+  let existingRemoteSnap: LivePersistedWorkspaceSnapshot | undefined;
+  if (needRemoteFetch) {
+    const [existingSettingsRow] = await db
+      .select()
+      .from(workspaceSettings)
+      .where(eq(workspaceSettings.workspaceId, workspaceId))
+      .limit(1);
+
+    existingRemoteSnap = (
+      existingSettingsRow?.visualPrefs as
+        | { __btpLiveSnapshot?: LivePersistedWorkspaceSnapshot }
+        | undefined
+    )?.__btpLiveSnapshot;
+  }
 
   const rawLocalSnap = buildSnapshotFromMemory(workspaceId);
+  scrubLiveBase64BlobsFromSnapshot(rawLocalSnap);
   const deletedIds = getDeletedPostIdsMap().get(workspaceId);
-  const wasLocalHydrated = (getHydratedAtMap().get(workspaceId) ?? 0) > 0;
-  const snap = mergeLiveWorkspaceSnapshots(
-    rawLocalSnap,
-    existingRemoteSnap,
-    deletedIds,
-    { wasLocalHydrated }
-  );
+  const snap = existingRemoteSnap
+    ? mergeLiveWorkspaceSnapshots(
+        rawLocalSnap,
+        existingRemoteSnap,
+        deletedIds,
+        { wasLocalHydrated }
+      )
+    : {
+        ...rawLocalSnap,
+        posts: mergeWorkspacePosts(
+          rawLocalSnap.posts ?? [],
+          [],
+          deletedIds
+        ),
+      };
+  scrubLiveBase64BlobsFromSnapshot(snap);
 
   const ob = snap.onboarding;
   const core = snap.core;
@@ -1075,6 +1234,7 @@ async function persistSingleWorkspaceToPostgres(
     core?.brand.companyBrandEnabled ?? hasCompanyBrand;
   const timezone = core?.timezone ?? "America/New_York";
 
+  const writeUpdatedAt = new Date();
   await db
     .insert(workspaces)
     .values({
@@ -1091,7 +1251,7 @@ async function persistSingleWorkspaceToPostgres(
       onboardingStep,
       onboardingCompleted,
       version: Math.max(ob?.version ?? 1, core?.version ?? 1),
-      updatedAt: new Date(),
+      updatedAt: writeUpdatedAt,
     })
     .onConflictDoUpdate({
       target: workspaces.id,
@@ -1107,7 +1267,7 @@ async function persistSingleWorkspaceToPostgres(
         onboardingStep,
         onboardingCompleted,
         version: Math.max(ob?.version ?? 1, core?.version ?? 1),
-        updatedAt: new Date(),
+        updatedAt: writeUpdatedAt,
       },
     });
 
@@ -1158,6 +1318,13 @@ async function persistSingleWorkspaceToPostgres(
     });
 
   getHydratedAtMap().set(workspaceId, snap.savedAtMs);
+  getWorkspaceRowCache().set(workspaceId, {
+    ownerUserId,
+    onboardingCompleted,
+    onboardingStep,
+    remoteUpdatedAtMs: writeUpdatedAt.getTime(),
+    checkedAtMs: Date.now(),
+  });
   if (deletedIds) {
     deletedIds.clear();
   }
@@ -1256,9 +1423,13 @@ async function persistSingleWorkspaceToPostgres(
       });
   }
 
+  const syncedSigs = getWorkspaceSyncedSigs(workspaceId);
+
   if (snap.posts && snap.posts.length > 0) {
     for (const post of snap.posts) {
       if (!isUuid(post.id)) continue;
+      const postSig = computePostSyncSig(post);
+      if (syncedSigs.get(`post:${post.id}`) === postSig) continue;
       await db
         .insert(posts)
         .values({
@@ -1307,11 +1478,14 @@ async function persistSingleWorkspaceToPostgres(
             updatedAt: new Date(),
           },
         });
+      syncedSigs.set(`post:${post.id}`, postSig);
     }
   }
 
   if (snap.publicLinks && snap.publicLinks.length > 0) {
     for (const link of snap.publicLinks) {
+      const linkSig = `${link.usedAtIso ?? ""}|${link.expiresAtIso}`;
+      if (syncedSigs.get(`link:${link.tokenHash}`) === linkSig) continue;
       const targetUuid = isUuid(link.targetId)
         ? link.targetId
         : deterministicUuidFromKey(`target:${link.targetId}`);
@@ -1334,11 +1508,13 @@ async function persistSingleWorkspaceToPostgres(
             usedAt: link.usedAtIso ? new Date(link.usedAtIso) : null,
           },
         });
+      syncedSigs.set(`link:${link.tokenHash}`, linkSig);
     }
   }
 
   if (snap.mcpClients && snap.mcpClients.length > 0) {
     for (const client of snap.mcpClients) {
+      if (syncedSigs.get(`mcp_client:${client.clientId}`) === "1") continue;
       await db
         .insert(mcpClients)
         .values({
@@ -1352,12 +1528,15 @@ async function persistSingleWorkspaceToPostgres(
           tokenEndpointAuthMethod: client.tokenEndpointAuthMethod,
         })
         .onConflictDoNothing();
+      syncedSigs.set(`mcp_client:${client.clientId}`, "1");
     }
   }
 
   if (snap.mcpAuthCodes && snap.mcpAuthCodes.length > 0) {
     for (const code of snap.mcpAuthCodes) {
       if (!isUuid(code.userId)) continue;
+      const codeSig = `${code.consumedAtIso ?? ""}`;
+      if (syncedSigs.get(`mcp_code:${code.codeHash}`) === codeSig) continue;
       await db
         .insert(mcpAuthorizationCodes)
         .values({
@@ -1383,11 +1562,14 @@ async function persistSingleWorkspaceToPostgres(
               : null,
           },
         });
+      syncedSigs.set(`mcp_code:${code.codeHash}`, codeSig);
     }
   }
 
   if (snap.mcpTokens && snap.mcpTokens.length > 0) {
     for (const tok of snap.mcpTokens) {
+      const tokSig = `${tok.lastUsedAtIso ?? ""}|${tok.revokedAtIso ?? ""}`;
+      if (syncedSigs.get(`mcp_tok:${tok.accessTokenHash}`) === tokSig) continue;
       await db
         .insert(mcpTokens)
         .values({
@@ -1415,10 +1597,12 @@ async function persistSingleWorkspaceToPostgres(
             revokedAt: tok.revokedAtIso ? new Date(tok.revokedAtIso) : null,
           },
         });
+      syncedSigs.set(`mcp_tok:${tok.accessTokenHash}`, tokSig);
     }
   }
 
   getHydratedAtMap().set(workspaceId, snap.savedAtMs);
+  recordSyncedRowSignaturesFromSnapshot(workspaceId, snap);
 }
 
 export async function flushPendingPostgresWrites(): Promise<void> {
@@ -1496,76 +1680,140 @@ export async function hydrateWorkspaceFromPostgres(
     return userHint ?? null;
   }
 
-  try {
-    const db = getDb();
+  const localAt = getHydratedAtMap().get(workspaceId) ?? 0;
+  const cachedRow = getWorkspaceRowCache().get(workspaceId);
+  if (
+    localAt > 0 &&
+    cachedRow &&
+    Date.now() - cachedRow.checkedAtMs < HYDRATION_BURST_TTL_MS
+  ) {
+    return buildResolvedUserHintFromMemory(workspaceId, cachedRow, userHint);
+  }
 
-    // First look up if user already owns a canonical workspace by email/userId
-    const [existingWs] = await db
-      .select()
-      .from(workspaces)
-      .where(eq(workspaces.id, workspaceId))
-      .limit(1);
+  const inFlightMap = getInFlightHydrationsMap();
+  const existingFlight = inFlightMap.get(workspaceId);
+  if (existingFlight) {
+    const shared = await existingFlight;
+    return shared ?? userHint ?? null;
+  }
 
-    if (existingWs) {
-      const [settingsRow] = await db
-        .select()
-        .from(workspaceSettings)
-        .where(eq(workspaceSettings.workspaceId, workspaceId))
+  const runHydration = (async (): Promise<LiveSessionUserHint | null> => {
+    try {
+      const db = getDb();
+
+      // Lightweight scalar PK lookup (~120 bytes) before touching multi-MB JSONB
+      const [existingWs] = await db
+        .select({
+          id: workspaces.id,
+          ownerUserId: workspaces.ownerUserId,
+          onboardingCompleted: workspaces.onboardingCompleted,
+          onboardingStep: workspaces.onboardingStep,
+          updatedAt: workspaces.updatedAt,
+        })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
         .limit(1);
 
-      const rawSnap = (
-        settingsRow?.visualPrefs as
-          | { __btpLiveSnapshot?: LivePersistedWorkspaceSnapshot }
-          | undefined
-      )?.__btpLiveSnapshot;
+      if (existingWs) {
+        const curLocalAt = getHydratedAtMap().get(workspaceId) ?? 0;
+        const curCached = getWorkspaceRowCache().get(workspaceId);
+        const remoteUpdatedAtMs = existingWs.updatedAt.getTime();
 
-      const localAt = getHydratedAtMap().get(workspaceId) ?? 0;
-      const isDirty = getDirtyWorkspaces().has(workspaceId);
-      if (rawSnap && (localAt === 0 || rawSnap.savedAtMs > localAt)) {
-        const wasLegacy = !rawSnap.liveCleanV2 || !rawSnap.liveCleanV3;
-        const cleanSnap = sanitizeLegacyDummySnapshot(workspaceId, rawSnap);
-        if (isDirty) {
-          // Do not overwrite uncommitted in-memory changes (e.g., newly generated posts in flight)
-          const existingLocalPosts =
-            g.__btpWorkspacePostsStore?.get(workspaceId) ?? [];
-          const mergedPosts = mergeWorkspacePosts(
-            existingLocalPosts,
-            cleanSnap.posts ?? [],
-            getDeletedPostIdsMap().get(workspaceId)
-          );
-          if (!g.__btpWorkspacePostsStore) {
-            g.__btpWorkspacePostsStore = new Map();
-          }
-          g.__btpWorkspacePostsStore.set(workspaceId, mergedPosts);
-          getHydratedAtMap().set(
+        // Skip downloading workspace_settings JSONB if memory already holds the latest snapshot!
+        if (
+          curLocalAt > 0 &&
+          curCached &&
+          remoteUpdatedAtMs <= curCached.remoteUpdatedAtMs
+        ) {
+          const refreshedMeta = {
+            ownerUserId: existingWs.ownerUserId,
+            onboardingCompleted: existingWs.onboardingCompleted,
+            onboardingStep: existingWs.onboardingStep,
+            remoteUpdatedAtMs,
+            checkedAtMs: Date.now(),
+          };
+          getWorkspaceRowCache().set(workspaceId, refreshedMeta);
+          return buildResolvedUserHintFromMemory(
             workspaceId,
-            Math.max(localAt, cleanSnap.savedAtMs)
+            refreshedMeta,
+            userHint
           );
-        } else {
-          applySnapshotToMemory(workspaceId, cleanSnap);
-          if (wasLegacy) {
-            scheduleWorkspacePostgresSync(workspaceId);
+        }
+
+        const [settingsRow] = await db
+          .select()
+          .from(workspaceSettings)
+          .where(eq(workspaceSettings.workspaceId, workspaceId))
+          .limit(1);
+
+        const rawSnap = (
+          settingsRow?.visualPrefs as
+            | { __btpLiveSnapshot?: LivePersistedWorkspaceSnapshot }
+            | undefined
+        )?.__btpLiveSnapshot;
+
+        const isDirty = getDirtyWorkspaces().has(workspaceId);
+        if (rawSnap && (curLocalAt === 0 || rawSnap.savedAtMs > curLocalAt)) {
+          const hadLiveBase64 = Boolean(
+            rawSnap.posts?.some(
+              (p) => Boolean(p.finalAssetR2Key && p.uploadedMediaDataUrl)
+            )
+          );
+          const wasLegacy =
+            !rawSnap.liveCleanV2 || !rawSnap.liveCleanV3 || hadLiveBase64;
+          const cleanSnap = sanitizeLegacyDummySnapshot(workspaceId, rawSnap);
+          scrubLiveBase64BlobsFromSnapshot(cleanSnap);
+          if (isDirty) {
+            // Do not overwrite uncommitted in-memory changes (e.g., newly generated posts in flight)
+            const existingLocalPosts =
+              g.__btpWorkspacePostsStore?.get(workspaceId) ?? [];
+            const mergedPosts = mergeWorkspacePosts(
+              existingLocalPosts,
+              cleanSnap.posts ?? [],
+              getDeletedPostIdsMap().get(workspaceId)
+            );
+            if (!g.__btpWorkspacePostsStore) {
+              g.__btpWorkspacePostsStore = new Map();
+            }
+            g.__btpWorkspacePostsStore.set(workspaceId, mergedPosts);
+            getHydratedAtMap().set(
+              workspaceId,
+              Math.max(curLocalAt, cleanSnap.savedAtMs)
+            );
+            recordSyncedRowSignaturesFromSnapshot(workspaceId, cleanSnap);
+          } else {
+            applySnapshotToMemory(workspaceId, cleanSnap);
+            if (wasLegacy) {
+              scheduleWorkspacePostgresSync(workspaceId);
+            }
           }
         }
+
+        getWorkspaceRowCache().set(workspaceId, {
+          ownerUserId: existingWs.ownerUserId,
+          onboardingCompleted: existingWs.onboardingCompleted,
+          onboardingStep: existingWs.onboardingStep,
+          remoteUpdatedAtMs,
+          checkedAtMs: Date.now(),
+        });
+
+        const resolvedName =
+          rawSnap?.onboarding?.linkedinAccount?.displayName ??
+          rawSnap?.core?.brain.displayName ??
+          rawSnap?.userFullName ??
+          userHint?.fullName ??
+          "Founder";
+
+        return {
+          userId: existingWs.ownerUserId,
+          email: rawSnap?.userEmail ?? userHint?.email ?? "",
+          fullName: resolvedName,
+          avatarUrl: rawSnap?.userAvatarUrl ?? userHint?.avatarUrl,
+          workspaceId: existingWs.id,
+          onboardingCompleted: existingWs.onboardingCompleted,
+          onboardingStep: existingWs.onboardingStep,
+        };
       }
-
-      const resolvedName =
-        rawSnap?.onboarding?.linkedinAccount?.displayName ??
-        rawSnap?.core?.brain.displayName ??
-        rawSnap?.userFullName ??
-        userHint?.fullName ??
-        "Founder";
-
-      return {
-        userId: existingWs.ownerUserId,
-        email: rawSnap?.userEmail ?? userHint?.email ?? "",
-        fullName: resolvedName,
-        avatarUrl: rawSnap?.userAvatarUrl ?? userHint?.avatarUrl,
-        workspaceId: existingWs.id,
-        onboardingCompleted: existingWs.onboardingCompleted,
-        onboardingStep: existingWs.onboardingStep,
-      };
-    }
 
     if (!userHint) {
       return null;
@@ -1661,18 +1909,66 @@ export async function hydrateWorkspaceFromPostgres(
 
     await persistSingleWorkspaceToPostgres(workspaceId);
 
-    return {
-      ...userHint,
-      fullName: cleanFullName,
-      onboardingCompleted: false,
-      onboardingStep: 1,
-    };
+      return {
+        ...userHint,
+        fullName: cleanFullName,
+        onboardingCompleted: false,
+        onboardingStep: 1,
+      };
+    } catch (err) {
+      logger.error(
+        { workspaceId, err },
+        "Failed to hydrate workspace from Supabase Postgres"
+      );
+      return userHint ?? null;
+    }
+  })();
+
+  inFlightMap.set(workspaceId, runHydration);
+  try {
+    return await runHydration;
+  } finally {
+    inFlightMap.delete(workspaceId);
+  }
+}
+
+export async function hydrateWorkspaceForBundleWebhookFromPostgres(input: {
+  workspaceId?: string;
+  postId?: string;
+  externalPostId?: string;
+}): Promise<void> {
+  if (!isLivePostgresMode()) {
+    return;
+  }
+  if (isUuid(input.workspaceId)) {
+    await hydrateWorkspaceFromPostgres(input.workspaceId);
+    return;
+  }
+  try {
+    const db = getDb();
+    if (input.externalPostId && input.externalPostId.trim().length > 0) {
+      const [byExt] = await db
+        .select({ workspaceId: posts.workspaceId })
+        .from(posts)
+        .where(eq(posts.externalPostId, input.externalPostId.trim()))
+        .limit(1);
+      if (byExt?.workspaceId) {
+        await hydrateWorkspaceFromPostgres(byExt.workspaceId);
+        return;
+      }
+    }
+    if (isUuid(input.postId)) {
+      const [byId] = await db
+        .select({ workspaceId: posts.workspaceId })
+        .from(posts)
+        .where(eq(posts.id, input.postId))
+        .limit(1);
+      if (byId?.workspaceId) {
+        await hydrateWorkspaceFromPostgres(byId.workspaceId);
+      }
+    }
   } catch (err) {
-    logger.error(
-      { workspaceId, err },
-      "Failed to hydrate workspace from Supabase Postgres"
-    );
-    return userHint ?? null;
+    logger.warn({ err }, "Targeted bundle.social webhook workspace lookup failed");
   }
 }
 

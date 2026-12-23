@@ -1177,11 +1177,17 @@ export function PostsStudio({
       return vp ? wrapWithVisualOverlay(<div className="h-28 bg-sidebar" />) : null;
     }
 
-    if (post.visualFormat === "custom_upload" && post.uploadedMediaDataUrl) {
+    if (
+      post.visualFormat === "custom_upload" &&
+      (post.uploadedMediaDataUrl || post.finalAssetR2Key)
+    ) {
+      const customSrc =
+        post.uploadedMediaDataUrl ??
+        `/api/posts/${encodeURIComponent(post.id)}/asset?kind=final&v=${post.version}`;
       return wrapWithVisualOverlay(
         <div className="border-y border-black/[0.08] bg-[#F3F2EF]">
           <img
-            src={post.uploadedMediaDataUrl}
+            src={customSrc}
             alt="Uploaded visual"
             className="w-full max-h-[340px] object-cover block"
           />

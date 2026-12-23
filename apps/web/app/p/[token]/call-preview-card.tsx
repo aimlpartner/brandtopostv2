@@ -88,11 +88,17 @@ export function CallPreviewCardClient({
         }}
       />
     );
-  } else if (post.visualFormat === "custom_upload" && post.uploadedMediaDataUrl) {
+  } else if (
+    post.visualFormat === "custom_upload" &&
+    (post.uploadedMediaDataUrl || post.finalAssetR2Key)
+  ) {
+    const customSrc =
+      post.uploadedMediaDataUrl ??
+      `/api/posts/${encodeURIComponent(post.id)}/asset?kind=final&v=${post.version}`;
     mediaSlot = (
       <div className="border-y border-black/[0.08] bg-[#F3F2EF]">
         <img
-          src={post.uploadedMediaDataUrl}
+          src={customSrc}
           alt="Attached visual"
           className="w-full max-h-[360px] object-cover block"
         />
