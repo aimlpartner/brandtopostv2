@@ -827,13 +827,13 @@ export function CreatorLibraryModal({
                         }}
                         className="w-full py-2.5 px-4 rounded-xl bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors"
                       >
-                        Open Voice Spec in Studio →
+                        View Voice
                       </button>
                     </>
                   ) : previewAlreadyAdded ? (
                     <>
                       <div className="text-[11px] font-medium text-ink-soft text-center">
-                        Already saved in your workspace voices
+                        Already saved in your voices
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         <button
@@ -844,7 +844,7 @@ export function CreatorLibraryModal({
                           }}
                           className="py-2.5 px-3 rounded-xl border border-rule bg-white hover:border-ink/40 text-ink text-xs font-semibold transition-colors"
                         >
-                          Inspect in Studio
+                          View Voice
                         </button>
                         <button
                           type="button"
@@ -856,7 +856,7 @@ export function CreatorLibraryModal({
                           }}
                           className="py-2.5 px-3 rounded-xl bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors disabled:opacity-60"
                         >
-                          Set as Default
+                          Use This Voice
                         </button>
                       </div>
                     </>
@@ -871,8 +871,8 @@ export function CreatorLibraryModal({
                         className="w-full py-2.5 px-4 rounded-xl bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors disabled:opacity-60"
                       >
                         {isPending && pendingAction === "default"
-                          ? `Activating ${previewCreator.name}…`
-                          : `Add & Set ${previewCreator.name} as Default`}
+                          ? "Switching voice…"
+                          : "Use This Voice"}
                       </button>
                       <button
                         type="button"
@@ -883,8 +883,8 @@ export function CreatorLibraryModal({
                         className="w-full py-2 px-4 rounded-xl border border-rule bg-white hover:border-ink/40 text-ink text-xs font-medium transition-colors disabled:opacity-60"
                       >
                         {isPending && pendingAction === "add"
-                          ? "Adding to My Voices…"
-                          : "Add to My Voices (keep current default)"}
+                          ? "Saving…"
+                          : "Save for Later"}
                       </button>
                     </>
                   )}

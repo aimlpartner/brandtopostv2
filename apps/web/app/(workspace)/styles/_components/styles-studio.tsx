@@ -342,7 +342,7 @@ export function StylesStudio({
               Add a creator voice
             </div>
             <div className="text-[11px] text-muted mt-0.5">
-              Browse 180 pre-compiled creators →
+              Browse 180 creators →
             </div>
           </button>
         ) : (
@@ -494,7 +494,7 @@ export function StylesStudio({
                     <span>Cloning Voice…</span>
                   </>
                 ) : (
-                  "Analyze & Clone Voice →"
+                  "Clone Voice →"
                 )}
               </button>
             </form>
@@ -637,7 +637,7 @@ export function StylesStudio({
                       : "border-rule bg-white hover:border-ink text-ink"
                   }`}
                 >
-                  {isDefault ? "✓ Default voice" : "Set as default"}
+                  {isDefault ? "✓ Active voice" : "Use this voice"}
                 </button>
                 <button
                   type="button"
@@ -823,7 +823,7 @@ export function StylesStudio({
                   }
                   className="text-xs text-red-700 hover:underline"
                 >
-                  Remove cloned style
+                  Remove voice
                 </button>
               </div>
             ) : null}

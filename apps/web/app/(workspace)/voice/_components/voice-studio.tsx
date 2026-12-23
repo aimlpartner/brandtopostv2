@@ -2391,7 +2391,7 @@ export function VoiceStudio({
                         >
                           {callAction === "verify"
                             ? "Dialing…"
-                            : "10s Verify Call"}
+                            : "Call with code"}
                         </button>
                       </div>
                     </div>
@@ -2424,7 +2424,7 @@ export function VoiceStudio({
                           onClick={handleConfirmOtpCode}
                           className="px-3 py-1.5 rounded-lg bg-ink hover:bg-cobalt text-paper text-xs font-medium cursor-pointer"
                         >
-                          Confirm OTP
+                          Verify code
                         </button>
                         {pendingOtpHint !== "sent" && (
                           <span className="font-mono text-[11px] text-muted">

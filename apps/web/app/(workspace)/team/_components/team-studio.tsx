@@ -399,7 +399,7 @@ export function TeamStudio({
                     }
                     className="text-xs font-medium text-cobalt hover:underline cursor-pointer"
                   >
-                    Copy approval link for everyone (no login)
+                    Copy team review link
                   </button>
                   <Link
                     href={`/r/${voiceTeam.activeCampaign.campaignShareToken}`}

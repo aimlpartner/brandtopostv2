@@ -173,7 +173,7 @@ export function CallPreviewCardClient({
               onClick={() => void handleAction("cancel")}
               className="px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
             >
-              Cancel Auto-Publish (Save as Draft)
+              Stop Auto-Post
             </button>
 
             <button
@@ -182,7 +182,7 @@ export function CallPreviewCardClient({
               onClick={() => void handleAction("update_caption")}
               className="px-5 py-2.5 rounded-xl bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
             >
-              Save Caption Edits
+              Save Changes
             </button>
           </div>
         )}

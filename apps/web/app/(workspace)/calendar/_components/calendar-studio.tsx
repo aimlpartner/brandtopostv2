@@ -1752,10 +1752,10 @@ export function CalendarStudio({
                     }`}
                   >
                     <div className="font-semibold text-ink">
-                      Planned (Safe Inert)
+                      Planned
                     </div>
                     <div className="text-[11px] text-muted mt-0.5">
-                      Never auto-publishes
+                      Won&apos;t post automatically
                     </div>
                   </button>
 
@@ -1769,10 +1769,10 @@ export function CalendarStudio({
                     }`}
                   >
                     <div className="font-semibold text-ink">
-                      Scheduled (Live)
+                      Scheduled
                     </div>
                     <div className="text-[11px] text-muted mt-0.5">
-                      Auto-publishes via bundle.social
+                      Posts automatically on LinkedIn
                     </div>
                   </button>
                 </div>

@@ -760,7 +760,7 @@ export function CompanyBrandStudio({
             className="px-3 py-1.5 bg-white border border-rule hover:border-ink text-xs font-medium rounded-lg text-ink transition-colors"
           >
             {ws.brand.companyBrandEnabled
-              ? "Switch to Personal-Only (No Brand)"
+              ? "Turn Off Company Brand"
               : "Connect Company Brand"}
           </button>
         </div>
@@ -997,7 +997,7 @@ export function CompanyBrandStudio({
                           disabled={isPending}
                           className="px-3 py-1.5 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg"
                         >
-                          + Crawl URL
+                          + Add page
                         </button>
                       </form>
                     </div>
@@ -1006,7 +1006,7 @@ export function CompanyBrandStudio({
                         <div className="py-6 text-center text-muted">
                           No pages indexed yet. Click{" "}
                           <strong>{cleanDomain ? "Re-scan website" : "Scan website"}</strong>{" "}
-                          above or crawl a specific URL on the right.
+                          above or add a page URL on the right.
                         </div>
                       ) : (
                         ws.brand.crawledPages.map((page) => (
@@ -1163,7 +1163,7 @@ export function CompanyBrandStudio({
                           onClick={() => fileInputRef.current?.click()}
                           className="text-xs font-medium text-cobalt hover:underline"
                         >
-                          + Upload new SVG / PNG (≤ 2MB)
+                          + Upload logo
                         </button>
                       </div>
                     </div>
@@ -1656,7 +1656,7 @@ export function CompanyBrandStudio({
                                   onClick={() => setPreviewMediaId(asset.id)}
                                   className="cursor-pointer active:scale-[0.97] absolute top-2 right-2 px-2 py-0.5 rounded bg-ink/80 hover:bg-ink text-paper text-[10px] font-medium opacity-0 group-hover:opacity-100 transition-opacity"
                                 >
-                                  Inspect
+                                  Preview
                                 </button>
                               </div>
 
@@ -1903,7 +1903,7 @@ export function CompanyBrandStudio({
                       }}
                       className="px-3 py-1 bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold rounded-lg transition-colors"
                     >
-                      Save ICPs
+                      Save audience
                     </button>
                   </div>
 

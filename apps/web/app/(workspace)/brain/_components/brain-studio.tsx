@@ -49,12 +49,12 @@ type BrainChapterKey =
 
 const BRAIN_CHAPTERS: Array<{ key: BrainChapterKey; label: string }> = [
   { key: "identity", label: "01 · Identity & Story Arc" },
-  { key: "voice", label: "02 · Voice Fingerprint (v6)" },
+  { key: "voice", label: "02 · Voice Fingerprint" },
   { key: "beliefs", label: "03 · Beliefs & Contrarian" },
   { key: "stories", label: "04 · Story & Proof Vault" },
   { key: "pillars", label: "05 · Pillars & My Readers" },
   { key: "guardrails", label: "06 · Hard Guardrails" },
-  { key: "notes", label: "07 · Notes & Sources (.md)" },
+  { key: "notes", label: "07 · Notes & Sources" },
   { key: "performance", label: "08 · Performance Loop" },
 ];
 
@@ -911,7 +911,7 @@ export function BrainStudio({
                     onClick={() => switchChapter("voice")}
                     className="text-xs font-medium text-ink hover:text-cobalt"
                   >
-                    Next: 02 · Voice Fingerprint (v6) →
+                    Next: 02 · Voice Fingerprint →
                   </button>
                 </div>
               </div>
@@ -947,7 +947,7 @@ export function BrainStudio({
                         Your Voice Fingerprint is not calibrated yet
                       </div>
                       <p className="text-xs text-muted mt-1 max-w-xl">
-                        Connect your LinkedIn account to analyze your past posts automatically, or paste 1–2 reference posts you wrote below and click &ldquo;Re-compile from exemplars&rdquo;.
+                        Connect your LinkedIn account to analyze your past posts automatically, or paste 1–2 sample posts you wrote below and click &ldquo;Update from sample posts&rdquo;.
                       </p>
                     </div>
                     {!linkedinConnected ? (
@@ -1053,7 +1053,7 @@ export function BrainStudio({
                       onClick={handleSaveExemplars}
                       className="text-xs font-medium text-cobalt hover:underline"
                     >
-                      Re-compile from exemplars
+                      Update from sample posts
                     </button>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-[13px]">
@@ -1222,7 +1222,7 @@ export function BrainStudio({
                     onClick={() => switchChapter("voice")}
                     className="text-xs font-medium text-muted hover:text-ink"
                   >
-                    ← 02 · Voice Fingerprint (v6)
+                    ← 02 · Voice Fingerprint
                   </button>
                   <button
                     type="button"
@@ -1592,7 +1592,7 @@ export function BrainStudio({
                     onClick={() => switchChapter("notes")}
                     className="text-xs font-medium text-ink hover:text-cobalt"
                   >
-                    Next: 07 · Notes &amp; Sources (.md) →
+                    Next: 07 · Notes &amp; Sources →
                   </button>
                 </div>
               </div>
@@ -2091,7 +2091,7 @@ export function BrainStudio({
                                 }
                                 className="px-3 py-1.5 rounded-full border border-rule bg-white hover:border-ink text-xs font-medium text-ink shrink-0 transition-colors"
                               >
-                                Pin as Voice Exemplar
+                                Use as sample post
                               </button>
                             </div>
                           ))}
@@ -2107,7 +2107,7 @@ export function BrainStudio({
                     onClick={() => switchChapter("notes")}
                     className="text-xs font-medium text-muted hover:text-ink"
                   >
-                    ← 07 · Notes &amp; Sources (.md)
+                    ← 07 · Notes &amp; Sources
                   </button>
                 </div>
               </div>

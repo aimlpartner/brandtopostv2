@@ -136,23 +136,23 @@ const VISUAL_OPTIONS: Array<{
 }> = [
   {
     value: "auto",
-    label: "Auto (Best for post)",
-    desc: "Art Director reads your post & picks single 4:5 plate or vector PDF deck",
+    label: "Auto",
+    desc: "Picks a single image or carousel for your post",
   },
   {
     value: "single",
-    label: "Single Visual (AI Art-Directed)",
-    desc: "Clean 4:5 editorial still-life, ink sketch, or vector SVG data plate",
+    label: "Single Image",
+    desc: "One clean image designed for your post",
   },
   {
     value: "pdf_deck",
-    label: "Multi-Slide PDF (Carousel)",
-    desc: "Swipeable searchable LinkedIn vector PDF deck locked to your fonts",
+    label: "Carousel (PDF)",
+    desc: "Swipeable multi-slide deck in your brand style",
   },
   {
     value: "none",
     label: "Text only",
-    desc: "No image or PDF attached",
+    desc: "No image attached",
   },
 ];
 
@@ -1969,7 +1969,7 @@ export function PostsStudio({
                                     : "bg-paper border-rule text-ink-soft hover:text-ink"
                                 }`}
                               >
-                                Off (AI only)
+                                No brand image
                               </button>
                               <button
                                 type="button"
@@ -2050,7 +2050,7 @@ export function PostsStudio({
                                 onClick={() => brandAssetUploadInputRef.current?.click()}
                                 className="cursor-pointer active:scale-[0.98] text-[11px] font-medium text-cobalt hover:underline disabled:opacity-50"
                               >
-                                {uploadingBrandAsset ? "Uploading…" : "+ Upload image (PNG/JPG/WebP)"}
+                                {uploadingBrandAsset ? "Uploading…" : "+ Upload image"}
                               </button>
                               <button
                                 type="button"

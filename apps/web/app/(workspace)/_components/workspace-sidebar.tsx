@@ -243,7 +243,7 @@ export function WorkspaceSidebar({
                   }}
                   className="w-full text-left px-2 py-1.5 rounded-lg text-[11px] text-muted hover:text-ink hover:bg-surface/70 transition-colors"
                 >
-                  + Add another person (Team / Client)
+                  + Add teammate
                 </button>
               </div>
               <div className="mt-1 pt-1 border-t border-rule px-2">
