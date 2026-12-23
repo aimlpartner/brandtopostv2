@@ -2,6 +2,7 @@
 
 import type { PostIdeaSuggestion } from "@brandtopost/contracts";
 import type {
+  InspirationDraftReference,
   PostComposerType,
   SuggestedPostIdeaItem,
   WorkspaceCoreState,
@@ -169,16 +170,23 @@ export function PostsStudio({
   const [filterTab, setFilterTab] = useState<PostsFilterTab>("all");
   const [composerMode, setComposerMode] = useState<ComposerMode>("ai");
 
-  // Composer inputs (pre-hydrated from Story Vault prefill when present!)
+  // Composer inputs (pre-hydrated from non-Inspiration prefill when present!)
+  const initialIsInspiration =
+    initialWs.draftPrefill?.source === "inspiration" &&
+    Boolean(initialWs.draftPrefill?.inspiration);
   const [postType, setPostType] = useState<PostComposerType>(
     initialWs.draftPrefill?.postType ?? "story"
   );
   const [topic, setTopic] = useState<string>(
-    initialWs.draftPrefill?.topic ?? ""
+    initialIsInspiration ? "" : initialWs.draftPrefill?.topic ?? ""
   );
   const [proof, setProof] = useState<string>(
-    initialWs.draftPrefill?.proof ?? ""
+    initialIsInspiration ? "" : initialWs.draftPrefill?.proof ?? ""
   );
+  const [usePostFormat, setUsePostFormat] = useState<boolean>(true);
+  const [useImageStyle, setUseImageStyle] = useState<boolean>(true);
+  const [remixTopic, setRemixTopic] = useState<string>("");
+  const [brokenInspThumb, setBrokenInspThumb] = useState<boolean>(false);
   const [manualText, setManualText] = useState("");
   const [voiceStyleId, setVoiceStyleId] = useState<string>(
     initialWs.activeStyleId
@@ -224,9 +232,35 @@ export function PostsStudio({
   const ideaAbortRef = useRef<AbortController | null>(null);
   const prevBrandEnabledRef = useRef<boolean>(initialWs.brand.companyBrandEnabled);
 
-  // Sync updated server props on soft navigation (e.g. after saving Brand DNA on /company)
+  // Sync updated server props on soft navigation (e.g. after clicking Use Post in /inspiration or saving Brand DNA)
+  const prevPrefillSigRef = useRef<string>(
+    initialWs.draftPrefill
+      ? `${initialWs.draftPrefill.source ?? "default"}:${initialWs.draftPrefill.inspiration?.postId ?? initialWs.draftPrefill.topic}`
+      : ""
+  );
   useEffect(() => {
     setWs(initialWs);
+    const nextSig = initialWs.draftPrefill
+      ? `${initialWs.draftPrefill.source ?? "default"}:${initialWs.draftPrefill.inspiration?.postId ?? initialWs.draftPrefill.topic}`
+      : "";
+    if (nextSig && nextSig !== prevPrefillSigRef.current) {
+      const pf = initialWs.draftPrefill!;
+      setComposerMode("ai");
+      setPostType(pf.postType ?? "story");
+      if (pf.source === "inspiration" && pf.inspiration) {
+        setUsePostFormat(true);
+        setUseImageStyle(true);
+        setRemixTopic("");
+        setBrokenInspThumb(false);
+      } else {
+        setTopic(pf.topic ?? "");
+        setProof(pf.proof ?? "");
+        if (pf.requestedVisualFormat) {
+          setVisualChoice(pf.requestedVisualFormat);
+        }
+      }
+    }
+    prevPrefillSigRef.current = nextSig;
   }, [initialWs]);
 
   // Immediately enable Mention [Brand] and trigger idea refresh when Company Brand transitions on
@@ -422,6 +456,10 @@ export function PostsStudio({
   const activeVoice =
     ws.styles.find((s) => s.id === voiceStyleId) ?? ws.styles[0];
   const activeVoiceId = activeVoice?.id ?? "own";
+  const activeInspiration: InspirationDraftReference | null =
+    ws.draftPrefill?.source === "inspiration" && ws.draftPrefill.inspiration
+      ? ws.draftPrefill.inspiration
+      : null;
   const activeTypeOpt =
     POST_TYPE_OPTIONS.find((o) => o.value === postType) ?? POST_TYPE_OPTIONS[0];
   const activeVisualOpt =
@@ -714,10 +752,173 @@ export function PostsStudio({
     })();
   }
 
+  function renderInspirationMiniThumb(insp: InspirationDraftReference) {
+    const m = insp.media;
+    if (
+      (m.kind === "candid-photo" || m.kind === "article-card") &&
+      m.img &&
+      !brokenInspThumb
+    ) {
+      return (
+        <img
+          src={m.img}
+          alt={insp.author}
+          onError={() => setBrokenInspThumb(true)}
+          className="w-12 h-14 rounded-lg object-cover border border-rule shrink-0 bg-surface"
+        />
+      );
+    }
+    if (m.kind === "carousel-preview") {
+      return (
+        <div
+          className="w-12 h-14 rounded-lg shrink-0 flex flex-col items-center justify-center text-white text-[10px] font-mono font-semibold border border-black/10 px-1 text-center"
+          style={{ background: m.bg || "#0562EF" }}
+        >
+          <span>PDF</span>
+          <span className="text-[9px] opacity-80">
+            {m.slides.replace(/\D/g, "") || "5"}p
+          </span>
+        </div>
+      );
+    }
+    if (m.kind === "compare-card") {
+      return (
+        <div className="w-12 h-14 rounded-lg shrink-0 bg-ink text-white flex flex-col items-center justify-center gap-0.5 text-[10px] font-mono font-semibold">
+          <span className="opacity-65">✕ A</span>
+          <span className="text-emerald-300">✓ B</span>
+        </div>
+      );
+    }
+    if (m.kind === "editorial-dark-quote") {
+      return (
+        <div className="w-12 h-14 rounded-lg shrink-0 bg-ink text-white flex items-center justify-center text-base font-display font-semibold">
+          &ldquo;&rdquo;
+        </div>
+      );
+    }
+    if (m.kind === "blueprint-card") {
+      return (
+        <div className="w-12 h-14 rounded-lg shrink-0 bg-surface border border-[#0562EF]/20 text-cobalt flex flex-col justify-center px-1.5 gap-1">
+          <span className="h-1.5 w-full rounded bg-cobalt/75 block" />
+          <span className="h-1 w-4/5 rounded bg-cobalt/40 block" />
+          <span className="h-1 w-3/5 rounded bg-cobalt/40 block" />
+        </div>
+      );
+    }
+    return (
+      <div className="w-12 h-14 rounded-lg shrink-0 bg-surface border border-rule flex items-center justify-center text-[10.5px] font-semibold text-ink-soft">
+        Image
+      </div>
+    );
+  }
+
   function handleSubmitComposer(e: React.FormEvent) {
     e.preventDefault();
     setOpenMenu(null);
     if (submittingRef.current) return;
+
+    if (activeInspiration) {
+      const customTopicClean = remixTopic.trim();
+      const wantsVisual = useImageStyle || visualChoice !== "none";
+      const targetVisualChoice: VisualPickerChoice = useImageStyle
+        ? activeInspiration.media.kind === "carousel-preview"
+          ? "pdf_deck"
+          : "single"
+        : visualChoice;
+
+      submittingRef.current = true;
+      setPendingCardMeta({
+        topic:
+          customTopicClean ||
+          `Using ${activeInspiration.author}'s post in ${
+            activeVoice?.name ?? "your voice"
+          }…`,
+        voiceName: activeVoice?.name ?? "My own voice",
+        brandBlend: effectiveBrandBlend,
+        wantsVisual,
+      });
+      genProgress.start("Loading your Brain, Brand DNA & voice…");
+
+      void (async () => {
+        try {
+          const res = await fetch("/api/posts/generate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              mode: "ai",
+              postType,
+              topic: customTopicClean,
+              voiceStyleId: activeVoiceId,
+              brandBlend: effectiveBrandBlend,
+              requestedVisualFormat: targetVisualChoice,
+              customArtDirection:
+                !useImageStyle && customArtDirection.trim()
+                  ? customArtDirection.trim()
+                  : undefined,
+              brandAssetMode:
+                targetVisualChoice === "none" ? "none" : brandAssetMode,
+              selectedBrandAssetId:
+                targetVisualChoice === "none" || brandAssetMode !== "selected"
+                  ? null
+                  : selectedBrandAssetId,
+              inspirationRemix: {
+                author: activeInspiration.author,
+                fullText: activeInspiration.fullText,
+                media: activeInspiration.media,
+                usePostFormat,
+                useImageStyle,
+                customTopic: customTopicClean || undefined,
+              },
+            }),
+          });
+          const done = await consumeNdjsonStream<
+            PostsWorkspaceSnapshot & { createdPost?: WorkspacePostRecord }
+          >(res, (evt) => {
+            genProgress.pushServerEvent(evt);
+          });
+
+          await genProgress.finish("Post ready!");
+          lastLocalMutationAtRef.current = Date.now();
+          const mergedDonePosts =
+            done.createdPost &&
+            !done.posts.some((p) => p.id === done.createdPost!.id)
+              ? [done.createdPost, ...done.posts]
+              : done.posts;
+          setWs(done.ws);
+          setPosts(mergedDonePosts);
+          setRemixTopic("");
+          setUsePostFormat(true);
+          setUseImageStyle(true);
+          setCustomArtDirection("");
+          setSelectedIdeaLabel(null);
+          setFilterTab("all");
+          router.refresh();
+
+          if (done.createdPost) {
+            showToast(
+              done.createdPost.visualFormat === "none"
+                ? "Post written in your voice"
+                : `Post + ${
+                    done.createdPost.visualFormat === "pdf_deck"
+                      ? "Carousel (PDF)"
+                      : "Image"
+                  } ready!`
+            );
+          }
+        } catch (err) {
+          genProgress.reset();
+          showToast(
+            err instanceof Error
+              ? err.message
+              : "Could not write post right now — please try again."
+          );
+        } finally {
+          submittingRef.current = false;
+          setPendingCardMeta(null);
+        }
+      })();
+      return;
+    }
 
     if (composerMode === "ai") {
       if (topic.trim().length < 3) {
@@ -1483,103 +1684,109 @@ export function PostsStudio({
         <div className="w-full max-w-[1440px] mx-auto space-y-7">
           {/* TOP: OPEN FULL-WIDTH COMPOSER */}
           <div className="pb-6 border-b border-rule">
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-              <div className="flex items-center gap-3">
-                <span className="text-[13px] font-semibold text-ink">
-                  New post
-                </span>
-                <div className="inline-flex items-center bg-surface p-0.5 rounded-lg border border-[#0562EF]/15">
-                  <button
-                    type="button"
-                    onClick={() => setComposerMode("ai")}
-                    className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
-                      composerMode === "ai"
-                        ? "bg-cobalt text-white"
-                        : "text-ink-soft hover:text-ink"
-                    }`}
-                  >
-                    Guided (AI)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setComposerMode("manual")}
-                    className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
-                      composerMode === "manual"
-                        ? "bg-cobalt text-white"
-                        : "text-ink-soft hover:text-ink"
-                    }`}
-                  >
-                    Write Manually
-                  </button>
-                </div>
-              </div>
-
-              {composerMode === "ai" && (
-                <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  <span className="text-muted text-[11px] mr-0.5">
-                    {effectiveBrandBlend && ws.brand.brandName
-                      ? `Ideas for ${ws.brand.brandName}:`
-                      : `Ideas (${activeVoice?.name ?? "My voice"}):`}
+            {!activeInspiration && (
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div className="flex items-center gap-3">
+                  <span className="text-[13px] font-semibold text-ink">
+                    New post
                   </span>
-                  {ideasLoading && activeIdeas.length === 0 ? (
-                    <span
-                      role="status"
-                      aria-busy="true"
-                      aria-label="Tailoring post ideas"
-                      className="inline-flex items-center gap-1.5"
+                  <div className="inline-flex items-center bg-surface p-0.5 rounded-lg border border-[#0562EF]/15">
+                    <button
+                      type="button"
+                      onClick={() => setComposerMode("ai")}
+                      className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                        composerMode === "ai"
+                          ? "bg-cobalt text-white"
+                          : "text-ink-soft hover:text-ink"
+                      }`}
                     >
-                      <SkeletonBone delayMs={0} className="h-6 w-28 rounded-full" />
-                      <SkeletonBone delayMs={80} className="h-6 w-32 rounded-full" />
-                      <SkeletonBone delayMs={160} className="h-6 w-24 rounded-full" />
-                    </span>
-                  ) : (
-                    activeIdeas.map((idea) => {
-                      const isSelected = selectedIdeaLabel === idea.label;
-                      return (
-                        <button
-                          key={`${idea.label}-${idea.type}`}
-                          type="button"
-                          onClick={() => {
-                            setPostType(idea.type);
-                            setTopic(idea.topic);
-                            setProof(idea.proof);
-                            setSelectedIdeaLabel(idea.label);
-                            showToast("Idea loaded — tweak or hit Generate Post");
-                          }}
-                          className={`px-2.5 py-1 rounded-full text-xs transition-colors ${
-                            isSelected
-                              ? "bg-cobalt text-white font-medium"
-                              : "bg-surface/80 hover:bg-surface text-ink-soft hover:text-ink"
-                          }`}
-                        >
-                          {idea.label}
-                        </button>
-                      );
-                    })
-                  )}
-                  <button
-                    type="button"
-                    disabled={ideasLoading}
-                    onClick={() =>
-                      void loadIdeasForContext({
-                        forceRefresh: true,
-                        excludeLabels: seenIdeaLabelsRef.current,
-                      })
-                    }
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-cobalt hover:underline ml-1 disabled:opacity-50"
-                  >
-                    <span>{ideasLoading ? "Refreshing…" : "↻ More"}</span>
-                  </button>
+                      Guided (AI)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setComposerMode("manual")}
+                      className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                        composerMode === "manual"
+                          ? "bg-cobalt text-white"
+                          : "text-ink-soft hover:text-ink"
+                      }`}
+                    >
+                      Write Manually
+                    </button>
+                  </div>
                 </div>
-              )}
-            </div>
 
-            {/* Attached Story Vault Reference Banner */}
-            {ws.draftPrefill && (
+                {composerMode === "ai" && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="text-muted text-[11px] mr-0.5">
+                      {effectiveBrandBlend && ws.brand.brandName
+                        ? `Ideas for ${ws.brand.brandName}:`
+                        : `Ideas (${activeVoice?.name ?? "My voice"}):`}
+                    </span>
+                    {ideasLoading && activeIdeas.length === 0 ? (
+                      <span
+                        role="status"
+                        aria-busy="true"
+                        aria-label="Tailoring post ideas"
+                        className="inline-flex items-center gap-1.5"
+                      >
+                        <SkeletonBone delayMs={0} className="h-6 w-28 rounded-full" />
+                        <SkeletonBone delayMs={80} className="h-6 w-32 rounded-full" />
+                        <SkeletonBone delayMs={160} className="h-6 w-24 rounded-full" />
+                      </span>
+                    ) : (
+                      activeIdeas.map((idea) => {
+                        const isSelected = selectedIdeaLabel === idea.label;
+                        return (
+                          <button
+                            key={`${idea.label}-${idea.type}`}
+                            type="button"
+                            onClick={() => {
+                              setPostType(idea.type);
+                              setTopic(idea.topic);
+                              setProof(idea.proof);
+                              setSelectedIdeaLabel(idea.label);
+                              showToast("Idea loaded — tweak or hit Generate Post");
+                            }}
+                            className={`px-2.5 py-1 rounded-full text-xs transition-colors ${
+                              isSelected
+                                ? "bg-cobalt text-white font-medium"
+                                : "bg-surface/80 hover:bg-surface text-ink-soft hover:text-ink"
+                            }`}
+                          >
+                            {idea.label}
+                          </button>
+                        );
+                      })
+                    )}
+                    <button
+                      type="button"
+                      disabled={ideasLoading}
+                      onClick={() =>
+                        void loadIdeasForContext({
+                          forceRefresh: true,
+                          excludeLabels: seenIdeaLabelsRef.current,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-cobalt hover:underline ml-1 disabled:opacity-50"
+                    >
+                      <span>{ideasLoading ? "Refreshing…" : "↻ More"}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Attached Reference Banner (only for Story Vault / Analytics / Voice prefills) */}
+            {ws.draftPrefill && !activeInspiration && (
               <div className="mb-3 text-xs flex items-center justify-between gap-2 text-ink-soft bg-surface/80 px-3 py-1.5 rounded-lg">
                 <div className="truncate">
                   <span className="font-semibold text-cobalt mr-1.5">
-                    Story Vault Reference:
+                    {ws.draftPrefill.source === "analytics"
+                      ? "Repurposing:"
+                      : ws.draftPrefill.source === "voice"
+                        ? "Voice Note:"
+                        : "Story Vault:"}
                   </span>
                   <span>{ws.draftPrefill.topic}</span>
                 </div>
@@ -1598,8 +1805,115 @@ export function PostsStudio({
               </div>
             )}
 
-            <form onSubmit={handleSubmitComposer} className="space-y-3.5">
-              {composerMode === "ai" ? (
+            <form
+              onSubmit={handleSubmitComposer}
+              className={
+                activeInspiration
+                  ? "rounded-2xl border border-rule bg-white/80 p-4 space-y-3.5 shadow-2xs"
+                  : "space-y-3.5"
+              }
+            >
+              {activeInspiration ? (
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[14px] font-semibold text-ink">
+                      Using {activeInspiration.author}&apos;s Post
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        startTransition(async () => {
+                          const snap = await clearDraftPrefillAction();
+                          setWs(snap.ws);
+                          setRemixTopic("");
+                          setUsePostFormat(true);
+                          setUseImageStyle(true);
+                        });
+                      }}
+                      className="text-xs text-muted hover:text-ink cursor-pointer"
+                    >
+                      ✕ Cancel
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-center">
+                    <div className="lg:col-span-4 rounded-xl border border-rule bg-paper/90 p-2.5 flex items-center gap-2.5 min-w-0">
+                      {renderInspirationMiniThumb(activeInspiration)}
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-xs font-semibold text-ink truncate">
+                          {activeInspiration.author}
+                        </div>
+                        <p className="text-xs text-muted line-clamp-2 leading-snug">
+                          &ldquo;{activeInspiration.previewText}&rdquo;
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="lg:col-span-8 space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setUsePostFormat((prev) => !prev)}
+                          className={`px-3.5 py-2 rounded-xl border text-xs transition-colors cursor-pointer ${
+                            usePostFormat
+                              ? "border-cobalt bg-cobalt text-white font-semibold"
+                              : "border-rule bg-white text-ink-soft hover:border-cobalt font-medium"
+                          }`}
+                        >
+                          {usePostFormat ? "✓ " : ""}Same Post Format
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setUseImageStyle((prev) => !prev)}
+                          className={`px-3.5 py-2 rounded-xl border text-xs transition-colors cursor-pointer ${
+                            useImageStyle
+                              ? "border-cobalt bg-cobalt text-white font-semibold"
+                              : "border-rule bg-white text-ink-soft hover:border-cobalt font-medium"
+                          }`}
+                        >
+                          {useImageStyle ? "✓ " : ""}Same Image Style
+                        </button>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={remixTopic}
+                          onChange={(e) => setRemixTopic(e.target.value)}
+                          placeholder="Change topic? Type here (or leave empty)"
+                          className="clean-input flex-1 rounded-xl px-3.5 py-2.5 text-[13px] text-ink placeholder:text-muted bg-white"
+                        />
+                        <button
+                          type="submit"
+                          disabled={isPending || genProgress.progress.active}
+                          className="py-2.5 px-5 bg-cobalt hover:bg-cobalt-hover text-white text-[13px] font-semibold rounded-xl transition-colors disabled:opacity-80 inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+                        >
+                          {genProgress.progress.active ? (
+                            <>
+                              <CircularProgressSpinner
+                                percent={genProgress.progress.percent}
+                                size="xs"
+                                tone="light"
+                              />
+                              <span>
+                                {genProgress.progress.percent < 38
+                                  ? "Writing…"
+                                  : genProgress.progress.percent < 92
+                                    ? "Designing…"
+                                    : "Finalizing…"}
+                              </span>
+                            </>
+                          ) : isPending ? (
+                            "Working…"
+                          ) : (
+                            "Write My Post →"
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : composerMode === "ai" ? (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-end">
                   {/* Custom Post Type Popover */}
                   <div className="lg:col-span-2 relative" data-dropdown-menu="type">
@@ -1741,7 +2055,11 @@ export function PostsStudio({
               )}
 
               {/* Quiet Custom Controls Strip: Voice Picker + Visual Picker + Mention Brand */}
-              <div className="flex flex-wrap items-center justify-between gap-4 pt-1 text-xs text-ink-soft">
+              <div
+                className={`flex flex-wrap items-center justify-between gap-4 text-xs text-ink-soft ${
+                  activeInspiration ? "pt-2.5 border-t border-rule/80" : "pt-1"
+                }`}
+              >
                 <div className="flex flex-wrap items-center gap-6">
                   {/* Custom Voice Picker */}
                   <div className="relative inline-flex items-center gap-1.5" data-dropdown-menu="voice">
@@ -1789,52 +2107,54 @@ export function PostsStudio({
                     </button>
 
                     {openMenu === "voice" && (
-                      <div className="absolute left-0 top-full mt-1.5 w-[280px] bg-white border border-rule rounded-xl shadow-lg py-1.5 z-40">
-                        {ws.styles.map((s) => {
-                          const selected = s.id === voiceStyleId;
-                          return (
-                            <button
-                              key={s.id}
-                              type="button"
-                              onClick={() => {
-                                setVoiceStyleId(s.id);
-                                setOpenMenu(null);
-                              }}
-                              className={`w-full px-3 py-2 flex items-center justify-between gap-2.5 text-left transition-colors ${
-                                selected ? "bg-surface/90" : "hover:bg-paper"
-                              }`}
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                {s.avatarUrl ? (
-                                  <img
-                                    src={s.avatarUrl}
-                                    alt={s.name}
-                                    className="w-7 h-7 rounded-full object-cover shrink-0 bg-surface"
-                                  />
-                                ) : (
-                                  <span
-                                    className="w-7 h-7 rounded-full text-white text-[10px] font-semibold flex items-center justify-center shrink-0"
-                                    style={{ background: s.avatarBg }}
-                                  >
-                                    {s.initials}
-                                  </span>
-                                )}
-                                <div className="min-w-0">
-                                  <div className="text-xs font-semibold text-ink truncate">
-                                    {s.name}
-                                  </div>
-                                  <div className="text-[11px] text-muted truncate">
-                                    {s.tag}
+                      <div className="absolute left-0 top-full mt-1.5 w-[280px] bg-white border border-rule rounded-xl shadow-lg py-1.5 z-40 flex flex-col">
+                        <div className="max-h-[260px] overflow-y-auto overscroll-contain">
+                          {ws.styles.map((s) => {
+                            const selected = s.id === voiceStyleId;
+                            return (
+                              <button
+                                key={s.id}
+                                type="button"
+                                onClick={() => {
+                                  setVoiceStyleId(s.id);
+                                  setOpenMenu(null);
+                                }}
+                                className={`w-full px-3 py-2 flex items-center justify-between gap-2.5 text-left transition-colors ${
+                                  selected ? "bg-surface/90" : "hover:bg-paper"
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  {s.avatarUrl ? (
+                                    <img
+                                      src={s.avatarUrl}
+                                      alt={s.name}
+                                      className="w-7 h-7 rounded-full object-cover shrink-0 bg-surface"
+                                    />
+                                  ) : (
+                                    <span
+                                      className="w-7 h-7 rounded-full text-white text-[10px] font-semibold flex items-center justify-center shrink-0"
+                                      style={{ background: s.avatarBg }}
+                                    >
+                                      {s.initials}
+                                    </span>
+                                  )}
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-semibold text-ink truncate">
+                                      {s.name}
+                                    </div>
+                                    <div className="text-[11px] text-muted truncate">
+                                      {s.tag}
+                                    </div>
                                   </div>
                                 </div>
-                              </div>
-                              <span className="text-xs font-semibold text-ink shrink-0">
-                                {selected ? "✓" : ""}
-                              </span>
-                            </button>
-                          );
-                        })}
-                        <div className="mt-1 pt-1 border-t border-rule px-2">
+                                <span className="text-xs font-semibold text-ink shrink-0">
+                                  {selected ? "✓" : ""}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="shrink-0 mt-1 pt-1 border-t border-rule px-2">
                           <Link
                             href="/styles"
                             onClick={() => setOpenMenu(null)}
@@ -1847,8 +2167,9 @@ export function PostsStudio({
                     )}
                   </div>
 
-                  {/* Custom Visual Picker */}
-                  <div className="relative inline-flex items-center gap-1.5" data-dropdown-menu="visual">
+                  {/* Custom Visual Picker (hidden while "✓ Same Image Style" is active so controls stay clutter-free) */}
+                  {!(activeInspiration && useImageStyle) && (
+                    <div className="relative inline-flex items-center gap-1.5" data-dropdown-menu="visual">
                     <span className="text-muted">Visual:</span>
                     <button
                       type="button"
@@ -2081,9 +2402,10 @@ export function PostsStudio({
                         )}
                       </div>
                     )}
-                  </div>
+                    </div>
+                  )}
 
-                  {ws.brand.companyBrandEnabled && (
+                  {!activeInspiration && ws.brand.companyBrandEnabled && (
                     <label className="inline-flex items-center gap-1.5 cursor-pointer select-none hover:text-ink">
                       <input
                         type="checkbox"
@@ -2097,6 +2419,20 @@ export function PostsStudio({
                     </label>
                   )}
                 </div>
+
+                {activeInspiration && ws.brand.companyBrandEnabled && (
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-ink font-medium">
+                    <input
+                      type="checkbox"
+                      checked={brandBlend}
+                      onChange={(e) => setBrandBlend(e.target.checked)}
+                      className="accent-cobalt rounded"
+                    />
+                    <span>
+                      Mention {ws.brand.brandName.trim() || "my brand"}
+                    </span>
+                  </label>
+                )}
               </div>
             </form>
           </div>

@@ -90,17 +90,87 @@ const RequestedVisualFormatSchema = z.enum([
   "none",
 ]);
 
-const GenerateGuidedPostSchema = z.object({
-  postType: PostTypeSchema,
-  topic: z.string().trim().min(3).max(400),
-  proof: z.string().trim().max(260).optional(),
-  voiceStyleId: z.string().min(1).max(100),
-  brandBlend: z.boolean(),
-  requestedVisualFormat: RequestedVisualFormatSchema,
-  customArtDirection: z.string().trim().max(240).optional(),
-  brandAssetMode: z.enum(["none", "auto", "selected"]).optional(),
-  selectedBrandAssetId: z.string().max(120).nullable().optional(),
-});
+const InspirationMediaCardSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("editorial-dark-quote"),
+    badge: z.string(),
+    portrait: z.string(),
+    kicker: z.string(),
+    headline: z.string(),
+    sub: z.string(),
+    footer: z.string(),
+  }),
+  z.object({
+    kind: z.literal("candid-photo"),
+    img: z.string(),
+    caption: z.string(),
+  }),
+  z.object({
+    kind: z.literal("article-card"),
+    publication: z.string(),
+    section: z.string(),
+    headline: z.string(),
+    dek: z.string(),
+    img: z.string(),
+  }),
+  z.object({
+    kind: z.literal("compare-card"),
+    kicker: z.string(),
+    headline: z.string(),
+    leftLabel: z.string(),
+    leftTitle: z.string(),
+    leftSub: z.string(),
+    rightLabel: z.string(),
+    rightTitle: z.string(),
+    rightSub: z.string(),
+  }),
+  z.object({
+    kind: z.literal("carousel-preview"),
+    slides: z.string(),
+    kicker: z.string(),
+    headline: z.string(),
+    sub: z.string(),
+    bg: z.string(),
+  }),
+  z.object({
+    kind: z.literal("blueprint-card"),
+    kicker: z.string(),
+    title: z.string(),
+    steps: z.array(z.object({ num: z.string(), label: z.string() })),
+  }),
+]);
+
+const GenerateGuidedPostSchema = z
+  .object({
+    postType: PostTypeSchema,
+    topic: z.string().trim().max(400).default(""),
+    proof: z.string().trim().max(260).optional(),
+    voiceStyleId: z.string().min(1).max(100),
+    brandBlend: z.boolean(),
+    requestedVisualFormat: RequestedVisualFormatSchema,
+    customArtDirection: z.string().trim().max(240).optional(),
+    brandAssetMode: z.enum(["none", "auto", "selected"]).optional(),
+    selectedBrandAssetId: z.string().max(120).nullable().optional(),
+    inspirationRemix: z
+      .object({
+        author: z.string().trim().min(1).max(120),
+        fullText: z.string().trim().min(5).max(6000),
+        media: InspirationMediaCardSchema.optional(),
+        usePostFormat: z.boolean(),
+        useImageStyle: z.boolean(),
+        customTopic: z.string().trim().max(400).optional(),
+      })
+      .optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (!val.inspirationRemix && val.topic.trim().length < 3) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["topic"],
+        message: "Topic must be at least 3 characters.",
+      });
+    }
+  });
 
 const SuggestPostIdeasSchema = z.object({
   voiceStyleId: z.string().min(1).max(100),
@@ -193,6 +263,7 @@ export async function generateGuidedPostAction(
           customArtDirection: input.customArtDirection,
           brandAssetMode: input.brandAssetMode,
           selectedBrandAssetId: input.selectedBrandAssetId,
+          inspirationRemix: input.inspirationRemix,
         });
 
         revalidatePath("/posts");

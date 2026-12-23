@@ -23,30 +23,104 @@ import { getCurrentSessionUser } from "@/lib/session";
 
 export const maxDuration = 60;
 
-const GeneratePostRequestSchema = z.discriminatedUnion("mode", [
+const InspirationMediaCardSchema = z.discriminatedUnion("kind", [
   z.object({
-    mode: z.literal("ai"),
-    postType: z.enum(["story", "contrarian", "howto", "win", "bts"]),
-    topic: z.string().trim().min(3).max(400),
-    proof: z.string().trim().max(260).optional(),
-    voiceStyleId: z.string().min(1).max(100),
-    brandBlend: z.boolean(),
-    requestedVisualFormat: z.enum(["auto", "single", "pdf_deck", "none"]),
-    customArtDirection: z.string().trim().max(240).optional(),
-    brandAssetMode: z.enum(["none", "auto", "selected"]).optional(),
-    selectedBrandAssetId: z.string().max(120).nullable().optional(),
+    kind: z.literal("editorial-dark-quote"),
+    badge: z.string(),
+    portrait: z.string(),
+    kicker: z.string(),
+    headline: z.string(),
+    sub: z.string(),
+    footer: z.string(),
   }),
   z.object({
-    mode: z.literal("manual"),
-    bodyText: z.string().trim().min(5).max(3000),
-    voiceStyleId: z.string().min(1).max(100),
-    brandBlend: z.boolean(),
-    requestedVisualFormat: z.enum(["auto", "single", "pdf_deck", "none"]),
-    customArtDirection: z.string().trim().max(240).optional(),
-    brandAssetMode: z.enum(["none", "auto", "selected"]).optional(),
-    selectedBrandAssetId: z.string().max(120).nullable().optional(),
+    kind: z.literal("candid-photo"),
+    img: z.string(),
+    caption: z.string(),
+  }),
+  z.object({
+    kind: z.literal("article-card"),
+    publication: z.string(),
+    section: z.string(),
+    headline: z.string(),
+    dek: z.string(),
+    img: z.string(),
+  }),
+  z.object({
+    kind: z.literal("compare-card"),
+    kicker: z.string(),
+    headline: z.string(),
+    leftLabel: z.string(),
+    leftTitle: z.string(),
+    leftSub: z.string(),
+    rightLabel: z.string(),
+    rightTitle: z.string(),
+    rightSub: z.string(),
+  }),
+  z.object({
+    kind: z.literal("carousel-preview"),
+    slides: z.string(),
+    kicker: z.string(),
+    headline: z.string(),
+    sub: z.string(),
+    bg: z.string(),
+  }),
+  z.object({
+    kind: z.literal("blueprint-card"),
+    kicker: z.string(),
+    title: z.string(),
+    steps: z.array(z.object({ num: z.string(), label: z.string() })),
   }),
 ]);
+
+const InspirationRemixInputSchema = z.object({
+  author: z.string().trim().min(1).max(120),
+  fullText: z.string().trim().min(5).max(6000),
+  media: InspirationMediaCardSchema.optional(),
+  usePostFormat: z.boolean(),
+  useImageStyle: z.boolean(),
+  customTopic: z.string().trim().max(400).optional(),
+});
+
+const GeneratePostRequestSchema = z
+  .discriminatedUnion("mode", [
+    z.object({
+      mode: z.literal("ai"),
+      postType: z.enum(["story", "contrarian", "howto", "win", "bts"]),
+      topic: z.string().trim().max(400).default(""),
+      proof: z.string().trim().max(260).optional(),
+      voiceStyleId: z.string().min(1).max(100),
+      brandBlend: z.boolean(),
+      requestedVisualFormat: z.enum(["auto", "single", "pdf_deck", "none"]),
+      customArtDirection: z.string().trim().max(240).optional(),
+      brandAssetMode: z.enum(["none", "auto", "selected"]).optional(),
+      selectedBrandAssetId: z.string().max(120).nullable().optional(),
+      inspirationRemix: InspirationRemixInputSchema.optional(),
+    }),
+    z.object({
+      mode: z.literal("manual"),
+      bodyText: z.string().trim().min(5).max(3000),
+      voiceStyleId: z.string().min(1).max(100),
+      brandBlend: z.boolean(),
+      requestedVisualFormat: z.enum(["auto", "single", "pdf_deck", "none"]),
+      customArtDirection: z.string().trim().max(240).optional(),
+      brandAssetMode: z.enum(["none", "auto", "selected"]).optional(),
+      selectedBrandAssetId: z.string().max(120).nullable().optional(),
+    }),
+  ])
+  .superRefine((val, ctx) => {
+    if (
+      val.mode === "ai" &&
+      !val.inspirationRemix &&
+      val.topic.trim().length < 3
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["topic"],
+        message: "Topic must be at least 3 characters.",
+      });
+    }
+  });
 
 export async function POST(request: NextRequest) {
   const user = await getCurrentSessionUser();
@@ -109,6 +183,7 @@ export async function POST(request: NextRequest) {
                 customArtDirection: body.customArtDirection,
                 brandAssetMode: body.brandAssetMode,
                 selectedBrandAssetId: body.selectedBrandAssetId,
+                inspirationRemix: body.inspirationRemix,
                 onProgress: (evt) => {
                   send({ type: "progress", ...evt });
                 },

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BrainPerformanceMemory } from "@brandtopost/contracts";
 import { getExistingOnboardingState } from "./onboarding-store";
+import type { InspirationMediaCard } from "./phase6-store";
 import {
   isLivePostgresMode,
   scheduleWorkspacePostgresSync,
@@ -165,6 +166,16 @@ export interface WorkspaceSuggestedIdeasCache {
   items: SuggestedPostIdeaItem[];
 }
 
+export interface InspirationDraftReference {
+  postId: string;
+  author: string;
+  outlier: number;
+  topicTag: string;
+  previewText: string;
+  fullText: string;
+  media: InspirationMediaCard;
+}
+
 export interface WorkspaceCoreState {
   workspaceId: string;
   ownerUserId: string;
@@ -177,10 +188,12 @@ export interface WorkspaceCoreState {
   swipesCount: number;
   scheduledCount: number;
   draftPrefill: {
+    source?: "inspiration" | "story_vault" | "analytics" | "voice";
     postType: "story" | "contrarian" | "howto" | "win" | "bts";
     topic: string;
     proof: string;
     requestedVisualFormat?: "auto" | "single" | "pdf_deck" | "none";
+    inspiration?: InspirationDraftReference;
   } | null;
   suggestedIdeas?: WorkspaceSuggestedIdeasCache | null;
   brain: BrainStateData;

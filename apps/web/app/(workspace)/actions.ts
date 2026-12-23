@@ -332,6 +332,7 @@ export async function draftPostFromStoryAction(
         const story = draft.brain.stories.find((s) => s.id === input.storyId);
         if (story) {
           draft.draftPrefill = {
+            source: "story_vault",
             postType: story.category === "Real Win" ? "win" : "story",
             topic: `${story.title}. Takeaway: ${story.lesson}`,
             proof: story.detail,

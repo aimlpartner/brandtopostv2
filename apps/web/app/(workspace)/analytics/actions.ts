@@ -150,6 +150,7 @@ export async function repurposeAnalyticsPostAction(
 
   updateWorkspaceCoreState(user.workspaceId, (draft) => {
     draft.draftPrefill = {
+      source: "analytics",
       postType: "story",
       topic: `Follow-up angle on: ${row.hook}`,
       proof: `Original post hit ${row.impressions.toLocaleString()} views (${row.outlier}x outlier)`,
@@ -179,6 +180,7 @@ export async function preparePdfCarouselDraftAction(): Promise<{ ok: boolean }> 
         ? draft.brain.performanceMemory.bestPostTypes[0]
         : "howto";
     draft.draftPrefill = {
+      source: "analytics",
       postType: learnedPostType,
       topic: brandName
         ? `Step-by-step breakdown from our recent work at ${brandName}`

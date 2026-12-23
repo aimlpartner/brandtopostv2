@@ -4,6 +4,7 @@ import {
   computePkceS256Challenge,
   getExistingWorkspaceCoreState,
   getOrCreateWorkspaceCoreState,
+  getOrCreateWorkspaceInspirationState,
   getWorkspaceMonthlyUsageSummary,
   updateVoiceAndTeamState,
   updateWorkspaceCoreState,
@@ -19,6 +20,7 @@ import {
   issueMcpAuthorizationCodeWorkflow,
   reconcileStripeWebhookEventWorkflow,
   registerMcpClientWorkflow,
+  remixInspirationPostToDraftPrefillWorkflow,
   revokeMcpOAuthTokenWorkflow,
   runPostGenerateWorkflow,
   runVoiceDispatchCallWorkflow,
@@ -380,5 +382,82 @@ describe("Phase 6 Core Workflows: OAuth 2.1 PKCE, Remote MCP Tiers, Stripe & usa
     });
     expect(resUnhydrated.resultingPlan).toBe("pro");
     expect(getExistingWorkspaceCoreState(unhydratedWsId)).toBeUndefined();
+  });
+
+  it("carries full Inspiration post + visual into draftPrefill and generates matched format & image style in selected voice", async () => {
+    const workspaceId = randomUUID();
+    ensureFakeOnboardingJobRunnerRegistered();
+    getOrCreateWorkspaceCoreState({
+      workspaceId,
+      ownerUserId: workspaceId,
+      fullName: "MINIM Founder",
+    });
+    updateWorkspaceCoreState(workspaceId, (draft) => {
+      draft.brand.companyBrandEnabled = true;
+      draft.brand.brandName = "MINIM";
+      draft.styles.push({
+        ...draft.styles[0]!,
+        id: "jason_lemkin",
+        name: "Jason M. Lemkin",
+        initials: "JL",
+        avatarBg: "#0562EF",
+        avatarUrl: "",
+        tag: "SaaStr founder voice",
+        type: "Custom",
+        status: "ready",
+        sourceMeta: "10 posts analyzed",
+      });
+    });
+
+    const inspState = getOrCreateWorkspaceInspirationState(workspaceId);
+    const sourcePost = inspState.posts[0];
+    expect(sourcePost).toBeDefined();
+    if (!sourcePost) return;
+
+    const remixed = remixInspirationPostToDraftPrefillWorkflow({
+      workspaceId,
+      postId: sourcePost.id,
+    });
+    expect(remixed.matched).toBe(true);
+
+    const core = getExistingWorkspaceCoreState(workspaceId);
+    expect(core?.draftPrefill?.source).toBe("inspiration");
+    expect(core?.draftPrefill?.inspiration?.fullText).toBe(sourcePost.full);
+    expect(core?.draftPrefill?.inspiration?.media).toEqual(sourcePost.media);
+
+    // 1-click remix (empty customTopic) using selected Voice + Same Post Format + Same Image Style
+    const blueprintMedia = {
+      kind: "blueprint-card" as const,
+      kicker: "FRAMEWORK",
+      title: "3 Shifts",
+      steps: [
+        { num: "01", label: "First shift" },
+        { num: "02", label: "Second shift" },
+        { num: "03", label: "Third shift" },
+      ],
+    };
+
+    const generated = await runPostGenerateWorkflow({
+      workspaceId,
+      postType: "story",
+      topic: "",
+      voiceStyleId: "jason_lemkin",
+      brandBlend: true,
+      requestedVisualFormat: "single",
+      inspirationRemix: {
+        author: sourcePost.author,
+        fullText: sourcePost.full,
+        media: blueprintMedia,
+        usePostFormat: true,
+        useImageStyle: true,
+      },
+    });
+
+    expect(generated.voiceStyleId).toBe("jason_lemkin");
+    expect(generated.voiceName).toBe("Jason M. Lemkin");
+    expect(generated.bodyText.length).toBeGreaterThan(40);
+    expect(generated.visualStatus).toBe("ready");
+    expect(generated.visualFormat).toBe("single");
+    expect(generated.visualSpec?.needsAiPlate).toBe(false);
   });
 });

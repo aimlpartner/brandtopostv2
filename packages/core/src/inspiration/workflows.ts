@@ -274,17 +274,32 @@ export function remixInspirationPostToDraftPrefillWorkflow(input: {
     return { matched: false };
   }
 
+  const rawSource = item.preview || item.full || item.author;
   const firstHookLine =
-    (item.preview.split("\n")[0] ?? item.author).trim().slice(0, 180);
+    (rawSource.split("\n")[0] ?? item.author).trim().slice(0, 180);
+  const previewSnippet = rawSource
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 220);
   const visualFmt =
     item.media.kind === "carousel-preview" ? "pdf_deck" : "single";
 
   updateWorkspaceCoreState(input.workspaceId, (ws) => {
     ws.draftPrefill = {
+      source: "inspiration",
       postType: item.outlier >= 3.5 ? "contrarian" : "story",
       topic: firstHookLine,
-      proof: `My own lived operator take inspired by ${item.author}'s ${item.outlier}x breakout structure (zero copied wording)`,
+      proof: `Inspired by ${item.author}'s ${item.outlier}x post`,
       requestedVisualFormat: visualFmt,
+      inspiration: {
+        postId: item.id,
+        author: item.author,
+        outlier: item.outlier,
+        topicTag: item.topic,
+        previewText: previewSnippet || firstHookLine,
+        fullText: item.full || item.preview || firstHookLine,
+        media: item.media,
+      },
     };
   });
 

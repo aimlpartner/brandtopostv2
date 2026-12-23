@@ -170,6 +170,12 @@ export interface SixLayerAssemblyInput {
   voiceExemplars?: string[];
   // Layer 4 · Optional Inspiration
   inspirationSkeleton?: string;
+  inspirationReference?: {
+    author: string;
+    fullText: string;
+    usePostFormat: boolean;
+    userCustomTopic?: string;
+  };
   // Layer 5 · Optional Company Brand DNA (Checkbox-gated)
   brandBlend: boolean;
   brandName?: string;
@@ -216,7 +222,15 @@ export async function assembleSixLayerCaption(
       voiceRhythm: input.voiceRhythm,
       ...(cleanExemplars.length > 0 ? { voiceExemplars: cleanExemplars } : {}),
     },
-    layer4Inspiration: input.inspirationSkeleton ?? null,
+    layer4Inspiration: input.inspirationReference
+      ? {
+          referenceAuthor: input.inspirationReference.author,
+          referenceFullPost: input.inspirationReference.fullText.slice(0, 2600),
+          usePostFormat: input.inspirationReference.usePostFormat,
+          userCustomTopic:
+            input.inspirationReference.userCustomTopic?.trim() || null,
+        }
+      : input.inspirationSkeleton ?? null,
     brandBlend: input.brandBlend,
     brandName: input.brandBlend && input.brandName ? input.brandName : undefined,
     brandOneLiner: input.brandBlend ? input.brandOneLiner : undefined,
@@ -325,6 +339,11 @@ export interface ArtDirectorPlanInput {
   preferredVisualFormat?: "pdf_deck" | "single" | "none" | null;
   preferredFormatMultiplier?: number | null;
   performanceMemory?: BrainPerformanceMemory | null;
+  referenceVisualStyle?: {
+    kind: string;
+    layoutDirective: string;
+    forceNeedsAiPlate?: boolean;
+  };
 }
 
 export function resolveVisualFormatChoice(input: {
@@ -444,8 +463,14 @@ export async function planAutonomousVisualSpec(
       brandFonts,
       bannedVisualCliches: BANNED_VISUAL_CLICHES,
       avoidRecentVisuals: (input.avoidRecentVisuals ?? []).slice(0, 8),
-      preferAiPlate: input.preferAiPlate ?? false,
+      preferAiPlate:
+        input.referenceVisualStyle?.forceNeedsAiPlate !== undefined
+          ? input.referenceVisualStyle.forceNeedsAiPlate
+          : input.preferAiPlate ?? false,
       entropyNonce: input.entropyNonce ?? "",
+      ...(input.referenceVisualStyle
+        ? { referenceVisualStyle: input.referenceVisualStyle }
+        : {}),
       ...(perfCtx
         ? {
             performanceInsights: {
@@ -470,6 +495,9 @@ export async function planAutonomousVisualSpec(
   );
   const spec: VisualSpec = {
     ...llmRes.data,
+    ...(input.referenceVisualStyle?.forceNeedsAiPlate !== undefined
+      ? { needsAiPlate: input.referenceVisualStyle.forceNeedsAiPlate }
+      : {}),
     brandBlendUsed: input.brandBlend,
     palette: input.brandBlend
       ? {

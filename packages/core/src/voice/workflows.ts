@@ -2126,6 +2126,7 @@ export async function acceptVoiceAngleToPostsWorkflow(input: {
   // Also prefill composer reference so /posts feels cohesive
   updateWorkspaceCoreState(input.workspaceId, (draft) => {
     draft.draftPrefill = {
+      source: "voice",
       postType: angle.postType,
       topic: cleanRecTopic,
       proof: angle.hook,

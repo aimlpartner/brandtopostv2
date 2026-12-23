@@ -19,6 +19,7 @@ import {
   updateWorkspaceCoreState,
   updateWorkspacePostById,
   type BrandMediaAssetItem,
+  type InspirationMediaCard,
   type WorkspaceCoreState,
   type WorkspacePostRecord,
 } from "@brandtopost/db";
@@ -332,11 +333,87 @@ function describeVisualConcept(
   return "Original Bespoke Editorial Visual";
 }
 
+export interface InspirationVisualStylePlan {
+  kind: InspirationMediaCard["kind"];
+  resolvedFormat: "single" | "pdf_deck";
+  forceNeedsAiPlate: boolean;
+  shortDirection: string;
+  layoutDirective: string;
+}
+
+export function buildInspirationVisualStyleDirective(
+  media: InspirationMediaCard
+): InspirationVisualStylePlan {
+  switch (media.kind) {
+    case "carousel-preview":
+      return {
+        kind: media.kind,
+        resolvedFormat: "pdf_deck",
+        forceNeedsAiPlate: false,
+        shortDirection: "Multi-slide editorial carousel deck",
+        layoutDirective:
+          "Recreate a bold swipeable multi-slide editorial Carousel PDF deck: punchy typographic cover slide with top kicker and slide counter badge (1 / 5), clean sequential single-idea body slides with generous whitespace, and a crisp closing takeaway slide — styled strictly in the active palette & fonts.",
+      };
+    case "compare-card":
+      return {
+        kind: media.kind,
+        resolvedFormat: "single",
+        forceNeedsAiPlate: false,
+        shortDirection: "Side-by-side 2-column comparison card",
+        layoutDirective:
+          "Recreate a bold side-by-side 2-column Comparison Card layout: top uppercase kicker and punchy display headline above two contrasting side-by-side panels (Left: '✕ Old / Common Trap' muted panel vs Right: '✓ Better / Proven Way' high-contrast panel) — pure typographic/vector graphic card with zero background photo, styled strictly in the active palette & fonts.",
+      };
+    case "blueprint-card": {
+      const stepCount = Math.max(2, Math.min(5, media.steps.length || 3));
+      return {
+        kind: media.kind,
+        resolvedFormat: "single",
+        forceNeedsAiPlate: false,
+        shortDirection: `${stepCount}-step numbered blueprint card`,
+        layoutDirective: `Recreate a clean editorial numbered Blueprint Card layout: top uppercase kicker label, bold display headline, and ${stepCount} numbered step rows (01, 02, 03...) separated by crisp hairline dividers — pure typographic/vector graphic card with zero background photo, styled strictly in the active palette & fonts.`,
+      };
+    }
+    case "editorial-dark-quote":
+      return {
+        kind: media.kind,
+        resolvedFormat: "single",
+        forceNeedsAiPlate: false,
+        shortDirection: "High-contrast dark statement poster",
+        layoutDirective:
+          "Recreate a high-contrast dark editorial statement poster layout: crisp top badge/eyebrow, bold commanding display statement headline, concise supporting subline, and a quiet minimal bottom rule — pure typographic poster styled in the active palette & fonts.",
+      };
+    case "article-card":
+      return {
+        kind: media.kind,
+        resolvedFormat: "single",
+        forceNeedsAiPlate: true,
+        shortDirection: "Editorial publication feature card with framed image",
+        layoutDirective:
+          "Recreate an editorial magazine/publication feature card layout: clean top masthead header rule, centered display headline and 1-sentence subhead on clean paper in the upper half, paired with a framed domain-grounded editorial image in the lower half (strictly no human faces or baked text inside the image).",
+      };
+    case "candid-photo":
+    default:
+      return {
+        kind: media.kind,
+        resolvedFormat: "single",
+        forceNeedsAiPlate: true,
+        shortDirection: "Natural 35mm editorial scene with clean caption",
+        layoutDirective:
+          "Match an authentic, natural 35mm documentary photograph mood: generate a realistic, uncontrived real-world workspace detail, architectural study, or physical domain object grounded in the author's industry (strictly no human faces, stock portraits, or baked text) paired with understated editorial typography.",
+      };
+  }
+}
+
 export async function runVisualGenerateWorkflow(input: {
   workspaceId: string;
   postId: string;
   requestedFormat: "auto" | Exclude<VisualFormat, "custom_upload">;
   customArtDirection?: string;
+  referenceVisualStyle?: {
+    kind: string;
+    layoutDirective: string;
+    forceNeedsAiPlate?: boolean;
+  };
   brandAssetMode?: "none" | "auto" | "selected";
   selectedBrandAssetId?: string | null;
   fromPostGenerate?: boolean;
@@ -530,6 +607,7 @@ export async function runVisualGenerateWorkflow(input: {
       preferredVisualFormat: activePerfMem?.bestVisualFormat ?? null,
       preferredFormatMultiplier: activePerfMem?.bestFormatMultiplier ?? null,
       performanceMemory: activePerfMem,
+      referenceVisualStyle: input.referenceVisualStyle,
     });
 
     if (planned.resolvedFormat === "none" || !planned.spec) {
@@ -652,6 +730,7 @@ export async function runVisualGenerateWorkflow(input: {
     }
 
     const explicitNoPhoto =
+      input.referenceVisualStyle?.forceNeedsAiPlate === false ||
       /\b(text[- ]?only|quote\s*card|no\s*(photo|image)|typograph|bar\s*chart|line\s*chart|diagram|infographic\s*chart)\b/i.test(
         input.customArtDirection ?? existing.customArtDirection ?? ""
       );
@@ -817,7 +896,9 @@ export async function runVisualGenerateWorkflow(input: {
           bodyFont: lockedFonts.bodyFont,
         },
         artMedium: currentSpec.artMedium,
-        artDirectionBrief: currentSpec.compositionSummary,
+        artDirectionBrief: input.referenceVisualStyle
+          ? `${input.referenceVisualStyle.layoutDirective} ${currentSpec.compositionSummary ?? ""}`.trim()
+          : currentSpec.compositionSummary,
         customArtDirection:
           input.customArtDirection ?? existing.customArtDirection,
         slides: composerSlides,
@@ -1223,6 +1304,15 @@ export async function runVisualGenerateWorkflow(input: {
   }
 }
 
+export interface InspirationPostRemixInput {
+  author: string;
+  fullText: string;
+  media?: InspirationMediaCard;
+  usePostFormat: boolean;
+  useImageStyle: boolean;
+  customTopic?: string;
+}
+
 export async function runPostGenerateWorkflow(input: {
   workspaceId: string;
   postType: GuidedPostType;
@@ -1234,6 +1324,7 @@ export async function runPostGenerateWorkflow(input: {
   customArtDirection?: string;
   brandAssetMode?: "none" | "auto" | "selected";
   selectedBrandAssetId?: string | null;
+  inspirationRemix?: InspirationPostRemixInput;
   onProgress?: (evt: PostPipelineProgressEvent) => void;
 }): Promise<WorkspacePostRecord> {
   const providers = getProviders();
@@ -1257,6 +1348,39 @@ export async function runPostGenerateWorkflow(input: {
   const effectiveBrandBlend =
     Boolean(input.brandBlend) && core.brand.companyBrandEnabled;
 
+  const remix = input.inspirationRemix;
+  const userTypedTopic = remix ? remix.customTopic?.trim() ?? "" : input.topic.trim();
+  const refOpeningLine = remix
+    ? (remix.fullText.split("\n").find((l) => l.trim().length > 0) ?? remix.author)
+        .trim()
+        .slice(0, 180)
+    : "";
+  const effectiveTopic =
+    userTypedTopic.length >= 3
+      ? userTypedTopic
+      : remix
+        ? effectiveBrandBlend && core.brand.brandName.trim()
+          ? `Adapt this insight for ${core.brand.brandName.trim()}: ${refOpeningLine}`.slice(
+              0,
+              240
+            )
+          : `My own perspective on: ${refOpeningLine}`.slice(0, 240)
+        : input.topic;
+
+  const visualStylePlan =
+    remix && remix.useImageStyle && remix.media
+      ? buildInspirationVisualStyleDirective(remix.media)
+      : null;
+
+  const effectiveVisualFormat: "auto" | Exclude<VisualFormat, "custom_upload"> =
+    visualStylePlan
+      ? visualStylePlan.resolvedFormat
+      : input.requestedVisualFormat;
+
+  const effectiveCustomArtDirection =
+    input.customArtDirection?.trim() ||
+    (visualStylePlan ? visualStylePlan.shortDirection : undefined);
+
   input.onProgress?.({
     percent: 18,
     nextCeiling: 36,
@@ -1268,7 +1392,7 @@ export async function runPostGenerateWorkflow(input: {
     gateway: providers.llmGateway,
     workspaceId: input.workspaceId,
     postType: input.postType,
-    topic: input.topic,
+    topic: effectiveTopic,
     proof: input.proof,
     authorDisplayName: core.brain.displayName,
     authorHeadline: core.brain.headline,
@@ -1281,6 +1405,18 @@ export async function runPostGenerateWorkflow(input: {
     voiceExemplars: [core.brain.exemplar1, core.brain.exemplar2].filter(
       (ex) => Boolean(ex && ex.trim().length > 0)
     ),
+    ...(remix
+      ? {
+          inspirationReference: {
+            author: remix.author,
+            fullText: remix.fullText,
+            usePostFormat: remix.usePostFormat,
+            ...(userTypedTopic.length >= 3
+              ? { userCustomTopic: userTypedTopic }
+              : {}),
+          },
+        }
+      : {}),
     brandBlend: effectiveBrandBlend,
     brandName: core.brand.brandName,
     brandOneLiner: core.brand.categoryOneLiner,
@@ -1294,6 +1430,7 @@ export async function runPostGenerateWorkflow(input: {
 
   const postId = randomUUID();
   const nowIso = new Date().toISOString();
+  const storedTopic = (assembled.draft.hook || effectiveTopic).slice(0, 180);
   const created: WorkspacePostRecord = {
     id: postId,
     workspaceId: input.workspaceId,
@@ -1301,7 +1438,7 @@ export async function runPostGenerateWorkflow(input: {
     statusLabel: "Draft",
     sourceKind: "guided",
     postType: input.postType,
-    topic: input.topic,
+    topic: remix ? storedTopic : input.topic,
     proof: input.proof ?? "",
     voiceStyleId: activeStyle?.id ?? "own",
     voiceName: activeStyle?.name ?? "My own voice",
@@ -1311,15 +1448,15 @@ export async function runPostGenerateWorkflow(input: {
     autoFirstComment: Boolean(assembled.draft.suggestedFirstComment),
     scheduledForIso: null,
     visualFormat:
-      input.requestedVisualFormat === "none" ? "none" : "single",
+      effectiveVisualFormat === "none" ? "none" : "single",
     visualStatus:
-      input.requestedVisualFormat === "none" ? "none" : "queued",
+      effectiveVisualFormat === "none" ? "none" : "queued",
     visualSpec: null,
     visualConceptLabel:
-      input.requestedVisualFormat === "none"
+      effectiveVisualFormat === "none"
         ? "Text-only post"
         : "Generating Native 4:5 visual…",
-    customArtDirection: input.customArtDirection ?? "",
+    customArtDirection: effectiveCustomArtDirection ?? "",
     ...(input.brandAssetMode ? { brandAssetMode: input.brandAssetMode } : {}),
     ...(input.selectedBrandAssetId !== undefined
       ? { selectedBrandAssetId: input.selectedBrandAssetId }
@@ -1334,7 +1471,7 @@ export async function runPostGenerateWorkflow(input: {
 
   prependWorkspacePost(input.workspaceId, created);
 
-  if (input.requestedVisualFormat === "none") {
+  if (effectiveVisualFormat === "none") {
     input.onProgress?.({
       percent: 92,
       nextCeiling: 99,
@@ -1363,8 +1500,17 @@ export async function runPostGenerateWorkflow(input: {
   const withVisual = await runVisualGenerateWorkflow({
     workspaceId: input.workspaceId,
     postId,
-    requestedFormat: input.requestedVisualFormat,
-    customArtDirection: input.customArtDirection,
+    requestedFormat: effectiveVisualFormat,
+    customArtDirection: effectiveCustomArtDirection,
+    ...(visualStylePlan
+      ? {
+          referenceVisualStyle: {
+            kind: visualStylePlan.kind,
+            layoutDirective: visualStylePlan.layoutDirective,
+            forceNeedsAiPlate: visualStylePlan.forceNeedsAiPlate,
+          },
+        }
+      : {}),
     brandAssetMode: input.brandAssetMode,
     selectedBrandAssetId: input.selectedBrandAssetId,
     fromPostGenerate: true,

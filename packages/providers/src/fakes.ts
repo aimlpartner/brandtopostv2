@@ -262,8 +262,36 @@ export class FakeLlmGatewayAdapter implements LlmGatewayPort {
       case "writer": {
         let blocks: string[];
         let suggestedVisualFormat: "single" | "pdf_deck" = "single";
+        const inspRaw =
+          variables.layer4Inspiration &&
+          typeof variables.layer4Inspiration === "object"
+            ? (variables.layer4Inspiration as {
+                referenceAuthor?: string;
+                referenceFullPost?: string;
+                usePostFormat?: boolean;
+                userCustomTopic?: string | null;
+              })
+            : null;
 
-        if (postType === "contrarian") {
+        if (inspRaw && inspRaw.usePostFormat) {
+          const refLines = (inspRaw.referenceFullPost ?? "")
+            .split(/\n\s*\n/)
+            .map((l) => l.trim())
+            .filter(Boolean);
+          const focusSubject =
+            inspRaw.userCustomTopic?.trim() ||
+            (brandBlend && brandName
+              ? `narrowing creative focus at ${brandName}`
+              : topic);
+          blocks = [
+            `Here is a hard lesson we learned around ${focusSubject}.`,
+            refLines.length >= 3
+              ? "Chasing every shiny request feels productive until you measure what actually compounds."
+              : `${topic}.`,
+            "1. Get ruthless about who you actually serve.\n2. Solve the core problem instead of every loud request.\n3. Double down where your craft creates real leverage.",
+            "Clarity beats volume every single quarter.",
+          ];
+        } else if (postType === "contrarian") {
           blocks = [
             "Unpopular truth:",
             `${topic}.`,
