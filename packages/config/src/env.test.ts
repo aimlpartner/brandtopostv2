@@ -10,8 +10,19 @@ describe("@brandtopost/config", () => {
     });
     expect(env.PROVIDERS_MODE).toBe("fake");
     expect(env.NEXT_PUBLIC_APP_URL).toBe("http://localhost:3000");
+    expect(env.MCP_BASE_URL).toBe("http://localhost:3000");
     expect(env.R2_BUCKET_NAME).toBe("brandtopost-prod");
     expect(env.GEMINI_API_KEY).toBeUndefined();
+  });
+
+  it("inherits NEXT_PUBLIC_APP_URL for MCP_BASE_URL when MCP_BASE_URL is omitted", () => {
+    const env = parseEnv({
+      NODE_ENV: "test",
+      PROVIDERS_MODE: "fake",
+      NEXT_PUBLIC_APP_URL: "https://brandtopost.com",
+      MCP_BASE_URL: "",
+    });
+    expect(env.MCP_BASE_URL).toBe("https://brandtopost.com");
   });
 
   it("fails immediately with clear Zod errors when PROVIDERS_MODE=live and keys are missing", () => {

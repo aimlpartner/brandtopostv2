@@ -1,7 +1,7 @@
 "use server";
 
 import { getEnv } from "@brandtopost/config";
-import { PaidPlanTierSchema } from "@brandtopost/contracts";
+import { DEFAULT_MCP_SCOPES, PaidPlanTierSchema } from "@brandtopost/contracts";
 import {
   applyWorkspacePlanTierWorkflow,
   handleMcpJsonRpcRequest,
@@ -19,8 +19,8 @@ import {
   listWorkspaceMcpConnections,
   revokeMcpConnectionById,
   updateWorkspaceCoreState,
-  verifyMcpAccessToken,
   type McpConnectionSummary,
+  type McpTokenRecord,
   type WorkspaceAnalyticsState,
   type WorkspaceCoreState,
   type WorkspaceMonthlyUsageSummary,
@@ -65,9 +65,8 @@ function buildAnalyticsSnapshotForUser(
   const usageSummary = getWorkspaceMonthlyUsageSummary(user.workspaceId);
   const env = getEnv();
   const base = env.MCP_BASE_URL.replace(/\/$/, "");
-  const mcpEndpointUrl = base.includes("mcp.brandtopost.com")
-    ? `${base}/mcp`
-    : `${base}/api/mcp`;
+  const mcpEndpointUrl =
+    base.endsWith("/mcp") || base.endsWith("/api/mcp") ? base : `${base}/mcp`;
 
   return {
     ws,
@@ -254,25 +253,34 @@ export async function testLiveMcpServerAction(): Promise<{
   return withCorrelationContext(
     { workspaceId: user.workspaceId, actor: `user:${user.userId}` },
     async () => {
-      const ephemeral = mintPersonalWorkspaceMcpTokenWorkflow({
+      const nowIso = new Date().toISOString();
+      const ephemeralToken: McpTokenRecord = {
+        id: "ephemeral_health_probe",
         workspaceId: user.workspaceId,
         userId: user.userId,
+        clientId: "mcp_health_probe",
         clientName: "MCP Health Probe",
-      });
-      const verified = verifyMcpAccessToken(ephemeral.accessToken);
-      revokeMcpConnectionById(user.workspaceId, ephemeral.record.id);
-
-      if (!verified) {
-        return { ok: false, toolsCount: 0, protocolVersion: "unknown" };
-      }
+        accessTokenHash: "ephemeral",
+        refreshTokenHash: null,
+        scopes: [...DEFAULT_MCP_SCOPES],
+        accessExpiresAtIso: new Date(Date.now() + 60_000).toISOString(),
+        refreshExpiresAtIso: null,
+        lastUsedAtIso: nowIso,
+        revokedAtIso: null,
+        createdAtIso: nowIso,
+      };
 
       const initRes = await handleMcpJsonRpcRequest({
-        token: verified,
+        token: ephemeralToken,
         rawBody: { jsonrpc: "2.0", id: 1, method: "initialize" },
       });
       const listRes = await handleMcpJsonRpcRequest({
-        token: verified,
+        token: ephemeralToken,
         rawBody: { jsonrpc: "2.0", id: 2, method: "tools/list" },
+      });
+      const resourcesRes = await handleMcpJsonRpcRequest({
+        token: ephemeralToken,
+        rawBody: { jsonrpc: "2.0", id: 3, method: "resources/list" },
       });
 
       const protocolVersion =
@@ -288,8 +296,16 @@ export async function testLiveMcpServerAction(): Promise<{
           ? (listRes.body.result as { tools: unknown[] }).tools
           : [];
 
+      const resourcesList =
+        resourcesRes.kind === "response" &&
+        Array.isArray(
+          (resourcesRes.body.result as { resources?: unknown[] })?.resources
+        )
+          ? (resourcesRes.body.result as { resources: unknown[] }).resources
+          : [];
+
       return {
-        ok: toolsList.length >= 9,
+        ok: toolsList.length >= 9 && resourcesList.length >= 2,
         toolsCount: toolsList.length,
         protocolVersion,
       };

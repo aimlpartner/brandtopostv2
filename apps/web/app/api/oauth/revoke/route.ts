@@ -1,5 +1,6 @@
 import { OAuthRevokeRequestSchema } from "@brandtopost/contracts";
 import { revokeMcpOAuthTokenWorkflow } from "@brandtopost/core";
+import { hydrateByPublicTokenOrMcpFromPostgres } from "@brandtopost/db";
 import { withCorrelationContext } from "@brandtopost/observability";
 import { NextResponse, type NextRequest } from "next/server";
 
@@ -43,6 +44,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    await hydrateByPublicTokenOrMcpFromPostgres({
+      rawMcpAnyToken: parsed.data.token,
+    });
     revokeMcpOAuthTokenWorkflow(parsed.data.token);
     return NextResponse.json({ ok: true }, { status: 200, headers: CORS_HEADERS });
   });

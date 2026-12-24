@@ -5,6 +5,7 @@ import {
   registerCorrelationExitHook,
 } from "@brandtopost/observability";
 import { eq, or } from "drizzle-orm";
+import type { McpScope } from "@brandtopost/contracts";
 import type { WorkspaceAnalyticsState } from "./analytics-store";
 import { bootstrapFakeWorkspace, deleteFakeWorkspace, getDb } from "./client";
 import type { OnboardingWorkspaceState } from "./onboarding-store";
@@ -679,7 +680,7 @@ export function mergeLiveWorkspaceSnapshots(
     mergedOnboarding = structuredClone(remote.onboarding);
   }
 
-  let mergedCore = local.core
+  const mergedCore = local.core
     ? structuredClone(local.core)
     : remote.core
       ? structuredClone(remote.core)
@@ -822,9 +823,55 @@ export function mergeLiveWorkspaceSnapshots(
     usageLedger: Array.from(ledgerByKey.values()),
     auditLogs: mergedAuditLogs,
     publicLinks: pickArraySlice(local.publicLinks, remote.publicLinks),
-    mcpClients: pickArraySlice(local.mcpClients, remote.mcpClients),
-    mcpAuthCodes: pickArraySlice(local.mcpAuthCodes, remote.mcpAuthCodes),
-    mcpTokens: pickArraySlice(local.mcpTokens, remote.mcpTokens),
+    mcpClients: (() => {
+      const byClientId = new Map<string, McpRegisteredClientRecord>();
+      for (const c of remote.mcpClients ?? []) {
+        if (c?.clientId) byClientId.set(c.clientId, structuredClone(c));
+      }
+      for (const c of local.mcpClients ?? []) {
+        if (c?.clientId) byClientId.set(c.clientId, structuredClone(c));
+      }
+      return Array.from(byClientId.values());
+    })(),
+    mcpAuthCodes: (() => {
+      const byCodeHash = new Map<string, McpAuthorizationCodeRecord>();
+      for (const c of remote.mcpAuthCodes ?? []) {
+        if (c?.codeHash) byCodeHash.set(c.codeHash, structuredClone(c));
+      }
+      for (const c of local.mcpAuthCodes ?? []) {
+        if (!c?.codeHash) continue;
+        const prev = byCodeHash.get(c.codeHash);
+        const merged = structuredClone(c);
+        if (prev?.consumedAtIso && !merged.consumedAtIso) {
+          merged.consumedAtIso = prev.consumedAtIso;
+        }
+        byCodeHash.set(c.codeHash, merged);
+      }
+      return Array.from(byCodeHash.values());
+    })(),
+    mcpTokens: (() => {
+      const byTokenId = new Map<string, McpTokenRecord>();
+      for (const t of remote.mcpTokens ?? []) {
+        if (t?.id) byTokenId.set(t.id, structuredClone(t));
+      }
+      for (const t of local.mcpTokens ?? []) {
+        if (!t?.id) continue;
+        const prev = byTokenId.get(t.id);
+        const merged = structuredClone(t);
+        if (prev?.revokedAtIso && !merged.revokedAtIso) {
+          merged.revokedAtIso = prev.revokedAtIso;
+        }
+        if (
+          prev?.lastUsedAtIso &&
+          (!merged.lastUsedAtIso ||
+            prev.lastUsedAtIso.localeCompare(merged.lastUsedAtIso) > 0)
+        ) {
+          merged.lastUsedAtIso = prev.lastUsedAtIso;
+        }
+        byTokenId.set(t.id, merged);
+      }
+      return Array.from(byTokenId.values());
+    })(),
   };
 }
 
@@ -1993,12 +2040,65 @@ export async function hydrateAllWorkspacesFromPostgres(): Promise<number> {
 export async function hydrateByPublicTokenOrMcpFromPostgres(input: {
   rawPublicToken?: string;
   rawMcpBearerToken?: string;
+  rawMcpRefreshToken?: string;
+  rawMcpAnyToken?: string;
   mcpClientId?: string;
   rawMcpAuthCode?: string;
 }): Promise<void> {
   if (!isLivePostgresMode()) {
     return;
   }
+
+  const ensurePhase6Mem = () => {
+    if (!g.__btpPhase6Memory) {
+      g.__btpPhase6Memory = {
+        billingByWorkspace: new Map(),
+        usageLedgerByIdempotency: new Map(),
+        auditLogs: [],
+        mcpClientsById: new Map(),
+        mcpAuthCodesByHash: new Map(),
+        mcpTokensById: new Map(),
+        mcpTokenIdByAccessHash: new Map(),
+        mcpTokenIdByRefreshHash: new Map(),
+        inspirationByWorkspace: new Map(),
+      };
+    }
+    return g.__btpPhase6Memory;
+  };
+
+  const syncTokenRowIntoMemory = async (
+    tokRow: typeof mcpTokens.$inferSelect
+  ) => {
+    await hydrateWorkspaceFromPostgres(tokRow.workspaceId);
+    const p6 = ensurePhase6Mem();
+    const existing = p6.mcpTokensById.get(tokRow.id);
+    const record: McpTokenRecord = {
+      id: tokRow.id,
+      workspaceId: tokRow.workspaceId,
+      userId: tokRow.userId ?? tokRow.workspaceId,
+      clientId: tokRow.clientId,
+      clientName: tokRow.clientName,
+      accessTokenHash: tokRow.accessTokenHash,
+      refreshTokenHash: tokRow.refreshTokenHash,
+      scopes: tokRow.scopes as McpScope[],
+      accessExpiresAtIso: tokRow.accessExpiresAt.toISOString(),
+      refreshExpiresAtIso: tokRow.refreshExpiresAt
+        ? tokRow.refreshExpiresAt.toISOString()
+        : null,
+      lastUsedAtIso:
+        existing?.lastUsedAtIso ??
+        (tokRow.lastUsedAt ? tokRow.lastUsedAt.toISOString() : null),
+      revokedAtIso:
+        existing?.revokedAtIso ??
+        (tokRow.revokedAt ? tokRow.revokedAt.toISOString() : null),
+      createdAtIso: tokRow.createdAt.toISOString(),
+    };
+    p6.mcpTokensById.set(record.id, record);
+    p6.mcpTokenIdByAccessHash.set(record.accessTokenHash, record.id);
+    if (record.refreshTokenHash) {
+      p6.mcpTokenIdByRefreshHash.set(record.refreshTokenHash, record.id);
+    }
+  };
 
   try {
     const db = getDb();
@@ -2010,20 +2110,8 @@ export async function hydrateByPublicTokenOrMcpFromPostgres(input: {
         .where(eq(mcpClients.clientId, input.mcpClientId))
         .limit(1);
       if (clientRow) {
-        if (!g.__btpPhase6Memory) {
-          g.__btpPhase6Memory = {
-            billingByWorkspace: new Map(),
-            usageLedgerByIdempotency: new Map(),
-            auditLogs: [],
-            mcpClientsById: new Map(),
-            mcpAuthCodesByHash: new Map(),
-            mcpTokensById: new Map(),
-            mcpTokenIdByAccessHash: new Map(),
-            mcpTokenIdByRefreshHash: new Map(),
-            inspirationByWorkspace: new Map(),
-          };
-        }
-        g.__btpPhase6Memory.mcpClientsById.set(clientRow.clientId, {
+        const p6 = ensurePhase6Mem();
+        p6.mcpClientsById.set(clientRow.clientId, {
           id: clientRow.id,
           clientId: clientRow.clientId,
           clientName: clientRow.clientName,
@@ -2063,7 +2151,40 @@ export async function hydrateByPublicTokenOrMcpFromPostgres(input: {
         .where(eq(mcpTokens.accessTokenHash, accessHash))
         .limit(1);
       if (tokRow) {
-        await hydrateWorkspaceFromPostgres(tokRow.workspaceId);
+        await syncTokenRowIntoMemory(tokRow);
+      }
+    }
+
+    if (input.rawMcpRefreshToken) {
+      const refreshHash = createHash("sha256")
+        .update(input.rawMcpRefreshToken.trim())
+        .digest("hex");
+      const [tokRow] = await db
+        .select()
+        .from(mcpTokens)
+        .where(eq(mcpTokens.refreshTokenHash, refreshHash))
+        .limit(1);
+      if (tokRow) {
+        await syncTokenRowIntoMemory(tokRow);
+      }
+    }
+
+    if (input.rawMcpAnyToken) {
+      const anyHash = createHash("sha256")
+        .update(input.rawMcpAnyToken.trim())
+        .digest("hex");
+      const [tokRow] = await db
+        .select()
+        .from(mcpTokens)
+        .where(
+          or(
+            eq(mcpTokens.accessTokenHash, anyHash),
+            eq(mcpTokens.refreshTokenHash, anyHash)
+          )
+        )
+        .limit(1);
+      if (tokRow) {
+        await syncTokenRowIntoMemory(tokRow);
       }
     }
 
@@ -2078,6 +2199,28 @@ export async function hydrateByPublicTokenOrMcpFromPostgres(input: {
         .limit(1);
       if (codeRow) {
         await hydrateWorkspaceFromPostgres(codeRow.workspaceId);
+        const p6 = ensurePhase6Mem();
+        const existingCode = p6.mcpAuthCodesByHash.get(codeRow.codeHash);
+        const clientLabel =
+          p6.mcpClientsById.get(codeRow.clientId)?.clientName ??
+          `MCP Client (${codeRow.clientId.slice(0, 18)})`;
+        p6.mcpAuthCodesByHash.set(codeRow.codeHash, {
+          id: codeRow.id,
+          codeHash: codeRow.codeHash,
+          clientId: codeRow.clientId,
+          clientName: existingCode?.clientName ?? clientLabel,
+          workspaceId: codeRow.workspaceId,
+          userId: codeRow.userId,
+          redirectUri: codeRow.redirectUri,
+          codeChallenge: codeRow.codeChallenge,
+          codeChallengeMethod: "S256",
+          scopes: codeRow.scopes as McpScope[],
+          expiresAtIso: codeRow.expiresAt.toISOString(),
+          consumedAtIso:
+            existingCode?.consumedAtIso ??
+            (codeRow.consumedAt ? codeRow.consumedAt.toISOString() : null),
+          createdAtIso: codeRow.createdAt.toISOString(),
+        });
       }
     }
   } catch (err) {

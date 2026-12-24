@@ -17,14 +17,34 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
   "Access-Control-Allow-Headers":
-    "Content-Type, Authorization, Mcp-Session-Id, MCP-Protocol-Version",
+    "Content-Type, Authorization, Accept, Last-Event-Id, Mcp-Session-Id, MCP-Protocol-Version",
   "Access-Control-Expose-Headers": "Mcp-Session-Id",
 };
+
+function resolveRequestedMcpPath(request: NextRequest, origin: string): string {
+  const matched = request.headers.get("x-matched-path");
+  if (matched === "/mcp") {
+    return "/mcp";
+  }
+  if (request.nextUrl.pathname === "/mcp") {
+    return "/mcp";
+  }
+  try {
+    if (new URL(origin).hostname.toLowerCase().startsWith("mcp.")) {
+      return "/mcp";
+    }
+  } catch {
+    // Fallback to /api/mcp
+  }
+  return "/api/mcp";
+}
 
 function buildUnauthorizedResponse(request: NextRequest): NextResponse {
   const origin =
     request.nextUrl.origin || getEnv().MCP_BASE_URL || getEnv().NEXT_PUBLIC_APP_URL;
-  const resourceMetadataUrl = `${origin.replace(/\/$/, "")}/.well-known/oauth-protected-resource`;
+  const cleanOrigin = origin.replace(/\/$/, "");
+  const resourcePath = resolveRequestedMcpPath(request, cleanOrigin);
+  const resourceMetadataUrl = `${cleanOrigin}/.well-known/oauth-protected-resource${resourcePath}`;
 
   return NextResponse.json(
     {
@@ -67,6 +87,20 @@ export async function GET(request: NextRequest) {
   const token = await authenticateBearerToken(request);
   if (!token) {
     return buildUnauthorizedResponse(request);
+  }
+
+  const accept = (request.headers.get("accept") ?? "").toLowerCase();
+  if (
+    accept.includes("text/event-stream") &&
+    !accept.includes("application/json")
+  ) {
+    return new NextResponse(null, {
+      status: 405,
+      headers: {
+        ...CORS_HEADERS,
+        Allow: "POST, DELETE, OPTIONS",
+      },
+    });
   }
 
   return NextResponse.json(

@@ -1,6 +1,18 @@
 import { Suspense } from "react";
+import { sanitizeInternalRedirectPath } from "../../../lib/route-gate";
 import { LoginShowcase } from "./_components/login-showcase";
 import { sendMagicLinkAction, startGoogleOAuthAction } from "./actions";
+
+async function NextRedirectHiddenInput(props: {
+  searchParams: Promise<{ next?: string }>;
+}) {
+  const params = await props.searchParams;
+  const safeNext = sanitizeInternalRedirectPath(params.next);
+  if (!safeNext) {
+    return null;
+  }
+  return <input type="hidden" name="next" value={safeNext} />;
+}
 
 async function LoginStatusBanner(props: {
   searchParams: Promise<{
@@ -73,6 +85,7 @@ export default function LoginPage(props: {
     preview?: string;
     logged_out?: string;
     account_deleted?: string;
+    next?: string;
   }>;
 }) {
   return (
@@ -128,6 +141,9 @@ export default function LoginPage(props: {
           </Suspense>
 
           <form action={startGoogleOAuthAction}>
+            <Suspense fallback={null}>
+              <NextRedirectHiddenInput searchParams={props.searchParams} />
+            </Suspense>
             <button
               type="submit"
               className="w-full py-3.5 px-4 rounded-xl bg-[#0562EF] hover:bg-[#0452C9] text-white text-xs font-semibold transition-colors flex items-center justify-center gap-2.5 shadow-[0_14px_30px_-14px_rgba(5,98,239,0.45)] cursor-pointer"
@@ -167,6 +183,9 @@ export default function LoginPage(props: {
           </div>
 
           <form action={sendMagicLinkAction} className="space-y-3.5">
+            <Suspense fallback={null}>
+              <NextRedirectHiddenInput searchParams={props.searchParams} />
+            </Suspense>
             <div>
               <label
                 htmlFor="email"

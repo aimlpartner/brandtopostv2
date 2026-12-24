@@ -6,7 +6,11 @@ import { withCorrelationContext } from "@brandtopost/observability";
 import { getProviders } from "@brandtopost/providers";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { SESSION_COOKIE_NAME } from "@/lib/session";
+import {
+  AUTH_NEXT_COOKIE_NAME,
+  sanitizeInternalRedirectPath,
+} from "../../../lib/route-gate";
+import { SESSION_COOKIE_NAME } from "../../../lib/session";
 
 const CallbackQuerySchema = z.object({
   code: z.string().min(1),
@@ -59,9 +63,15 @@ export async function GET(request: NextRequest) {
     const isHttps =
       request.nextUrl.protocol === "https:" ||
       request.headers.get("x-forwarded-proto") === "https";
-    const destination = effectiveUser.onboardingCompleted
+    const safeNext =
+      sanitizeInternalRedirectPath(request.nextUrl.searchParams.get("next")) ??
+      sanitizeInternalRedirectPath(
+        request.cookies.get(AUTH_NEXT_COOKIE_NAME)?.value
+      );
+    const defaultDestination = effectiveUser.onboardingCompleted
       ? "/posts"
       : "/onboarding";
+    const destination = safeNext ?? defaultDestination;
     const response = NextResponse.redirect(new URL(destination, request.url));
     response.cookies.set(SESSION_COOKIE_NAME, finalToken, {
       httpOnly: true,
@@ -71,6 +81,7 @@ export async function GET(request: NextRequest) {
       maxAge: 60 * 60 * 24 * 30,
     });
     response.cookies.delete("btp_pkce_verifier");
+    response.cookies.delete(AUTH_NEXT_COOKIE_NAME);
     return response;
   });
 }

@@ -23,6 +23,45 @@ const PUBLIC_PREFIXES = [
   "/.well-known",
 ] as const;
 
+export const AUTH_NEXT_COOKIE_NAME = "btp_auth_next";
+
+/**
+ * Validates that a post-login `next` destination is a strictly local relative
+ * path (never scheme-relative `//evil.com`, backslash `/\`, external origin, or
+ * a self-loop back into `/login` or `/auth/callback`).
+ */
+export function sanitizeInternalRedirectPath(
+  raw: string | null | undefined
+): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("/\\")
+  ) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(trimmed, "http://localhost");
+    if (parsed.origin !== "http://localhost") {
+      return null;
+    }
+    if (
+      parsed.pathname === "/login" ||
+      parsed.pathname.startsWith("/login/") ||
+      parsed.pathname === "/auth/callback" ||
+      parsed.pathname.startsWith("/auth/callback/")
+    ) {
+      return null;
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return null;
+  }
+}
+
 export type RouteGateDecision =
   | { action: "allow" }
   | { action: "redirect"; destination: "/login" | "/onboarding" | "/posts" };

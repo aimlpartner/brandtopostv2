@@ -152,7 +152,16 @@ export type AppEnv = z.infer<typeof EnvSchema>;
 let cachedEnv: AppEnv | null = null;
 
 export function parseEnv(rawEnv: Record<string, string | undefined> = process.env): AppEnv {
-  const result = EnvSchema.safeParse(rawEnv);
+  const normalizedEnv: Record<string, string | undefined> = { ...rawEnv };
+  if (
+    (!normalizedEnv.MCP_BASE_URL ||
+      normalizedEnv.MCP_BASE_URL.trim().length === 0) &&
+    normalizedEnv.NEXT_PUBLIC_APP_URL &&
+    normalizedEnv.NEXT_PUBLIC_APP_URL.trim().length > 0
+  ) {
+    normalizedEnv.MCP_BASE_URL = normalizedEnv.NEXT_PUBLIC_APP_URL.trim();
+  }
+  const result = EnvSchema.safeParse(normalizedEnv);
   if (!result.success) {
     const details = result.error.issues
       .map((issue) => `  - ${issue.path.join(".")}: ${issue.message}`)

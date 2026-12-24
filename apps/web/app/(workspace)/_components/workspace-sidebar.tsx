@@ -5,10 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { CircularProgressSpinner } from "@/app/_components/progress-spinner";
 import { APP_VERSION_TAG } from "@/lib/changelog";
-import {
-  openStripeBillingPortalAction,
-  startStripeUpgradeCheckoutAction,
-} from "../analytics/actions";
+import { startStripeUpgradeCheckoutAction } from "../analytics/actions";
 
 export interface WorkspaceSidebarProps {
   displayName: string;
@@ -24,6 +21,7 @@ export interface WorkspaceSidebarProps {
   visualsLimit: number;
   callMinutesUsed?: number;
   callMinutesLimit?: number;
+  mcpConnectionsCount?: number;
   isPlatformAdmin?: boolean;
 }
 
@@ -55,6 +53,7 @@ export function WorkspaceSidebar({
   visualsLimit,
   callMinutesUsed = 18,
   callMinutesLimit = 60,
+  mcpConnectionsCount = 0,
   isPlatformAdmin = false,
 }: WorkspaceSidebarProps) {
   const initials =
@@ -552,24 +551,25 @@ export function WorkspaceSidebar({
             <span>
               Calls: {callMinutesUsed}/{callMinutesLimit}m
             </span>
-            {plan === "free" ? (
+            {plan === "free" && mcpConnectionsCount === 0 ? (
               <span className="font-mono text-[10px] text-muted">
                 {Math.max(0, visualsLimit - visualsUsed)} left
               </span>
             ) : (
-              <button
-                type="button"
-                disabled={isBillingPending}
-                onClick={() => {
-                  startBillingTransition(async () => {
-                    const { portalUrl } = await openStripeBillingPortalAction();
-                    window.location.assign(portalUrl);
-                  });
-                }}
-                className="hover:text-ink transition-colors"
+              <Link
+                href="/analytics?tab=mcp"
+                prefetch={false}
+                className="inline-flex items-center gap-1 hover:text-ink transition-colors"
               >
-                MCP: Connected
-              </button>
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    mcpConnectionsCount > 0 ? "bg-emerald-600" : "bg-muted/60"
+                  }`}
+                />
+                <span>
+                  {mcpConnectionsCount > 0 ? "MCP: Connected" : "MCP: Connect"}
+                </span>
+              </Link>
             )}
           </div>
           {plan === "free" ? (

@@ -1,17 +1,147 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { getEnv } from "@brandtopost/config";
 import { OAuthAuthorizeRequestSchema } from "@brandtopost/contracts";
-import { issueMcpAuthorizationCodeWorkflow } from "@brandtopost/core";
-import { findMcpOAuthClient } from "@brandtopost/db";
+import {
+  isAllowedMcpRedirectUri,
+  issueMcpAuthorizationCodeWorkflow,
+} from "@brandtopost/core";
+import {
+  findMcpOAuthClient,
+  hydrateByPublicTokenOrMcpFromPostgres,
+  hydrateWorkspaceFromPostgres,
+} from "@brandtopost/db";
 import { withCorrelationContext } from "@brandtopost/observability";
 import { getProviders, type AuthenticatedSessionUser } from "@brandtopost/providers";
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE_NAME } from "../../../../lib/session";
+
+const OAUTH_CONSENT_CSRF_TTL_MS = 15 * 60 * 1000;
+
+function getOAuthConsentCsrfSecret(): string {
+  const env = getEnv();
+  return (
+    env.SUPABASE_SERVICE_ROLE_KEY ??
+    env.LIVEKIT_API_SECRET ??
+    "btp_oauth_consent_csrf_dev_secret"
+  );
+}
+
+export function issueOAuthConsentCsrfToken(input: {
+  userId: string;
+  workspaceId: string;
+  clientId: string;
+  redirectUri: string;
+  codeChallenge: string;
+  nowMs?: number;
+}): string {
+  const issuedAtMs = input.nowMs ?? Date.now();
+  const payload = JSON.stringify({
+    u: input.userId,
+    w: input.workspaceId,
+    c: input.clientId,
+    r: input.redirectUri,
+    ch: input.codeChallenge,
+    iat: issuedAtMs,
+  });
+  const payloadB64 = Buffer.from(payload, "utf-8").toString("base64url");
+  const sig = createHmac("sha256", getOAuthConsentCsrfSecret())
+    .update(`btp_oauth_csrf.${payloadB64}`)
+    .digest("base64url");
+  return `btp_oauth_csrf.${payloadB64}.${sig}`;
+}
+
+function verifyOAuthConsentCsrfToken(input: {
+  rawToken: string | undefined;
+  userId: string;
+  workspaceId: string;
+  clientId: string;
+  redirectUri: string;
+  codeChallenge: string;
+  nowMs?: number;
+}): boolean {
+  if (!input.rawToken) return false;
+  const parts = input.rawToken.split(".");
+  if (parts.length !== 3 || parts[0] !== "btp_oauth_csrf") {
+    return false;
+  }
+  const payloadB64 = parts[1] ?? "";
+  const providedSig = parts[2] ?? "";
+  const expectedSig = createHmac("sha256", getOAuthConsentCsrfSecret())
+    .update(`btp_oauth_csrf.${payloadB64}`)
+    .digest("base64url");
+
+  const a = Buffer.from(providedSig, "utf-8");
+  const b = Buffer.from(expectedSig, "utf-8");
+  if (a.byteLength !== b.byteLength || !timingSafeEqual(a, b)) {
+    return false;
+  }
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(payloadB64, "base64url").toString("utf-8")
+    ) as {
+      u?: string;
+      w?: string;
+      c?: string;
+      r?: string;
+      ch?: string;
+      iat?: number;
+    };
+    const nowMs = input.nowMs ?? Date.now();
+    if (
+      typeof parsed.iat !== "number" ||
+      nowMs - parsed.iat > OAUTH_CONSENT_CSRF_TTL_MS ||
+      parsed.iat > nowMs + 60_000
+    ) {
+      return false;
+    }
+    return (
+      parsed.u === input.userId &&
+      parsed.w === input.workspaceId &&
+      parsed.c === input.clientId &&
+      parsed.r === input.redirectUri &&
+      parsed.ch === input.codeChallenge
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isSameOriginPostRequest(request: NextRequest): boolean {
+  const originHeader = request.headers.get("origin");
+  if (!originHeader) {
+    return true;
+  }
+  const env = getEnv();
+  const allowedOrigins = new Set<string>([request.nextUrl.origin]);
+  for (const candidate of [env.NEXT_PUBLIC_APP_URL, env.MCP_BASE_URL]) {
+    try {
+      allowedOrigins.add(new URL(candidate).origin);
+    } catch {
+      // Ignore malformed env fallback
+    }
+  }
+  const forwardedHost =
+    request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+  if (forwardedHost) {
+    const proto = request.headers.get("x-forwarded-proto") ?? "https";
+    allowedOrigins.add(`${proto}://${forwardedHost}`);
+  }
+  return allowedOrigins.has(originHeader);
+}
 
 async function resolveRequestUser(
   request: NextRequest
 ): Promise<AuthenticatedSessionUser | null> {
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
-  return getProviders().auth.verifySessionToken(token);
+  const verified = await getProviders().auth.verifySessionToken(token);
+  if (!verified) return null;
+  const hydrated = await hydrateWorkspaceFromPostgres(
+    verified.workspaceId,
+    verified
+  );
+  return hydrated ?? verified;
 }
 
 function escapeHtml(text: string): string {
@@ -60,24 +190,42 @@ export async function GET(request: NextRequest) {
       return NextResponse.redirect(loginUrl, 302);
     }
 
-    if (request.nextUrl.searchParams.get("approve") === "1") {
-      const issued = issueMcpAuthorizationCodeWorkflow({
-        rawParams,
-        workspaceId: user.workspaceId,
-        userId: user.userId,
-      });
-      if (!issued.ok) {
+    await hydrateByPublicTokenOrMcpFromPostgres({
+      mcpClientId: validated.data.client_id,
+    });
+
+    const registered = findMcpOAuthClient(validated.data.client_id);
+    if (registered) {
+      if (!registered.redirectUris.includes(validated.data.redirect_uri)) {
         return NextResponse.json(
-          { error: issued.error, error_description: issued.error_description },
+          {
+            error: "invalid_redirect_uri",
+            error_description:
+              "redirect_uri does not match registered redirect_uris for this client_id.",
+          },
           { status: 400 }
         );
       }
-      return NextResponse.redirect(issued.redirectTo, 302);
+    } else if (!isAllowedMcpRedirectUri(validated.data.redirect_uri)) {
+      return NextResponse.json(
+        {
+          error: "invalid_redirect_uri",
+          error_description:
+            "Unregistered MCP client redirect_uri must use https://, localhost loopback, or a desktop app scheme.",
+        },
+        { status: 400 }
+      );
     }
 
-    const registered = findMcpOAuthClient(validated.data.client_id);
     const clientLabel =
       registered?.clientName ?? `MCP Client (${validated.data.client_id})`;
+    const csrfToken = issueOAuthConsentCsrfToken({
+      userId: user.userId,
+      workspaceId: user.workspaceId,
+      clientId: validated.data.client_id,
+      redirectUri: validated.data.redirect_uri,
+      codeChallenge: validated.data.code_challenge,
+    });
 
     const html = `<!DOCTYPE html>
 <html lang="en">
@@ -113,6 +261,7 @@ export async function GET(request: NextRequest) {
       <div class="perm-row"><span class="warn">!</span><span>Never publishes live or deletes without your explicit confirmation</span></div>
     </div>
     <form method="POST" action="/api/oauth/authorize">
+      <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}" />
       <input type="hidden" name="response_type" value="code" />
       <input type="hidden" name="client_id" value="${escapeHtml(validated.data.client_id)}" />
       <input type="hidden" name="redirect_uri" value="${escapeHtml(validated.data.redirect_uri)}" />
@@ -138,6 +287,16 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   return withCorrelationContext({ actor: "oauth:authorize_post" }, async () => {
+    if (!isSameOriginPostRequest(request)) {
+      return NextResponse.json(
+        {
+          error: "invalid_origin",
+          error_description: "Cross-origin OAuth consent submission blocked.",
+        },
+        { status: 403 }
+      );
+    }
+
     const user = await resolveRequestUser(request);
     if (!user) {
       return NextResponse.json(
@@ -168,12 +327,51 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    const validated = OAuthAuthorizeRequestSchema.safeParse(rawFields);
+    if (!validated.success) {
+      return NextResponse.json(
+        {
+          error: "invalid_request",
+          error_description:
+            "OAuth 2.1 PKCE requires response_type=code, valid redirect_uri, code_challenge (>=43 chars), and code_challenge_method=S256.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const csrfValid = verifyOAuthConsentCsrfToken({
+      rawToken: rawFields.csrf_token,
+      userId: user.userId,
+      workspaceId: user.workspaceId,
+      clientId: validated.data.client_id,
+      redirectUri: validated.data.redirect_uri,
+      codeChallenge: validated.data.code_challenge,
+    });
+    if (!csrfValid) {
+      return NextResponse.json(
+        {
+          error: "invalid_csrf_token",
+          error_description:
+            "Consent form CSRF verification failed or expired. Reload the authorization page and try again.",
+        },
+        { status: 403 }
+      );
+    }
+
+    await hydrateByPublicTokenOrMcpFromPostgres({
+      mcpClientId: validated.data.client_id,
+    });
+
     if (rawFields.decision === "deny") {
-      if (rawFields.redirect_uri) {
-        const denyUrl = new URL(rawFields.redirect_uri);
+      const registered = findMcpOAuthClient(validated.data.client_id);
+      const allowedDenyRedirect = registered
+        ? registered.redirectUris.includes(validated.data.redirect_uri)
+        : isAllowedMcpRedirectUri(validated.data.redirect_uri);
+      if (allowedDenyRedirect) {
+        const denyUrl = new URL(validated.data.redirect_uri);
         denyUrl.searchParams.set("error", "access_denied");
-        if (rawFields.state) {
-          denyUrl.searchParams.set("state", rawFields.state);
+        if (validated.data.state) {
+          denyUrl.searchParams.set("state", validated.data.state);
         }
         return NextResponse.redirect(denyUrl.toString(), 303);
       }

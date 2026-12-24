@@ -144,6 +144,7 @@ describe("Phase 2 WorkspaceCoreState store", () => {
     ws.activeStyleId = "blunt";
 
     const cleaned = sanitizeLegacyDummySnapshot(workspaceId, {
+      savedAtMs: 1000,
       liveCleanV2: true,
       core: ws,
     });
@@ -281,7 +282,7 @@ describe("Phase 2 WorkspaceCoreState store", () => {
           workspaceId,
           tokenHash: "hash_1",
           rawTokenPreview: "tok",
-          kind: "voice_interview",
+          kind: "exec_voice",
           targetId: workspaceId,
           recipientName: "CEO",
           senderName: "Founder",
@@ -295,12 +296,15 @@ describe("Phase 2 WorkspaceCoreState store", () => {
         {
           id: "tok_1",
           workspaceId,
+          userId: "user_real_1",
           clientId: "cli_1",
           clientName: "Claude",
           accessTokenHash: "acc_1",
           refreshTokenHash: "ref_1",
-          scope: "posts:read",
-          expiresAtIso: "2027-01-01T00:00:00.000Z",
+          scopes: ["mcp:read"],
+          accessExpiresAtIso: "2027-01-01T00:00:00.000Z",
+          refreshExpiresAtIso: "2027-02-01T00:00:00.000Z",
+          lastUsedAtIso: null,
           revokedAtIso: null,
           createdAtIso: "2026-12-08T09:00:00.000Z",
         },
@@ -311,7 +315,7 @@ describe("Phase 2 WorkspaceCoreState store", () => {
           {
             id: "rec_1",
             workspaceId,
-            mode: "browser",
+            mode: "browser_self",
             title: "Customer win",
             speaker: "Design Business",
             source: "mic",
@@ -338,7 +342,7 @@ describe("Phase 2 WorkspaceCoreState store", () => {
           activeDays: [1, 2, 3, 4, 5],
           retryDelayMins: 15,
           localPublishTime: "10:00",
-          publishMode: "review_before_publish",
+          publishMode: "email_preview_15m",
           autoVisual: true,
           nextCallAtIso: null,
           callAttemptsToday: 0,
@@ -359,7 +363,6 @@ describe("Phase 2 WorkspaceCoreState store", () => {
           drafts: [],
           createdAtIso: "2026-12-08T09:00:00.000Z",
         },
-        version: 1,
       },
     };
 
@@ -474,5 +477,113 @@ describe("Phase 2 WorkspaceCoreState store", () => {
     );
     expect(toggled.core?.brand.companyBrandEnabled).toBe(false);
     expect(toggled.core?.brand.brandName).toBe("MINIM");
+  });
+
+  it("mergeLiveWorkspaceSnapshots merges concurrent MCP tokens and preserves monotonic revocation & auth-code consumption", () => {
+    const workspaceId = `ws_mcp_merge_${randomUUID()}`;
+    const remote: LivePersistedWorkspaceSnapshot = {
+      savedAtMs: 1000,
+      mcpClients: [
+        {
+          id: "c1",
+          clientId: "btp_mcp_1",
+          clientName: "Claude",
+          redirectUris: ["https://claude.ai/api/mcp/auth_callback"],
+          grantTypes: ["authorization_code", "refresh_token"],
+          tokenEndpointAuthMethod: "none",
+          createdAtIso: "2026-12-10T00:00:00.000Z",
+        },
+      ],
+      mcpAuthCodes: [
+        {
+          id: "ac1",
+          codeHash: "hash_ac1",
+          clientId: "btp_mcp_1",
+          clientName: "Claude",
+          workspaceId,
+          userId: "u1",
+          redirectUri: "https://claude.ai/api/mcp/auth_callback",
+          codeChallenge: "chal",
+          codeChallengeMethod: "S256",
+          scopes: ["mcp:read"],
+          expiresAtIso: "2026-12-10T00:10:00.000Z",
+          consumedAtIso: "2026-12-10T00:01:00.000Z",
+          createdAtIso: "2026-12-10T00:00:00.000Z",
+        },
+      ],
+      mcpTokens: [
+        {
+          id: "tok_claude",
+          workspaceId,
+          userId: "u1",
+          clientId: "btp_mcp_1",
+          clientName: "Claude",
+          accessTokenHash: "at_1",
+          refreshTokenHash: "rt_1",
+          scopes: ["mcp:read", "mcp:draft"],
+          accessExpiresAtIso: "2026-12-10T01:00:00.000Z",
+          refreshExpiresAtIso: "2027-01-10T00:00:00.000Z",
+          lastUsedAtIso: "2026-12-10T00:05:00.000Z",
+          revokedAtIso: "2026-12-10T00:09:00.000Z",
+          createdAtIso: "2026-12-10T00:01:00.000Z",
+        },
+      ],
+    };
+
+    const local: LivePersistedWorkspaceSnapshot = {
+      savedAtMs: 2000,
+      mcpClients: [
+        {
+          id: "c2",
+          clientId: "btp_mcp_2",
+          clientName: "ChatGPT",
+          redirectUris: ["https://chatgpt.com/connector_platform_oauth_redirect"],
+          grantTypes: ["authorization_code", "refresh_token"],
+          tokenEndpointAuthMethod: "none",
+          createdAtIso: "2026-12-10T00:02:00.000Z",
+        },
+      ],
+      mcpAuthCodes: [
+        {
+          ...remote.mcpAuthCodes![0]!,
+          consumedAtIso: null, // stale unconsumed local copy must not un-consume remote!
+        },
+      ],
+      mcpTokens: [
+        {
+          ...remote.mcpTokens![0]!,
+          revokedAtIso: null, // stale unrevoked local copy must not un-revoke remote!
+          lastUsedAtIso: "2026-12-10T00:02:00.000Z",
+        },
+        {
+          id: "tok_cursor",
+          workspaceId,
+          userId: "u1",
+          clientId: "personal_ws",
+          clientName: "Cursor IDE",
+          accessTokenHash: "at_2",
+          refreshTokenHash: "rt_2",
+          scopes: ["mcp:read", "mcp:draft", "mcp:publish"],
+          accessExpiresAtIso: "2027-12-10T00:00:00.000Z",
+          refreshExpiresAtIso: "2027-12-10T00:00:00.000Z",
+          lastUsedAtIso: null,
+          revokedAtIso: null,
+          createdAtIso: "2026-12-10T00:03:00.000Z",
+        },
+      ],
+    };
+
+    const merged = mergeLiveWorkspaceSnapshots(local, remote);
+    expect(merged.mcpClients?.map((c) => c.clientId).sort()).toEqual([
+      "btp_mcp_1",
+      "btp_mcp_2",
+    ]);
+    expect(merged.mcpAuthCodes?.[0]?.consumedAtIso).toBe(
+      "2026-12-10T00:01:00.000Z"
+    );
+    expect(merged.mcpTokens).toHaveLength(2);
+    const claudeTok = merged.mcpTokens?.find((t) => t.id === "tok_claude");
+    expect(claudeTok?.revokedAtIso).toBe("2026-12-10T00:09:00.000Z");
+    expect(claudeTok?.lastUsedAtIso).toBe("2026-12-10T00:05:00.000Z");
   });
 });

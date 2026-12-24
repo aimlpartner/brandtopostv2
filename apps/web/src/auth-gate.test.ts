@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { evaluateRouteGate, isPublicPathname } from "../lib/route-gate";
+import {
+  evaluateRouteGate,
+  isPublicPathname,
+  sanitizeInternalRedirectPath,
+} from "../lib/route-gate";
 import { config as proxyConfig } from "../proxy";
 
 describe("@brandtopost/web route gate (Section 2.1)", () => {
@@ -129,5 +133,27 @@ describe("@brandtopost/web route gate (Section 2.1)", () => {
     ]) {
       expect(matcherRegex.test(appPath), appPath).toBe(true);
     }
+  });
+
+  it("sanitizes post-login next redirect paths and blocks open redirects or auth loops", () => {
+    expect(
+      sanitizeInternalRedirectPath(
+        "/api/oauth/authorize?response_type=code&client_id=btp_mcp_1&state=abc"
+      )
+    ).toBe(
+      "/api/oauth/authorize?response_type=code&client_id=btp_mcp_1&state=abc"
+    );
+    expect(sanitizeInternalRedirectPath("/analytics?tab=mcp")).toBe(
+      "/analytics?tab=mcp"
+    );
+
+    expect(sanitizeInternalRedirectPath("https://evil.example/pwn")).toBeNull();
+    expect(sanitizeInternalRedirectPath("//evil.example/pwn")).toBeNull();
+    expect(sanitizeInternalRedirectPath("/\\evil.example/pwn")).toBeNull();
+    expect(sanitizeInternalRedirectPath("javascript:alert(1)")).toBeNull();
+    expect(sanitizeInternalRedirectPath("/login?next=/posts")).toBeNull();
+    expect(sanitizeInternalRedirectPath("/auth/callback?code=123")).toBeNull();
+    expect(sanitizeInternalRedirectPath("")).toBeNull();
+    expect(sanitizeInternalRedirectPath(null)).toBeNull();
   });
 });

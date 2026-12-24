@@ -2,22 +2,26 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   computePkceS256Challenge,
+  findMcpOAuthClient,
   getExistingWorkspaceCoreState,
   getOrCreateWorkspaceCoreState,
   getOrCreateWorkspaceInspirationState,
   getWorkspaceMonthlyUsageSummary,
+  PERSONAL_MCP_TOKEN_TTL_SEC,
   updateVoiceAndTeamState,
   updateWorkspaceCoreState,
   verifyMcpAccessToken,
 } from "@brandtopost/db";
 import {
   applyWorkspacePlanTierWorkflow,
+  buildOAuthProtectedResourceMetadata,
   computeCreatorOutlierScore,
   ensureFakeOnboardingJobRunnerRegistered,
   exchangeMcpOAuthTokenWorkflow,
   handleMcpJsonRpcRequest,
   importInspirationCreatorWorkflow,
   issueMcpAuthorizationCodeWorkflow,
+  mintPersonalWorkspaceMcpTokenWorkflow,
   reconcileStripeWebhookEventWorkflow,
   registerMcpClientWorkflow,
   remixInspirationPostToDraftPrefillWorkflow,
@@ -459,5 +463,91 @@ describe("Phase 6 Core Workflows: OAuth 2.1 PKCE, Remote MCP Tiers, Stripe & usa
     expect(generated.visualStatus).toBe("ready");
     expect(generated.visualFormat).toBe("single");
     expect(generated.visualSpec?.needsAiPlate).toBe(false);
+  });
+
+  it("mints 1-year personal MCP Bearer tokens, auto-registers implicit clients, negotiates protocol versions, and aligns RFC 9728 resource paths", async () => {
+    const workspaceId = randomUUID();
+    const userId = randomUUID();
+
+    // 1. Personal Cursor Bearer token remains valid well past 1 hour (1-year TTL)
+    const minted = mintPersonalWorkspaceMcpTokenWorkflow({
+      workspaceId,
+      userId,
+      clientName: "Cursor IDE",
+    });
+    expect(minted.expiresInSec).toBe(PERSONAL_MCP_TOKEN_TTL_SEC);
+    const thirtyDaysLater = new Date(Date.now() + 30 * 86_400 * 1000);
+    const verifiedLater = verifyMcpAccessToken(
+      minted.accessToken,
+      thirtyDaysLater
+    );
+    expect(verifiedLater?.workspaceId).toBe(workspaceId);
+
+    // 2. Implicit/unregistered OAuth client auto-creates mcp_clients parent record
+    const implicitClientId = `cursor_unreg_${randomUUID().slice(0, 8)}`;
+    expect(findMcpOAuthClient(implicitClientId)).toBeNull();
+    const verifier = randomBytes(32).toString("base64url");
+    const issued = issueMcpAuthorizationCodeWorkflow({
+      rawParams: {
+        response_type: "code",
+        client_id: implicitClientId,
+        redirect_uri: "cursor://anysphere.cursor-mcp/oauth/callback",
+        code_challenge: computePkceS256Challenge(verifier),
+        code_challenge_method: "S256",
+      },
+      workspaceId,
+      userId,
+    });
+    expect(issued.ok).toBe(true);
+    expect(findMcpOAuthClient(implicitClientId)?.redirectUris).toEqual([
+      "cursor://anysphere.cursor-mcp/oauth/callback",
+    ]);
+
+    // 3. Protocol version negotiation echoes supported newer versions and falls back cleanly
+    const initNew = await handleMcpJsonRpcRequest({
+      token: verifiedLater!,
+      rawBody: {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-06-18" },
+      },
+    });
+    expect(initNew.kind).toBe("response");
+    if (initNew.kind === "response") {
+      expect(
+        (initNew.body.result as { protocolVersion: string }).protocolVersion
+      ).toBe("2025-06-18");
+    }
+
+    const initFallback = await handleMcpJsonRpcRequest({
+      token: verifiedLater!,
+      rawBody: {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "initialize",
+        params: { protocolVersion: "1999-01-01" },
+      },
+    });
+    expect(initFallback.kind).toBe("response");
+    if (initFallback.kind === "response") {
+      expect(
+        (initFallback.body.result as { protocolVersion: string })
+          .protocolVersion
+      ).toBe("2025-03-26");
+    }
+
+    // 4. RFC 9728 resource path alignment
+    expect(
+      buildOAuthProtectedResourceMetadata("https://mcp.brandtopost.com")
+        .resource
+    ).toBe("https://mcp.brandtopost.com/mcp");
+    expect(
+      buildOAuthProtectedResourceMetadata("https://brandtopost.com", "/mcp")
+        .resource
+    ).toBe("https://brandtopost.com/mcp");
+    expect(
+      buildOAuthProtectedResourceMetadata("http://localhost:3000").resource
+    ).toBe("http://localhost:3000/api/mcp");
   });
 });

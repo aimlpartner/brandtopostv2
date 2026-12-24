@@ -357,6 +357,8 @@ export interface McpConnectionSummary {
   lastUsedAtIso: string | null;
 }
 
+export const PERSONAL_MCP_TOKEN_TTL_SEC = 365 * 86_400;
+
 export function computePkceS256Challenge(codeVerifier: string): string {
   return createHash("sha256").update(codeVerifier, "ascii").digest("base64url");
 }
@@ -389,6 +391,36 @@ export function findMcpOAuthClient(
   const mem = getPhase6Memory();
   const found = mem.mcpClientsById.get(clientId);
   return found ? structuredClone(found) : null;
+}
+
+/**
+ * Ensures an `mcp_clients` record exists for implicit/unregistered public OAuth
+ * clients so `mcp_authorization_codes.client_id -> mcp_clients.client_id`
+ * foreign-key persistence in Postgres never fails.
+ */
+export function ensureMcpOAuthClientRecord(input: {
+  clientId: string;
+  clientName?: string;
+  redirectUri: string;
+}): McpRegisteredClientRecord {
+  const mem = getPhase6Memory();
+  const existing = mem.mcpClientsById.get(input.clientId);
+  if (existing) {
+    return structuredClone(existing);
+  }
+  const created: McpRegisteredClientRecord = {
+    id: randomUUID(),
+    clientId: input.clientId,
+    clientName:
+      input.clientName?.trim() || `MCP Client (${input.clientId.slice(0, 18)})`,
+    redirectUris: [input.redirectUri],
+    grantTypes: ["authorization_code", "refresh_token"],
+    tokenEndpointAuthMethod: "none",
+    createdAtIso: new Date().toISOString(),
+  };
+  mem.mcpClientsById.set(input.clientId, created);
+  scheduleGlobalArtifactsPostgresSync();
+  return structuredClone(created);
 }
 
 export function createMcpAuthorizationCode(input: {
@@ -487,6 +519,7 @@ export function consumeMcpAuthorizationCode(input: {
   }
 
   record.consumedAtIso = now.toISOString();
+  scheduleWorkspacePostgresSync(record.workspaceId);
   return { ok: true, record: structuredClone(record) };
 }
 

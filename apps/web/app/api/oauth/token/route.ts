@@ -44,6 +44,10 @@ export async function POST(request: NextRequest) {
         typeof bodyObj.client_id === "string" ? bodyObj.client_id : undefined,
       rawMcpAuthCode:
         typeof bodyObj.code === "string" ? bodyObj.code : undefined,
+      rawMcpRefreshToken:
+        typeof bodyObj.refresh_token === "string"
+          ? bodyObj.refresh_token
+          : undefined,
     });
 
     const result = exchangeMcpOAuthTokenWorkflow(bodyObj);

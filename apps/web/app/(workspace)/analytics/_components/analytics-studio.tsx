@@ -28,13 +28,15 @@ const CANONICAL_MCP_DISPLAY_URL = "https://mcp.brandtopost.com/mcp";
 
 export function AnalyticsStudio({
   initialSnapshot,
+  initialTab = "analytics",
 }: {
   initialSnapshot: AnalyticsWorkspaceSnapshot;
+  initialTab?: AnalyticsTab;
 }) {
   const router = useRouter();
   const [snapshot, setSnapshot] =
     useState<AnalyticsWorkspaceSnapshot>(initialSnapshot);
-  const [tab, setTab] = useState<AnalyticsTab>("analytics");
+  const [tab, setTab] = useState<AnalyticsTab>(initialTab);
   const [range, setRange] = useState<AnalyticsRangeKey>("30d");
   const [sortBy, setSortBy] = useState<AnalyticsSortKey>("impressions");
   const [mcpApp, setMcpApp] = useState<McpClientApp>("claude");
@@ -51,6 +53,10 @@ export function AnalyticsStudio({
 
   const { ws, analytics, mcpConnections, usageSummary, mcpEndpointUrl, linkedinConnected } =
     snapshot;
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
 
   useEffect(() => {
     if (!toast) return;
@@ -105,6 +111,14 @@ export function AnalyticsStudio({
       }),
     [analytics.posts, sortBy]
   );
+
+  const isLocalMcpEndpoint =
+    !mcpEndpointUrl ||
+    mcpEndpointUrl.includes("localhost") ||
+    mcpEndpointUrl.includes("127.0.0.1");
+  const primaryMcpDisplayUrl = isLocalMcpEndpoint
+    ? CANONICAL_MCP_DISPLAY_URL
+    : mcpEndpointUrl;
 
   const cursorMcpJson = useMemo(() => {
     const serverEntry: Record<string, unknown> = {
@@ -625,22 +639,43 @@ export function AnalyticsStudio({
                     Paste into your AI app
                   </div>
                 </div>
-                <div className="sm:col-span-8 flex items-center gap-2">
-                  <div className="flex-1 px-3 py-2 rounded-lg bg-white border border-rule font-mono text-xs text-ink truncate">
-                    {CANONICAL_MCP_DISPLAY_URL}
+                <div className="sm:col-span-8 space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 px-3 py-2 rounded-lg bg-white border border-rule font-mono text-xs text-ink truncate">
+                      {primaryMcpDisplayUrl}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyToClipboard(
+                          primaryMcpDisplayUrl,
+                          "Copied MCP URL!"
+                        )
+                      }
+                      className="px-3.5 py-2 rounded-lg bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors shrink-0"
+                    >
+                      Copy
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      copyToClipboard(
-                        CANONICAL_MCP_DISPLAY_URL,
-                        "Copied MCP URL!"
-                      )
-                    }
-                    className="px-3.5 py-2 rounded-lg bg-cobalt hover:bg-cobalt-hover text-white text-xs font-semibold transition-colors shrink-0"
-                  >
-                    Copy
-                  </button>
+                  {isLocalMcpEndpoint && mcpEndpointUrl && (
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-muted px-0.5">
+                      <span className="font-mono truncate">
+                        Local dev: {mcpEndpointUrl}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyToClipboard(
+                            mcpEndpointUrl,
+                            "Copied local MCP URL!"
+                          )
+                        }
+                        className="text-cobalt font-medium hover:underline shrink-0"
+                      >
+                        Copy local URL
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 

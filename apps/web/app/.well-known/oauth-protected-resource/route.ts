@@ -15,8 +15,12 @@ export async function OPTIONS() {
 export async function GET(request: NextRequest) {
   const origin =
     request.nextUrl.origin || getEnv().MCP_BASE_URL || getEnv().NEXT_PUBLIC_APP_URL;
-  return NextResponse.json(buildOAuthProtectedResourceMetadata(origin), {
-    status: 200,
-    headers: CORS_HEADERS,
-  });
+  const resourceParam = request.nextUrl.searchParams.get("resource") ?? undefined;
+  return NextResponse.json(
+    buildOAuthProtectedResourceMetadata(origin, resourceParam),
+    {
+      status: 200,
+      headers: CORS_HEADERS,
+    }
+  );
 }

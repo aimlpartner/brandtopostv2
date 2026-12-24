@@ -10,6 +10,7 @@ import {
   getOrCreateWorkspacePosts,
   getWorkspaceGovernance,
   getWorkspaceMonthlyUsageSummary,
+  listWorkspaceMcpConnections,
   touchUserLastSeen,
 } from "@brandtopost/db";
 import { redirect } from "next/navigation";
@@ -71,6 +72,9 @@ async function AuthenticatedWorkspaceShell({
   const posts = getOrCreateWorkspacePosts(user.workspaceId);
   const inspiration = getOrCreateWorkspaceInspirationState(user.workspaceId);
   const usage = getWorkspaceMonthlyUsageSummary(user.workspaceId);
+  const mcpConnectionsCount = listWorkspaceMcpConnections(
+    user.workspaceId
+  ).length;
 
   const linkedinConnected = Boolean(
     ob?.linkedinAccount?.externalAccountId || ws.linkedinConnected
@@ -100,6 +104,7 @@ async function AuthenticatedWorkspaceShell({
         visualsLimit={usage.visualsLimit}
         callMinutesUsed={usage.callMinutesUsed}
         callMinutesLimit={usage.callMinutesLimit}
+        mcpConnectionsCount={mcpConnectionsCount}
         isPlatformAdmin={adminAccess.isAdmin}
       />
       <div className="relative flex-1 flex flex-col min-w-0 h-full overflow-hidden">

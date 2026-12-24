@@ -23,11 +23,13 @@ import {
   consumeMcpAuthorizationCode,
   createMcpAuthorizationCode,
   deleteWorkspacePostById,
+  ensureMcpOAuthClientRecord,
   findMcpOAuthClient,
   getOrCreateWorkspaceAnalyticsState,
   getOrCreateWorkspaceCoreState,
   getOrCreateWorkspacePosts,
   issueMcpTokenPair,
+  PERSONAL_MCP_TOKEN_TTL_SEC,
   prependWorkspacePost,
   registerMcpOAuthClient,
   revokeMcpTokenByRawValue,
@@ -52,6 +54,23 @@ import {
 import { transitionPostStatus } from "../state-machines";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
+
+export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [
+  "2024-11-05",
+  "2025-03-26",
+  "2025-06-18",
+  "2025-11-25",
+] as const;
+
+export function negotiateMcpProtocolVersion(requested?: unknown): string {
+  if (
+    typeof requested === "string" &&
+    (SUPPORTED_MCP_PROTOCOL_VERSIONS as readonly string[]).includes(requested)
+  ) {
+    return requested;
+  }
+  return MCP_PROTOCOL_VERSION;
+}
 
 export function parseRequestedMcpScopes(rawScope?: string): McpScope[] {
   if (!rawScope || rawScope.trim().length === 0) {
@@ -88,17 +107,34 @@ export function buildOAuthAuthorizationServerMetadata(baseUrl: string) {
   };
 }
 
-export function buildOAuthProtectedResourceMetadata(baseUrl: string) {
+export function buildOAuthProtectedResourceMetadata(
+  baseUrl: string,
+  resourcePath?: string
+) {
   const cleanBase = baseUrl.replace(/\/$/, "");
+  let defaultPath = "/api/mcp";
+  try {
+    if (new URL(cleanBase).hostname.toLowerCase().startsWith("mcp.")) {
+      defaultPath = "/mcp";
+    }
+  } catch {
+    // Fallback to /api/mcp
+  }
+
+  const cleanPath =
+    resourcePath && resourcePath.trim().length > 0
+      ? `/${resourcePath.trim().replace(/^\/+/, "")}`
+      : defaultPath;
+
   return {
-    resource: `${cleanBase}/api/mcp`,
+    resource: `${cleanBase}${cleanPath}`,
     authorization_servers: [cleanBase],
     bearer_methods_supported: ["header"],
     scopes_supported: [...DEFAULT_MCP_SCOPES],
   };
 }
 
-function isAllowedLoopbackOrHttpsRedirect(uri: string): boolean {
+export function isAllowedMcpRedirectUri(uri: string): boolean {
   try {
     const parsed = new URL(uri);
     if (parsed.protocol === "https:") return true;
@@ -131,7 +167,7 @@ export function registerMcpClientWorkflow(rawInput: unknown) {
   }
 
   for (const uri of parsed.data.redirect_uris) {
-    if (!isAllowedLoopbackOrHttpsRedirect(uri)) {
+    if (!isAllowedMcpRedirectUri(uri)) {
       return {
         ok: false as const,
         error: "invalid_redirect_uri",
@@ -199,7 +235,7 @@ export function issueMcpAuthorizationCodeWorkflow(input: {
           "redirect_uri does not match registered redirect_uris for this client_id.",
       };
     }
-  } else if (!isAllowedLoopbackOrHttpsRedirect(req.redirect_uri)) {
+  } else if (!isAllowedMcpRedirectUri(req.redirect_uri)) {
     return {
       ok: false,
       error: "invalid_redirect_uri",
@@ -209,6 +245,13 @@ export function issueMcpAuthorizationCodeWorkflow(input: {
   }
 
   const clientName = registered?.clientName ?? `MCP Client (${req.client_id.slice(0, 18)})`;
+  if (!registered) {
+    ensureMcpOAuthClientRecord({
+      clientId: req.client_id,
+      clientName,
+      redirectUri: req.redirect_uri,
+    });
+  }
   const scopes = parseRequestedMcpScopes(req.scope);
   const { rawCode, record } = createMcpAuthorizationCode({
     clientId: req.client_id,
@@ -371,6 +414,8 @@ export function mintPersonalWorkspaceMcpTokenWorkflow(input: {
     clientId,
     clientName: clientLabel,
     scopes: [...DEFAULT_MCP_SCOPES],
+    accessTtlSec: PERSONAL_MCP_TOKEN_TTL_SEC,
+    refreshTtlSec: PERSONAL_MCP_TOKEN_TTL_SEC,
   });
 
   appendAuditLogEntry({
@@ -683,7 +728,7 @@ async function executeMcpToolCall(input: {
   const ws = getOrCreateWorkspaceCoreState({
     workspaceId,
     ownerUserId: token.userId || workspaceId,
-    fullName: "Arjun Mehta",
+    fullName: "Founder",
   });
 
   switch (toolName) {
@@ -1243,7 +1288,9 @@ export async function handleMcpJsonRpcRequest(input: {
           jsonrpc: "2.0",
           id,
           result: {
-            protocolVersion: MCP_PROTOCOL_VERSION,
+            protocolVersion: negotiateMcpProtocolVersion(
+              req.params?.protocolVersion
+            ),
             capabilities: {
               tools: { listChanged: false },
               resources: { listChanged: false },
@@ -1311,7 +1358,7 @@ export async function handleMcpJsonRpcRequest(input: {
       const ws = getOrCreateWorkspaceCoreState({
         workspaceId: input.token.workspaceId,
         ownerUserId: input.token.userId || input.token.workspaceId,
-        fullName: "Arjun Mehta",
+        fullName: "Founder",
       });
       const payload =
         uri === "brandtopost://brand/dna" ? ws.brand : ws.brain;
